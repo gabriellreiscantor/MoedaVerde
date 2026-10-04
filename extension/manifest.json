@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MoedaVerde Bridge",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Ponte Chrome do MoedaVerde para telemetria e execução automatizada somente em conta DEMO na Hezilex.",
   "permissions": [
     "activeTab",
