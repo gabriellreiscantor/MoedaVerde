@@ -28,6 +28,7 @@ async function authSubmit(e){
   $("authMsg").textContent="Aguarde...";
   const {error}=await sb.auth.signInWithPassword({email,password});
   $("authMsg").textContent=error?"E-mail ou senha inválidos.":"";
+  if(error) toast("Não foi possível entrar","Confira seu e-mail e senha.","error");
 }
 function togglePasswordVisibility(){
   const input=$("password"),show=input.type==="password";
@@ -82,13 +83,13 @@ async function saveSettings(e){
   e.preventDefault();const uid=S.session.user.id;
   const row={user_id:uid,daily_target:+$("daily_target").value,daily_stop:+$("daily_stop").value,min_probability:+$("min_probability").value,min_margin:+$("min_margin").value,max_consecutive_losses:+$("max_consecutive_losses").value,max_trades_per_day:+$("max_trades_per_day").value,scan_interval_seconds:Math.max(60,+$("scan_interval_seconds").value),assets_per_round:Math.max(1,Math.min(8,+$("assets_per_round").value)),symbols:$("symbols").value.split(/[\n,;]+/).map(s=>s.trim().toUpperCase()).filter(Boolean),updated_at:new Date().toISOString()};
   localStorage.setItem("mv_td_key",$("tdKey").value.trim());
-  const {error}=await sb.from("mv_settings").upsert(row,{onConflict:"user_id"});$("settingsMsg").textContent=error?error.message:"Configurações salvas.";if(!error){S.settings={...S.settings,...row};render()}
+  const {error}=await sb.from("mv_settings").upsert(row,{onConflict:"user_id"});$("settingsMsg").textContent=error?error.message:"Configurações salvas.";if(error){toast("Erro ao salvar",error.message,"error")}else{toast("Configurações salvas","Os novos parâmetros já estão ativos.");S.settings={...S.settings,...row};render()}
 }
 async function claimExtension(e){
   e.preventDefault();$("claimMsg").textContent="Vinculando...";
   const body={action:"claim",install_id:$("installId").value.trim(),bridge_token:$("bridgeToken").value.trim(),label:"Hezilex Chrome"};
   const r=await fetch(CONFIG.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.publishableKey,"Authorization":"Bearer "+S.session.access_token},body:JSON.stringify(body)});
-  const j=await r.json();$("claimMsg").textContent=r.ok?"Extensão vinculada.":(j.error||"Falha ao vincular");if(r.ok){$("bridgeToken").value="";await refresh()}
+  const j=await r.json();$("claimMsg").textContent=r.ok?"Extensão vinculada.":(j.error||"Falha ao vincular");if(r.ok){toast("Extensão vinculada","A Bridge agora faz parte desta central.");$("bridgeToken").value="";await refresh()}else{toast("Falha ao vincular",j.error||"Verifique o ID e o código de pareamento.","error")}
 }
 function renderInstallations(){
   const el=$("installations");if(!S.installation){el.innerHTML='<div class="empty">Nenhuma extensão vinculada.</div>';return}
@@ -123,8 +124,8 @@ function drawCandles(canvas,c){
   x.strokeStyle="#173027";x.lineWidth=1;for(let i=1;i<5;i++){const y=pad+i*(h-pad*2)/5;x.beginPath();x.moveTo(pad,y);x.lineTo(w-pad,y);x.stroke()}
   c.forEach((v,i)=>{const cx=pad+(i+.5)*step,up=+v.c>=+v.o;x.strokeStyle=up?"#41df7a":"#ff6f7e";x.fillStyle=x.strokeStyle;x.beginPath();x.moveTo(cx,ys(+v.h));x.lineTo(cx,ys(+v.l));x.stroke();const y=Math.min(ys(+v.o),ys(+v.c)),bh=Math.max(1,Math.abs(ys(+v.o)-ys(+v.c)));x.fillRect(cx-step*.28,y,step*.56,bh)});
 }
-function startCentral(send=true){localStorage.setItem("mv_running","1");if(send)sendCommand("START_DEMO");schedule(100);render()}
-function stopCentral(){localStorage.setItem("mv_running","0");clearTimeout(S.timer);S.timer=null;sendCommand("STOP_DEMO");render()}
+function startCentral(send=true){localStorage.setItem("mv_running","1");if(send){sendCommand("START_DEMO");toast("Central iniciada","O scanner DEMO foi armado.","success")}schedule(100);render()}
+function stopCentral(){localStorage.setItem("mv_running","0");clearTimeout(S.timer);S.timer=null;sendCommand("STOP_DEMO");toast("Central pausada","Nenhuma nova execução DEMO será preparada.","warn");render()}
 function schedule(ms){clearTimeout(S.timer);if(localStorage.getItem("mv_running")==="1")S.timer=setTimeout(()=>scan(false),ms)}
 async function scan(manual=false){
   if(S.engineBusy)return;S.engineBusy=true;
@@ -137,7 +138,7 @@ async function scan(manual=false){
     const n=Math.max(1,Math.min(+S.settings.assets_per_round||2,universe.length)),batch=[];for(let i=0;i<n;i++)batch.push(universe[(S.cursor+i)%universe.length]);S.cursor=(S.cursor+n)%universe.length;
     const analyses=[];for(const symbol of batch){try{const candles=await fetchCandles(api,symbol);const a=analyze(symbol,candles);if(!a.stale){await persistAnalysis(a);await resolveExpired(a);analyses.push(a)}}catch(e){console.warn(symbol,e)}}
     await refresh();S.ranking=rank(analyses);renderPredictions();if(S.ranking[0])await maybeDemo(S.ranking[0]);if(manual)await sendCommand("SCAN_NOW");
-  }catch(e){alert(e.message||e)}finally{S.engineBusy=false;if(localStorage.getItem("mv_running")==="1")schedule((+S.settings.scan_interval_seconds||65)*1000);render()}
+  }catch(e){toast("Não foi possível analisar",e.message||String(e),"error")}finally{S.engineBusy=false;if(localStorage.getItem("mv_running")==="1")schedule((+S.settings.scan_interval_seconds||65)*1000);render()}
 }
 async function persistAnalysis(a){
   const install=S.installation.install_id,now=new Date(),snapId=crypto.randomUUID(),predAt=now.toISOString(),expires=new Date(now.getTime()+300000).toISOString();
@@ -178,3 +179,15 @@ function pct(v){const n=Number(v);return Number.isFinite(n)?(n*100).toFixed(1)+"
 function money(v){const n=Number(v);return Number.isFinite(n)?n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):"R$ —"}
 function esc(v){return String(v??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]))}
 function compact(s){return String(s).replace(/[^A-Z0-9]/gi,"").toUpperCase()}
+
+function toast(title,message="",type="success"){
+  const root=$("toastRoot");if(!root)return;
+  const el=document.createElement("div");
+  el.className="toast "+(type||"");
+  const icon=type==="error"?"!":type==="warn"?"•":"✓";
+  el.innerHTML='<div class="toast-icon">'+icon+'</div><div><strong>'+esc(title)+'</strong><p>'+esc(message)+'</p></div><button class="toast-close" aria-label="Fechar">×</button>';
+  const close=()=>{el.style.opacity="0";el.style.transform="translateY(8px)";setTimeout(()=>el.remove(),180)};
+  el.querySelector(".toast-close").onclick=close;
+  root.appendChild(el);
+  setTimeout(close,5000);
+}
