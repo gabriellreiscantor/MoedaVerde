@@ -24,3 +24,17 @@ Twelve Data ─────────────> MoedaVerde Web (cérebro)
 ## Pareamento
 
 A extensão gera `install_id` + `bridge_token`. O servidor guarda somente SHA-256 do token. O usuário autenticado apresenta ambos uma vez para reivindicar a instalação.
+
+
+## Configuração multi-plataforma na nuvem
+
+O MoedaVerde não trata seletores DOM como configuração descartável da extensão. Cada plataforma possui um `platform_key` e pode ter calibrações versionadas por página/perfil em `mv_platform_calibrations`.
+
+Exemplos:
+
+- `hezilex / traderoom / default`
+- `m5 / traderoom / default` (planejada; domínio e adaptação serão definidos quando a integração começar)
+
+A extensão mantém somente um cache local para continuar operando durante falhas de rede. A fonte persistente é o Supabase. Uma recalibração incrementa a revisão na nuvem e outras instalações pareadas recebem a versão mais recente.
+
+Dados operacionais que pertencem à nuvem: configurações, calibrações, registros de plataforma, snapshots, previsões, outcomes, operações DEMO, status, comandos e métricas de modelos. Credenciais sensíveis não devem ser gravadas em tabelas públicas em texto puro.
