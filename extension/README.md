@@ -17,4 +17,10 @@ A build é **DEMO-only**: antes de qualquer clique de compra/venda, a extensão 
 7. Copie o ID da instalação e o código de pareamento.
 8. No MoedaVerde Web, abra **Conexão** e vincule a extensão.
 
-A inteligência, configurações e histórico ficam na central MoedaVerde/Supabase.
+A inteligência, configurações, histórico e calibrações de cada plataforma ficam na central MoedaVerde/Supabase.
+
+## Migração da extensão antiga
+
+Se esta versão substituir os arquivos da Hezilex AI Lab v0.4.x na **mesma extensão carregada no Chrome**, ela reaproveita automaticamente o `installId` e `config.selectors` já existentes. Depois do pareamento, esses seletores são enviados ao Supabase como uma calibração versionada da plataforma `hezilex` / página `traderoom`.
+
+Depois disso, novas instalações pareadas podem baixar a calibração da nuvem, sem refazer os oito cliques, salvo quando a interface da plataforma mudar.
