@@ -17,7 +17,9 @@ async function refresh(){
  $("centralMeta").textContent=h.claimed?"site pode comandar a ponte":"vincule pelo site";
  $("page").textContent=page?.ok?"Conectada":"Não conectada";$("page").className="v "+(page?.ok?"ok":"bad");$("pageMeta").textContent=p.currentSymbol||"Abra/recarregue a Traderoom";
  $("demo").textContent=p.demoConfirmed?"DEMO ✓":"DEMO ?";$("demo").className="v "+(p.demoConfirmed?"ok":"warn");$("demoMeta").textContent=p.expiry5m?"5 min ✓":"confirme expiração 5 min";
- $("calState").textContent=(p.calibratedTotal||0)+"/8";
+ $("calState").textContent=(p.calibratedTotal||d.selectorCount||0)+"/8";
+ const rev=d.cloudCalibration?.revision||h.calibrationRevision;
+ $("calMeta").textContent=rev?("NUVEM ✓ · revisão "+rev):(d.legacyMigration?.reused_selectors?"migração local pronta":"aguardando sincronização");
  $("runPill").textContent=page?.running?"ARMADA":"PARADA";$("runPill").className="pill "+(page?.running?"ok":"");
 }
 async function sendPage(msg){const tabs=await chrome.tabs.query({active:true,currentWindow:true});const t=tabs[0];if(!t?.id)return null;try{return await chrome.tabs.sendMessage(t.id,msg)}catch{return null}}
