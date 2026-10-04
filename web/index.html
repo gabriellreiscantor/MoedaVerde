@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MoedaVerde</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div id="auth" class="auth">
+  <form id="authForm" class="card auth-card">
+    <div class="logo">MV</div>
+    <h1>MoedaVerde</h1>
+    <p>Central privada de pesquisa, aprendizado e execução DEMO.</p>
+    <input id="email" type="email" placeholder="E-mail" required>
+    <input id="password" type="password" placeholder="Senha" minlength="6" required>
+    <button id="authButton" class="primary">Entrar</button>
+    <button id="toggleAuth" type="button" class="link">Criar conta</button>
+    <div id="authMsg" class="msg"></div>
+  </form>
+</div>
+
+<div id="app" class="shell hidden">
+  <aside>
+    <div class="brand"><div class="logo small">MV</div><div><b>MoedaVerde</b><small>Trading Lab</small></div></div>
+    <nav>
+      <button class="nav active" data-page="dashboard">Visão geral</button>
+      <button class="nav" data-page="opportunities">Oportunidades</button>
+      <button class="nav" data-page="models">Aprendizado</button>
+      <button class="nav" data-page="journal">Diário</button>
+      <button class="nav" data-page="connection">Conexão</button>
+      <button class="nav" data-page="settings">Configurações</button>
+    </nav>
+    <div class="aside-foot"><span id="userEmail"></span><button id="logout">Sair</button></div>
+  </aside>
+
+  <main>
+    <header>
+      <div><h2 id="title">Visão geral</h2><p id="subtitle">Estado do laboratório em tempo real</p></div>
+      <div class="pills"><span id="bridgePill" class="pill warn">EXTENSÃO OFFLINE</span><span class="pill">DEMO</span></div>
+    </header>
+
+    <section id="page-dashboard" class="page active">
+      <div class="metrics">
+        <article class="metric"><span>Saldo</span><strong id="balance">R$ —</strong><small id="balanceMeta">aguardando extensão</small></article>
+        <article class="metric"><span>P/L hoje</span><strong id="dailyPnl">R$ 0,00</strong><small id="dailyTrades">0 trades</small></article>
+        <article class="metric"><span>Meta diária</span><strong id="dailyTarget">R$ 100,00</strong><small id="targetPct">0% da meta</small></article>
+        <article class="metric"><span>Aprendizado</span><strong id="resolved">0</strong><small id="pending">0 pendentes</small></article>
+      </div>
+
+      <div class="grid2">
+        <article class="card">
+          <div class="card-head"><div><h3>Mercado</h3><small id="chartMeta">últimos candles salvos</small></div><select id="chartSymbol"></select></div>
+          <canvas id="chart" width="900" height="360"></canvas>
+        </article>
+        <article class="card">
+          <div class="card-head"><h3>Controle DEMO</h3><span id="enginePill" class="pill">PARADO</span></div>
+          <div class="buttons"><button id="start" class="primary">Iniciar central</button><button id="scan">Analisar agora</button><button id="stop" class="danger">Parar</button></div>
+          <div class="status-list">
+            <div><span>Extensão</span><b id="bridgeState">—</b></div>
+            <div><span>Conta</span><b id="demoState">—</b></div>
+            <div><span>Ativo atual</span><b id="currentSymbol">—</b></div>
+            <div><span>Expiração</span><b id="expiry">5 min</b></div>
+          </div>
+        </article>
+      </div>
+
+      <div class="grid2">
+        <article class="card"><div class="card-head"><h3>Melhores oportunidades</h3><button data-go="opportunities">Ver todas</button></div><div id="topOpps"></div></article>
+        <article class="card"><div class="card-head"><h3>Modelos</h3><button data-go="models">Detalhes</button></div><div id="modelSummary"></div></article>
+      </div>
+    </section>
+
+    <section id="page-opportunities" class="page"><article class="card"><div class="card-head"><h3>Oportunidades recentes</h3><button id="refreshOpps">Atualizar</button></div><div id="oppsTable"></div></article></section>
+    <section id="page-models" class="page"><div class="grid2"><article class="card"><h3>Champion / Challengers</h3><div id="modelsTable"></div></article><article class="card"><h3>Resumo estatístico</h3><div id="modelStats"></div></article></div></section>
+    <section id="page-journal" class="page"><article class="card"><div class="card-head"><h3>Operações DEMO</h3><button id="refreshJournal">Atualizar</button></div><div id="journalTable"></div></article></section>
+
+    <section id="page-connection" class="page">
+      <div class="grid2">
+        <article class="card">
+          <h3>Vincular extensão Chrome</h3>
+          <p class="muted">Cole o ID da instalação e o código de pareamento exibidos pela MoedaVerde Bridge.</p>
+          <form id="claimForm">
+            <label>ID da instalação<input id="installId" required></label>
+            <label>Código de pareamento<input id="bridgeToken" type="password" required></label>
+            <button class="primary">Vincular extensão</button>
+          </form>
+          <div id="claimMsg" class="msg"></div>
+        </article>
+        <article class="card"><h3>Instalações</h3><div id="installations"></div></article>
+      </div>
+    </section>
+
+    <section id="page-settings" class="page">
+      <article class="card">
+        <h3>Risco e scanner</h3>
+        <form id="settingsForm" class="settings">
+          <label>API Twelve Data<input id="tdKey" type="password" placeholder="fica somente neste navegador"></label>
+          <label>Meta diária<input id="daily_target" type="number" min="1"></label>
+          <label>Stop diário<input id="daily_stop" type="number" min="1"></label>
+          <label>Probabilidade mínima<input id="min_probability" type="number" min=".5" max=".99" step=".01"></label>
+          <label>Margem mínima<input id="min_margin" type="number" min="0" step="1"></label>
+          <label>Loss seguidos<input id="max_consecutive_losses" type="number" min="1"></label>
+          <label>Trades/dia<input id="max_trades_per_day" type="number" min="1"></label>
+          <label>Scan (s)<input id="scan_interval_seconds" type="number" min="60"></label>
+          <label>Ativos/rodada<input id="assets_per_round" type="number" min="1" max="8"></label>
+          <label class="full">Ativos<textarea id="symbols" rows="8"></textarea></label>
+          <button class="primary">Salvar configurações</button>
+        </form>
+        <div id="settingsMsg" class="msg"></div>
+      </article>
+    </section>
+  </main>
+</div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
