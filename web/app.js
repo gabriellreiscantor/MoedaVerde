@@ -4,7 +4,7 @@ import { fetchCandles, analyze } from "./engine.js";
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,signup:false,settings:null,installation:null,status:null,predictions:[],outcomes:[],trades:[],models:[],ranking:[],timer:null,cursor:0};
+const S={session:null,settings:null,installation:null,status:null,predictions:[],outcomes:[],trades:[],models:[],ranking:[],timer:null,cursor:0};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule a MoedaVerde Bridge"],settings:["Configurações","Meta, risco e universo do scanner"]};
 
 boot();
@@ -15,8 +15,8 @@ async function boot(){
   sb.auth.onAuthStateChange(async(_,session)=>{S.session=session;if(session){showApp();await bootstrap()}else showAuth()});
 }
 function bind(){
-  $("toggleAuth").onclick=()=>{S.signup=!S.signup;$("authButton").textContent=S.signup?"Criar conta":"Entrar";$("toggleAuth").textContent=S.signup?"Já tenho conta":"Criar conta";$("authMsg").textContent=""};
   $("authForm").onsubmit=authSubmit;$("logout").onclick=()=>sb.auth.signOut();
+  $("togglePassword").onclick=togglePasswordVisibility;
   document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>go(b.dataset.page));
   document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
   $("settingsForm").onsubmit=saveSettings;$("claimForm").onsubmit=claimExtension;
@@ -26,8 +26,16 @@ function bind(){
 async function authSubmit(e){
   e.preventDefault();const email=$("email").value.trim(),password=$("password").value;
   $("authMsg").textContent="Aguarde...";
-  const {error}=S.signup?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
-  $("authMsg").textContent=error?error.message:(S.signup?"Conta criada. Confirme o e-mail se solicitado.":"");
+  const {error}=await sb.auth.signInWithPassword({email,password});
+  $("authMsg").textContent=error?"E-mail ou senha inválidos.":"";
+}
+function togglePasswordVisibility(){
+  const input=$("password"),show=input.type==="password";
+  input.type=show?"text":"password";
+  $("eyeOpen").classList.toggle("hidden",show);
+  $("eyeClosed").classList.toggle("hidden",!show);
+  $("togglePassword").setAttribute("aria-label",show?"Ocultar senha":"Mostrar senha");
+  $("togglePassword").title=show?"Ocultar senha":"Mostrar senha";
 }
 function showAuth(){$("auth").classList.remove("hidden");$("app").classList.add("hidden")}
 function showApp(){$("auth").classList.add("hidden");$("app").classList.remove("hidden");$("userEmail").textContent=S.session?.user?.email||""}
