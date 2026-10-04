@@ -1,0 +1,2 @@
+-- O schema efetivo do MoedaVerde já está aplicado no projeto Supabase remoto.
+-- Consulte /supabase/README.md e o histórico de migrations do projeto.
