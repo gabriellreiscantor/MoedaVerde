@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MoedaVerde Bridge",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Ponte Chrome do MoedaVerde para telemetria e execução automatizada somente em conta DEMO na Hezilex.",
   "permissions": [
     "activeTab",
@@ -20,7 +20,13 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "MoedaVerde Bridge"
+    "default_title": "MoedaVerde Bridge",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   },
   "content_scripts": [
     {
@@ -34,5 +40,11 @@
       "run_at": "document_idle",
       "all_frames": false
     }
-  ]
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
 }
