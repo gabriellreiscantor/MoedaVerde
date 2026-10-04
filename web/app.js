@@ -132,14 +132,14 @@ async function persistAnalysis(a){
   await sb.from("lab_market_snapshots").insert({client_event_id:snapId,install_id:install,symbol:a.symbol,observed_at:predAt,current_price:a.price,market_source:"twelvedata",regime:a.regime,features:a.features,candles:a.candles.slice(-120)});
   const stats=modelStats();
   const champion=(S.models.find(x=>x.slot==="champion")||{model_key:"trend_momentum"}).model_key;
-  const rows=a.models.map(m=>{const hist=stats[m.key],emp=hist?.acc??.5,w=Math.min(.65,(hist?.n||0)/150),prob=m.confidence*(1-w)+emp*w;return{client_event_id:crypto.randomUUID(),install_id:install,snapshot_client_event_id:snapId,symbol:a.symbol,model_key:m.key,model_slot:m.key===champion?"champion":"challenger",direction:m.direction,confidence_score:m.confidence,buy_score:m.buyScore,sell_score:m.sellScore,calibrated_probability:prob,regime:a.regime,reasons:[],predicted_at:predAt,expires_at:expires}});
+  const rows=a.models.map(m=>{const hist=stats[m.key],emp=hist?.acc??.5,w=Math.min(.65,(hist?.n||0)/150),prob=m.confidence*(1-w)+emp*w;return{client_event_id:crypto.randomUUID(),install_id:install,snapshot_client_event_id:snapId,symbol:a.symbol,model_key:m.key,model_slot:m.key===champion?"champion":"challenger",direction:m.direction,confidence_score:m.confidence,buy_score:m.buyScore,sell_score:m.sellScore,calibrated_probability:prob,regime:a.regime,reasons:[],entry_price:a.price,predicted_at:predAt,expires_at:expires}});
   await sb.from("lab_predictions").insert(rows);
 }
 async function resolveExpired(a){
   const now=new Date(),min=new Date(now.getTime()-12*60000).toISOString();
   const {data:preds}=await sb.from("lab_predictions").select("*").eq("symbol",a.symbol).lte("expires_at",now.toISOString()).gte("expires_at",min).order("expires_at",{ascending:false}).limit(20);
   if(!preds?.length)return;const ids=preds.map(x=>x.client_event_id),{data:done}=await sb.from("lab_prediction_outcomes").select("prediction_client_event_id").in("prediction_client_event_id",ids);const seen=new Set((done||[]).map(x=>x.prediction_client_event_id));
-  const out=preds.filter(p=>!seen.has(p.client_event_id)).map(p=>{const od=a.price>Number(p.current_price||0)?"BUY":a.price<Number(p.current_price||0)?"SELL":"FLAT";return{client_event_id:crypto.randomUUID(),install_id:p.install_id,prediction_client_event_id:p.client_event_id,symbol:p.symbol,model_key:p.model_key,predicted_direction:p.direction,outcome_direction:od,entry_price:null,outcome_price:a.price,is_correct:od!=="FLAT"&&od===p.direction,resolved_at:now.toISOString()}});
+  const out=preds.filter(p=>!seen.has(p.client_event_id)&&Number.isFinite(Number(p.entry_price))).map(p=>{const entry=Number(p.entry_price),od=a.price>entry?"BUY":a.price<entry?"SELL":"FLAT";return{client_event_id:crypto.randomUUID(),install_id:p.install_id,prediction_client_event_id:p.client_event_id,symbol:p.symbol,model_key:p.model_key,predicted_direction:p.direction,outcome_direction:od,entry_price:entry,outcome_price:a.price,is_correct:od!=="FLAT"&&od===p.direction,resolved_at:now.toISOString()}});
   if(out.length)await sb.from("lab_prediction_outcomes").insert(out);
 }
 function rank(analyses){
