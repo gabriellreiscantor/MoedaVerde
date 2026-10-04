@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{width:380px;margin:0;background:#08110d;color:#eef7f1;font:13px Inter,system-ui,sans-serif}.wrap{padding:14px}.head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.title{font-weight:900;font-size:16px}.sub{font-size:10px;color:#7f9388;margin-top:3px}.pill{padding:5px 8px;border-radius:999px;background:#253129;color:#a8b9af;font-size:10px;font-weight:800}.ok{background:#10371f;color:#69e591}.warn{background:#3a3016;color:#f0cc67}.bad{background:#421b21;color:#ff94a0}.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.card,details{border:1px solid #203329;background:#0e1913;border-radius:12px}.card{padding:10px}.k{font-size:9px;text-transform:uppercase;color:#71857a;letter-spacing:.05em}.v{font-weight:800;margin-top:4px}.controls,.row{display:flex;gap:7px;margin-top:9px}button{flex:1;border:1px solid #294137;background:#14231c;color:#fff;border-radius:9px;padding:9px;font-weight:800;cursor:pointer}.primary{background:#41df7a;color:#04150a;border:0}.danger{background:#35171c;border-color:#57232b;color:#ff9ba7}summary{padding:10px;cursor:pointer;font-weight:800}.inside{padding:0 10px 10px}label{display:block;color:#81958a;font-size:10px;margin-top:7px}input{width:100%;margin-top:4px;background:#08110d;color:#fff;border:1px solid #263d33;border-radius:8px;padding:7px;font:10px ui-monospace,monospace}.cal{display:grid;grid-template-columns:1fr 1fr;gap:6px}.cal button{font-size:10px;padding:7px}.msg{font-size:10px;color:#81958a;line-height:1.4;margin-top:8px}.foot{text-align:center;color:#5f7167;font-size:9px;margin-top:9px}
+</style></head><body><div class="wrap">
+<div class="head"><div><div class="title">MoedaVerde Bridge <span class="sub">v0.5.0</span></div><div class="sub">Ponte DEMO entre a central e a Hezilex</div></div><span id="runPill" class="pill">PARADA</span></div>
+<div class="cards">
+ <div class="card"><div class="k">Central</div><div id="central" class="v warn">Verificando...</div><div id="centralMeta" class="sub"></div></div>
+ <div class="card"><div class="k">Hezilex</div><div id="page" class="v warn">Verificando...</div><div id="pageMeta" class="sub"></div></div>
+ <div class="card"><div class="k">Conta</div><div id="demo" class="v">—</div><div id="demoMeta" class="sub"></div></div>
+ <div class="card"><div class="k">Calibração</div><div id="calState" class="v">0/8</div><div class="sub">elementos reconhecidos</div></div>
+</div>
+<div class="controls"><button id="sync" class="primary">Sincronizar</button><button id="arm">Armar DEMO</button><button id="stop" class="danger">Parar</button></div>
+<details open><summary>Vincular ao MoedaVerde</summary><div class="inside">
+<label>ID da instalação<input id="installId" readonly></label>
+<label>Código de pareamento<input id="bridgeToken" type="password" readonly></label>
+<div class="row"><button id="copyId">Copiar ID</button><button id="copyToken">Copiar código</button></div>
+<div class="msg">No site MoedaVerde, abra <b>Conexão</b> e informe os dois valores uma única vez.</div>
+</div></details>
+<details><summary>Calibrar Hezilex</summary><div class="inside"><div class="cal">
+<button data-cal="demoBadge">DEMO</button><button data-cal="balance">Saldo</button><button data-cal="expiryDisplay">Expiração 5m</button><button data-cal="buyButton">Comprar</button><button data-cal="sellButton">Vender</button><button data-cal="assetButton">Seletor ativo</button><button data-cal="assetDisplay">Ativo atual</button><button data-cal="assetSearch">Busca ativo</button>
+</div><div class="msg">Clique em um botão acima e depois no elemento correspondente dentro da Hezilex.</div></div></details>
+<div class="foot">A inteligência e o histórico ficam na central. Esta extensão executa apenas em DEMO.</div>
+</div><script src="./popup.js"></script></body></html>
