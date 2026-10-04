@@ -6,7 +6,7 @@ function bind(){
  $("arm").onclick=async()=>{await sendPage({type:"START"});await refresh()};
  $("stop").onclick=async()=>{await sendPage({type:"STOP"});await refresh()};
  $("copyId").onclick=()=>copy("installId");$("copyToken").onclick=()=>copy("bridgeToken");
- document.querySelectorAll("[data-cal]").forEach(b=>b.onclick=async()=>{await sendPage({type:"CALIBRATE",kind:b.dataset.cal});window.close()});
+ document.querySelectorAll("[data-cal]").forEach(b=>b.onclick=()=>startCalibration(b.dataset.cal));
 }
 async function refresh(){
  const info=await chrome.runtime.sendMessage({type:"GET_MV_BRIDGE_INFO"}).catch(()=>null);
@@ -22,3 +22,10 @@ async function refresh(){
 }
 async function sendPage(msg){const tabs=await chrome.tabs.query({active:true,currentWindow:true});const t=tabs[0];if(!t?.id)return null;try{return await chrome.tabs.sendMessage(t.id,msg)}catch{return null}}
 async function copy(id){const v=$(id).value;if(v)await navigator.clipboard.writeText(v)}
+
+async function startCalibration(kind){
+ const tabs=await chrome.tabs.query({active:true,currentWindow:true});
+ const t=tabs[0];if(!t?.id)return;
+ chrome.tabs.sendMessage(t.id,{type:"CALIBRATE",kind}).catch(()=>{});
+ setTimeout(()=>window.close(),60);
+}
