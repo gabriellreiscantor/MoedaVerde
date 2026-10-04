@@ -4,7 +4,7 @@ import { fetchCandles, analyze } from "./engine.js";
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,status:null,predictions:[],outcomes:[],trades:[],models:[],ranking:[],timer:null,cursor:0};
+const S={session:null,settings:null,installation:null,status:null,calibrations:[],predictions:[],outcomes:[],trades:[],models:[],ranking:[],timer:null,cursor:0};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule a MoedaVerde Bridge"],settings:["Configurações","Meta, risco e universo do scanner"]};
 
 boot();
@@ -48,15 +48,16 @@ async function ensureProfile(){
 }
 async function refresh(){
   const uid=S.session.user.id;
-  const [set,ins,mods,preds,outs,trades]=await Promise.all([
+  const [set,ins,mods,preds,outs,trades,cals]=await Promise.all([
     sb.from("mv_settings").select("*").eq("user_id",uid).maybeSingle(),
     sb.from("mv_installations").select("*").eq("user_id",uid).eq("active",true).order("claimed_at",{ascending:false}).limit(5),
     sb.from("mv_model_registry").select("*").order("slot",{ascending:true}),
     sb.from("lab_predictions").select("*").order("predicted_at",{ascending:false}).limit(120),
     sb.from("lab_prediction_outcomes").select("*").order("resolved_at",{ascending:false}).limit(500),
-    sb.from("lab_demo_actions").select("*").order("opened_at",{ascending:false}).limit(100)
+    sb.from("lab_demo_actions").select("*").order("opened_at",{ascending:false}).limit(100),
+    sb.from("mv_platform_calibrations").select("platform_key,page_key,profile_key,revision,selectors,verified_at,updated_at").eq("active",true).order("updated_at",{ascending:false})
   ]);
-  S.settings=set.data||defaults();S.installation=ins.data?.[0]||null;S.models=mods.data||[];S.predictions=preds.data||[];S.outcomes=outs.data||[];S.trades=trades.data||[];
+  S.settings=set.data||defaults();S.installation=ins.data?.[0]||null;S.models=mods.data||[];S.predictions=preds.data||[];S.outcomes=outs.data||[];S.trades=trades.data||[];S.calibrations=cals.data||[];
   if(S.installation){const st=await sb.from("mv_extension_status").select("*").eq("install_id",S.installation.install_id).maybeSingle();S.status=st.data||null}else S.status=null;
   render();
 }
@@ -91,7 +92,10 @@ async function claimExtension(e){
 }
 function renderInstallations(){
   const el=$("installations");if(!S.installation){el.innerHTML='<div class="empty">Nenhuma extensão vinculada.</div>';return}
-  el.innerHTML=`<div class="install"><b>${esc(S.installation.label)}</b><small>${esc(S.installation.install_id)}</small><small>Hezilex · ${S.installation.active?"ativa":"inativa"}</small></div>`;
+  const cal=S.calibrations.find(x=>x.platform_key===S.installation.platform&&x.page_key==="traderoom");
+  const count=cal?Object.keys(cal.selectors||{}).length:0;
+  const cloud=cal?`Calibração cloud r${cal.revision} · ${count}/8`:"Calibração cloud aguardando primeira sincronização";
+  el.innerHTML=`<div class="install"><b>${esc(S.installation.label)}</b><small>${esc(S.installation.install_id)}</small><small>${esc(S.installation.platform||"hezilex")} · ${S.installation.active?"ativa":"inativa"}</small><small>${esc(cloud)}</small></div>`;
 }
 function renderPredictions(){
   const rows=S.ranking.length?S.ranking:S.predictions.slice(0,20).map(p=>({symbol:p.symbol,direction:p.direction,prob:Number(p.calibrated_probability||p.confidence_score||0),margin:Math.round(Math.abs(Number(p.buy_score||50)-Number(p.sell_score||50))),regime:p.regime,model:p.model_key}));
