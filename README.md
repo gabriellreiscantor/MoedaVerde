@@ -1,2 +1,3 @@
 # MoedaVerde
-Site para MoedaVerde
+
+Repositório base para criação do site.
