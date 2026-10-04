@@ -3,67 +3,127 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#050907">
 <title>MoedaVerde</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="./assets/icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="./assets/icons/favicon-16.png">
 <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+<div class="ambient ambient-a"></div>
+<div class="ambient ambient-b"></div>
+
 <div id="auth" class="auth">
-  <form id="authForm" class="card auth-card">
-    <div class="logo"><img src="./assets/icons/moedaverde-128.png" alt="MoedaVerde"></div>
+  <form id="authForm" class="auth-card">
+    <div class="auth-glow"></div>
+    <div class="logo auth-logo"><img src="./assets/icons/moedaverde-128.png" alt="MoedaVerde"></div>
+    <div class="eyebrow">PRIVATE MARKET LAB</div>
     <h1>MoedaVerde</h1>
-    <p>Central privada de pesquisa, aprendizado e execução DEMO.</p>
-    <input id="email" type="email" placeholder="E-mail" required>
-    <div class="password-field">
-      <input id="password" type="password" placeholder="Senha" minlength="6" required autocomplete="current-password">
-      <button id="togglePassword" class="password-toggle" type="button" aria-label="Mostrar senha" title="Mostrar senha">
-        <svg id="eyeOpen" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-        <svg id="eyeClosed" class="hidden" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.3 3.1"/><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 4-.8"/></svg>
-      </button>
+    <p>Pesquisa, aprendizado e execução DEMO em uma central única.</p>
+    <div class="field">
+      <span class="field-label">E-mail</span>
+      <input id="email" type="email" placeholder="seu@email.com" required autocomplete="email">
     </div>
-    <button id="authButton" class="primary">Entrar</button>
+    <div class="field">
+      <span class="field-label">Senha</span>
+      <div class="password-field">
+        <input id="password" type="password" placeholder="••••••••" minlength="6" required autocomplete="current-password">
+        <button id="togglePassword" class="password-toggle" type="button" aria-label="Mostrar senha" title="Mostrar senha">
+          <svg id="eyeOpen" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg id="eyeClosed" class="hidden" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.3 3.1"/><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 4-.8"/></svg>
+        </button>
+      </div>
+    </div>
+    <button id="authButton" class="btn primary auth-submit">
+      <span>Entrar na central</span><span class="btn-arrow">↗</span>
+    </button>
     <div id="authMsg" class="msg"></div>
+    <div class="auth-foot"><span class="status-dot"></span> Ambiente privado · DEMO-first</div>
   </form>
 </div>
 
 <div id="app" class="shell hidden">
-  <aside>
-    <div class="brand"><div class="logo small"><img src="./assets/icons/moedaverde-128.png" alt=""></div><div><b>MoedaVerde</b><small>Trading Lab</small></div></div>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo small"><img src="./assets/icons/moedaverde-128.png" alt=""></div>
+      <div class="brand-copy"><b>MoedaVerde</b><small>Market Intelligence</small></div>
+    </div>
+
+    <div class="sidebar-label">Workspace</div>
     <nav>
-      <button class="nav active" data-page="dashboard">Visão geral</button>
-      <button class="nav" data-page="opportunities">Oportunidades</button>
-      <button class="nav" data-page="models">Aprendizado</button>
-      <button class="nav" data-page="journal">Diário</button>
-      <button class="nav" data-page="connection">Conexão</button>
-      <button class="nav" data-page="settings">Configurações</button>
+      <button class="nav active" data-page="dashboard"><span class="nav-icon">⌂</span><span>Visão geral</span></button>
+      <button class="nav" data-page="opportunities"><span class="nav-icon">⌁</span><span>Oportunidades</span></button>
+      <button class="nav" data-page="models"><span class="nav-icon">◇</span><span>Aprendizado</span></button>
+      <button class="nav" data-page="journal"><span class="nav-icon">≡</span><span>Diário</span></button>
+      <button class="nav" data-page="connection"><span class="nav-icon">⌘</span><span>Conexão</span></button>
+      <button class="nav" data-page="settings"><span class="nav-icon">⚙</span><span>Configurações</span></button>
     </nav>
-    <div class="aside-foot"><span id="userEmail"></span><button id="logout">Sair</button></div>
+
+    <div class="sidebar-card">
+      <div class="sidebar-card-top"><span class="status-dot"></span><span>Cloud memory</span></div>
+      <strong>Supabase ativo</strong>
+      <small>Histórico, modelos e calibrações sincronizados.</small>
+    </div>
+
+    <div class="aside-foot">
+      <div class="user-chip"><span class="user-avatar">G</span><span id="userEmail"></span></div>
+      <button id="logout">Sair da conta</button>
+    </div>
   </aside>
 
   <main>
-    <header>
-      <div><h2 id="title">Visão geral</h2><p id="subtitle">Estado do laboratório em tempo real</p></div>
-      <div class="pills"><span id="bridgePill" class="pill warn">EXTENSÃO OFFLINE</span><span class="pill">DEMO</span></div>
+    <header class="topbar">
+      <div>
+        <div class="eyebrow page-eyebrow">MOEDAVERDE OS</div>
+        <h2 id="title">Visão geral</h2>
+        <p id="subtitle">Estado do laboratório em tempo real</p>
+      </div>
+      <div class="top-actions">
+        <span id="bridgePill" class="pill warn"><i></i>EXTENSÃO OFFLINE</span>
+        <span class="pill neutral"><i></i>DEMO</span>
+      </div>
     </header>
 
     <section id="page-dashboard" class="page active">
       <div class="metrics">
-        <article class="metric"><span>Saldo</span><strong id="balance">R$ —</strong><small id="balanceMeta">aguardando extensão</small></article>
-        <article class="metric"><span>P/L hoje</span><strong id="dailyPnl">R$ 0,00</strong><small id="dailyTrades">0 trades</small></article>
-        <article class="metric"><span>Meta diária</span><strong id="dailyTarget">R$ 100,00</strong><small id="targetPct">0% da meta</small></article>
-        <article class="metric"><span>Aprendizado</span><strong id="resolved">0</strong><small id="pending">0 pendentes</small></article>
+        <article class="metric metric-balance">
+          <div class="metric-top"><span>Saldo</span><span class="metric-glyph">₿</span></div>
+          <strong id="balance">R$ —</strong><small id="balanceMeta">aguardando extensão</small>
+        </article>
+        <article class="metric">
+          <div class="metric-top"><span>P/L hoje</span><span class="metric-glyph">↗</span></div>
+          <strong id="dailyPnl">R$ 0,00</strong><small id="dailyTrades">0 trades</small>
+        </article>
+        <article class="metric">
+          <div class="metric-top"><span>Meta diária</span><span class="metric-glyph">◎</span></div>
+          <strong id="dailyTarget">R$ 100,00</strong><small id="targetPct">0% da meta</small>
+        </article>
+        <article class="metric">
+          <div class="metric-top"><span>Aprendizado</span><span class="metric-glyph">◈</span></div>
+          <strong id="resolved">0</strong><small id="pending">0 pendentes</small>
+        </article>
       </div>
 
-      <div class="grid2">
-        <article class="card">
-          <div class="card-head"><div><h3>Mercado</h3><small id="chartMeta">últimos candles salvos</small></div><select id="chartSymbol"></select></div>
-          <canvas id="chart" width="900" height="360"></canvas>
+      <div class="grid2 dashboard-main">
+        <article class="card chart-card">
+          <div class="card-head">
+            <div><div class="section-kicker">MARKET FEED</div><h3>Mercado</h3><small id="chartMeta">últimos candles salvos</small></div>
+            <select id="chartSymbol" class="compact-select"></select>
+          </div>
+          <div class="chart-shell"><canvas id="chart" width="900" height="360"></canvas></div>
         </article>
-        <article class="card">
-          <div class="card-head"><h3>Controle DEMO</h3><span id="enginePill" class="pill">PARADO</span></div>
-          <div class="buttons"><button id="start" class="primary">Iniciar central</button><button id="scan">Analisar agora</button><button id="stop" class="danger">Parar</button></div>
+
+        <article class="card control-card">
+          <div class="card-head"><div><div class="section-kicker">EXECUTION BRIDGE</div><h3>Controle DEMO</h3></div><span id="enginePill" class="pill">PARADO</span></div>
+          <div class="buttons">
+            <button id="start" class="btn primary"><span class="btn-dot"></span>Iniciar central</button>
+            <button id="scan" class="btn secondary">Analisar agora</button>
+            <button id="stop" class="btn danger">Parar</button>
+          </div>
           <div class="status-list">
             <div><span>Extensão</span><b id="bridgeState">—</b></div>
             <div><span>Conta</span><b id="demoState">—</b></div>
@@ -74,52 +134,63 @@
       </div>
 
       <div class="grid2">
-        <article class="card"><div class="card-head"><h3>Melhores oportunidades</h3><button data-go="opportunities">Ver todas</button></div><div id="topOpps"></div></article>
-        <article class="card"><div class="card-head"><h3>Modelos</h3><button data-go="models">Detalhes</button></div><div id="modelSummary"></div></article>
+        <article class="card"><div class="card-head"><div><div class="section-kicker">RANKING</div><h3>Melhores oportunidades</h3></div><button class="text-btn" data-go="opportunities">Ver todas <span>↗</span></button></div><div id="topOpps"></div></article>
+        <article class="card"><div class="card-head"><div><div class="section-kicker">MODEL LAB</div><h3>Modelos</h3></div><button class="text-btn" data-go="models">Detalhes <span>↗</span></button></div><div id="modelSummary"></div></article>
       </div>
     </section>
 
-    <section id="page-opportunities" class="page"><article class="card"><div class="card-head"><h3>Oportunidades recentes</h3><button id="refreshOpps">Atualizar</button></div><div id="oppsTable"></div></article></section>
-    <section id="page-models" class="page"><div class="grid2"><article class="card"><h3>Champion / Challengers</h3><div id="modelsTable"></div></article><article class="card"><h3>Resumo estatístico</h3><div id="modelStats"></div></article></div></section>
-    <section id="page-journal" class="page"><article class="card"><div class="card-head"><h3>Operações DEMO</h3><button id="refreshJournal">Atualizar</button></div><div id="journalTable"></div></article></section>
+    <section id="page-opportunities" class="page">
+      <article class="card full-card"><div class="card-head"><div><div class="section-kicker">SIGNALS</div><h3>Oportunidades recentes</h3><small>Previsões e probabilidade calibrada por modelo.</small></div><button id="refreshOpps" class="btn secondary small-btn">Atualizar</button></div><div id="oppsTable"></div></article>
+    </section>
+
+    <section id="page-models" class="page">
+      <div class="grid2"><article class="card"><div class="section-kicker">MODEL ARENA</div><h3>Champion / Challengers</h3><div id="modelsTable"></div></article><article class="card"><div class="section-kicker">PERFORMANCE</div><h3>Resumo estatístico</h3><div id="modelStats"></div></article></div>
+    </section>
+
+    <section id="page-journal" class="page">
+      <article class="card full-card"><div class="card-head"><div><div class="section-kicker">AUDIT LOG</div><h3>Operações DEMO</h3></div><button id="refreshJournal" class="btn secondary small-btn">Atualizar</button></div><div id="journalTable"></div></article>
+    </section>
 
     <section id="page-connection" class="page">
       <div class="grid2">
-        <article class="card">
+        <article class="card form-card">
+          <div class="section-kicker">BRIDGE PAIRING</div>
           <h3>Vincular extensão Chrome</h3>
-          <p class="muted">Cole o ID da instalação e o código de pareamento exibidos pela MoedaVerde Bridge.</p>
+          <p class="muted">Cole o ID da instalação e o código exibidos pela MoedaVerde Bridge.</p>
           <form id="claimForm">
-            <label>ID da instalação<input id="installId" required></label>
-            <label>Código de pareamento<input id="bridgeToken" type="password" required></label>
-            <button class="primary">Vincular extensão</button>
+            <label><span>ID da instalação</span><input id="installId" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
+            <label><span>Código de pareamento</span><input id="bridgeToken" type="password" required placeholder="••••••••••••••••"></label>
+            <button class="btn primary">Vincular extensão</button>
           </form>
           <div id="claimMsg" class="msg"></div>
         </article>
-        <article class="card"><h3>Instalações</h3><div id="installations"></div></article>
+        <article class="card"><div class="section-kicker">DEVICES</div><h3>Instalações</h3><div id="installations"></div></article>
       </div>
     </section>
 
     <section id="page-settings" class="page">
-      <article class="card">
-        <h3>Risco e scanner</h3>
+      <article class="card full-card form-card">
+        <div class="card-head"><div><div class="section-kicker">SYSTEM PARAMETERS</div><h3>Risco e scanner</h3><small>Defina os limites do laboratório e o universo monitorado.</small></div></div>
         <form id="settingsForm" class="settings">
-          <label>API Twelve Data<input id="tdKey" type="password" placeholder="fica somente neste navegador"></label>
-          <label>Meta diária<input id="daily_target" type="number" min="1"></label>
-          <label>Stop diário<input id="daily_stop" type="number" min="1"></label>
-          <label>Probabilidade mínima<input id="min_probability" type="number" min=".5" max=".99" step=".01"></label>
-          <label>Margem mínima<input id="min_margin" type="number" min="0" step="1"></label>
-          <label>Loss seguidos<input id="max_consecutive_losses" type="number" min="1"></label>
-          <label>Trades/dia<input id="max_trades_per_day" type="number" min="1"></label>
-          <label>Scan (s)<input id="scan_interval_seconds" type="number" min="60"></label>
-          <label>Ativos/rodada<input id="assets_per_round" type="number" min="1" max="8"></label>
-          <label class="full">Ativos<textarea id="symbols" rows="8"></textarea></label>
-          <button class="primary">Salvar configurações</button>
+          <label class="full"><span>API Twelve Data</span><input id="tdKey" type="password" placeholder="Chave privada neste navegador"></label>
+          <label><span>Meta diária</span><input id="daily_target" type="number" min="1"></label>
+          <label><span>Stop diário</span><input id="daily_stop" type="number" min="1"></label>
+          <label><span>Probabilidade mínima</span><input id="min_probability" type="number" min=".5" max=".99" step=".01"></label>
+          <label><span>Margem mínima</span><input id="min_margin" type="number" min="0" step="1"></label>
+          <label><span>Loss seguidos</span><input id="max_consecutive_losses" type="number" min="1"></label>
+          <label><span>Trades/dia</span><input id="max_trades_per_day" type="number" min="1"></label>
+          <label><span>Scan (s)</span><input id="scan_interval_seconds" type="number" min="60"></label>
+          <label><span>Ativos/rodada</span><input id="assets_per_round" type="number" min="1" max="8"></label>
+          <label class="full"><span>Ativos monitorados</span><textarea id="symbols" rows="8"></textarea></label>
+          <button class="btn primary save-btn">Salvar configurações</button>
         </form>
         <div id="settingsMsg" class="msg"></div>
       </article>
     </section>
   </main>
 </div>
+
+<div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
 <script type="module" src="./app.js"></script>
 </body>
