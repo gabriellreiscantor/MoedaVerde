@@ -57,11 +57,13 @@ class Agent:
             "search": False,
             "message": "Hezilex não conectada.",
         }
+        raw_core = await self.adapter.debug_core_readings() if health.connected else {}
         return {
             "agent_version": __version__,
             "cdp_url": self.cfg.cdp_url,
             "cloud": cloud_info,
             "health": health.to_dict(),
+            "raw_core": raw_core,
             "asset_probe": asset_probe,
             "operational_count": health.operational_count if asset_probe.get("ok") else min(7, health.operational_count),
         }
