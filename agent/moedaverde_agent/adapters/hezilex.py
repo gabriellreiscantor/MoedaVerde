@@ -102,8 +102,22 @@ class HezilexAdapter(PlatformAdapter):
             return None
 
     async def _demo(self, page: Page) -> bool:
-        body = await page.locator("body").inner_text()
-        return bool(re.search(r"conta\s*demo|demo|treino|practice|virtual", body, re.I))
+        candidates = [
+            page.locator(".account-resume"),
+            page.locator("[class*='account']"),
+            page.get_by_text(re.compile(r"conta\s*demo|demo|treino|practice|virtual", re.I)),
+        ]
+        for loc in candidates:
+            try:
+                if await loc.count() and re.search(
+                    r"conta\s*demo|demo|treino|practice|virtual",
+                    await loc.first.inner_text(),
+                    re.I,
+                ):
+                    return True
+            except Exception:
+                continue
+        return False
 
     async def _expiry_minutes(self, page: Page) -> int | None:
         for loc in [
@@ -120,7 +134,6 @@ class HezilexAdapter(PlatformAdapter):
             buy = await self._buy(page)
             sell = await self._sell(page)
             asset_button = await self._asset_button(page)
-            search = await self._asset_search(page)
             current = await self._current_asset(page)
             balance = await self._balance(page)
             demo = await self._demo(page)
@@ -134,12 +147,33 @@ class HezilexAdapter(PlatformAdapter):
                 buy_ready=await self._visible(buy) and await buy.first.is_enabled(),
                 sell_ready=await self._visible(sell) and await sell.first.is_enabled(),
                 asset_switch_ready=await self._visible(asset_button),
-                search_ready=await self._visible(search),
+                # The search field is normally hidden until the asset menu opens.
+                # Full validation is done by probe_asset_controls() / doctor.
+                search_ready=await self._visible(asset_button),
                 message="Hezilex operacional" if demo and expiry == 5 else "Hezilex conectada; proteção DEMO/5m incompleta",
                 details={"url": page.url},
             )
         except Exception as exc:
             return PlatformHealth(connected=False, message=str(exc), details={"error": str(exc)})
+
+    async def probe_asset_controls(self) -> dict[str, Any]:
+        page = await self._page()
+        button = await self._asset_button(page)
+        if not await self._visible(button):
+            return {"ok": False, "button": False, "search": False, "message": "Seletor de ativo não encontrado."}
+        try:
+            search = await self._open_asset_menu(page)
+            ok = await self._visible(search)
+            return {
+                "ok": ok,
+                "button": True,
+                "search": ok,
+                "message": "Seletor e busca operacionais." if ok else "Busca não apareceu.",
+            }
+        except Exception as exc:
+            return {"ok": False, "button": True, "search": False, "message": str(exc)}
+        finally:
+            await self._close_asset_menu(page)
 
     async def _open_asset_menu(self, page: Page) -> Locator:
         search = await self._asset_search(page)
