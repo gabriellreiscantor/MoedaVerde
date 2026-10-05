@@ -106,12 +106,11 @@ function render(){
   const ready=controlsReady&&!!installation;
   const arm=$("armAgent"),disarm=$("disarmAgent"),sw=$("switchAgentAsset"),state=$("agentExecutionState");
   const buy=$("testBuyDemo"),sell=$("testSellDemo");
-  const scannerRunning=localStorage.getItem("mv_running")==="1";
   if(arm)arm.disabled=busy||!ready||armed||!safe;
   if(disarm)disarm.disabled=busy||!ready||!armed;
   if(sw)sw.disabled=busy||!ready||armed||!safe;
-  if(buy)buy.disabled=busy||!ready||!armed||!safe||scannerRunning;
-  if(sell)sell.disabled=busy||!ready||!armed||!safe||scannerRunning;
+  if(buy)buy.disabled=busy||!ready||!armed||!safe;
+  if(sell)sell.disabled=busy||!ready||!armed||!safe;
   if(state)state.textContent=armed?"ARMADO":"PARADO";
 }
 
@@ -154,7 +153,7 @@ async function handleControlClick(e){
     }else if(btn.id==="testBuyDemo"||btn.id==="testSellDemo"){
       requireDemo5m();
       if(!status?.running)throw new Error("Arme o Agent DEMO primeiro.");
-      if(localStorage.getItem("mv_running")==="1")throw new Error("Pause a Central antes do teste manual.");
+
       const symbol=$("agentAssetSymbol")?.value||"";
       if(!symbol)throw new Error("Escolha um ativo.");
       const direction=btn.id==="testBuyDemo"?"BUY":"SELL";
