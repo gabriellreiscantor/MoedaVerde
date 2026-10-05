@@ -1,5 +1,9 @@
 name: Build MoedaVerde Windows
 
+concurrency:
+  group: build-moedaverde-windows
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
   push:
