@@ -113,7 +113,7 @@ async function sync(){
   const reg=await bridge("register");
   const st=await chrome.storage.local.get([
     "mvCentralSettings","mvAvailable","mvAvailableAt","mvOpenTrade",
-    "mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload"
+    "mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload","mvCalibrationDirty"
   ]);
   let settings=st.mvCentralSettings||null;
   let page=await pageMessage({type:"GET_STATUS"});
@@ -129,7 +129,7 @@ async function sync(){
 
   await settleOpenTrade(st.mvOpenTrade,page?.diagnostics||null);
   const local=await chrome.storage.local.get([
-    "mvAvailable","mvAvailableAt","mvOpenTrade","mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload"
+    "mvAvailable","mvAvailableAt","mvOpenTrade","mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload","mvCalibrationDirty"
   ]);
   const d=page?.diagnostics||{};
   const selectors=local.mvSelectors&&typeof local.mvSelectors==="object"?local.mvSelectors:{};
@@ -143,7 +143,8 @@ async function sync(){
       selectors,
       asset_aliases:{},
       metadata:{
-        selector_count:Object.keys(selectors).length,
+        selector_count:8,
+        optional_selector_count:["expiryMinus","expiryPlus","stakeDisplay"].filter(k=>!!selectors[k]).length,
         url:"https://app.hezilex.com/traderoom",
         legacy_migration:local.mvLegacyMigration||null,
         extension_version:chrome.runtime.getManifest().version
@@ -192,7 +193,7 @@ async function sync(){
     await chrome.storage.local.set({mvCalibrationReadyForUpload:false});
   }
 
-  if(data.calibration?.selectors&&Object.keys(data.calibration.selectors).length){
+  if(data.calibration?.selectors&&Object.keys(data.calibration.selectors).length&&!local.mvCalibrationDirty){
     const cloudRevision=Number(data.calibration.revision||0);
     const localRevision=Number(local.mvCloudCalibration?.revision||0);
     if(cloudRevision>=localRevision){
