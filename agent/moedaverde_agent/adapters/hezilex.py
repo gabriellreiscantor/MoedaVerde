@@ -113,63 +113,152 @@ class HezilexAdapter(PlatformAdapter):
                 return value
         return None
 
-    async def _balance(self, page: Page) -> float | None:
-        raw = ""
-        cloud = self._cloud(page, "balance")
-        if cloud is not None:
-            raw = await self._text(cloud)
-        if not raw:
-            for loc in [
-                page.locator(".account-resume .text-orange .countup-wrap span"),
-                page.locator(".text-orange .countup-wrap span"),
-            ]:
-                raw = await self._text(loc)
-                if raw:
-                    break
+    @staticmethod
+    def _parse_money(raw: str) -> float | None:
         if not raw:
             return None
         cleaned = re.sub(r"[^0-9,.-]", "", raw)
         cleaned = re.sub(r"\.(?=\d{3}(?:\D|$))", "", cleaned).replace(",", ".")
         try:
-            return float(cleaned)
+            value = float(cleaned)
+            return value
         except ValueError:
             return None
 
-    async def _demo(self, page: Page) -> bool:
+    async def _balance(self, page: Page) -> float | None:
+        # 1) exact cloud selector when still valid
+        cloud = self._cloud(page, "balance")
+        if cloud is not None:
+            value = self._parse_money(await self._text(cloud))
+            if value is not None:
+                return value
+
+        # 2) stable account-area selectors used by the extension
+        for loc in [
+            page.locator(".account-resume .text-orange .countup-wrap span"),
+            page.locator(".account-resume .text-orange"),
+            page.locator(".text-orange .countup-wrap span"),
+        ]:
+            try:
+                count = min(await loc.count(), 12)
+                for i in range(count):
+                    item = loc.nth(i)
+                    if await item.is_visible():
+                        value = self._parse_money(await self._text(item))
+                        if value is not None:
+                            return value
+            except Exception:
+                continue
+
+        # 3) bounded fallback: only visible account-resume blocks
+        accounts = page.locator(".account-resume")
+        try:
+            count = min(await accounts.count(), 12)
+            for i in range(count):
+                block = accounts.nth(i)
+                if not await block.is_visible():
+                    continue
+                block_text = await self._text(block)
+                match = re.search(r"R\$\s*[0-9.]+(?:,[0-9]{1,2})?", block_text, re.I)
+                if match:
+                    value = self._parse_money(match.group(0))
+                    if value is not None:
+                        return value
+        except Exception:
+            pass
+        return None
+
+    async def _account_label(self, page: Page) -> str | None:
         cloud = self._cloud(page, "demoBadge")
         if cloud is not None:
             value = await self._text(cloud)
-            if re.search(r"conta\s*demo|demo|treino|practice|virtual", value, re.I):
-                return True
-        candidates = [
-            page.locator(".account-resume"),
-            page.locator("[class*='account']"),
-            page.get_by_text(re.compile(r"conta\s*demo|demo|treino|practice|virtual", re.I)),
-        ]
-        for loc in candidates:
+            if value:
+                return value
+
+        candidates = page.locator(".account-resume")
+        try:
+            count = min(await candidates.count(), 12)
+            for i in range(count):
+                item = candidates.nth(i)
+                if not await item.is_visible():
+                    continue
+                value = await self._text(item)
+                if re.search(r"conta\s*(demo|principal)|demo|treino|practice|virtual", value, re.I):
+                    return value
+        except Exception:
+            pass
+
+        for pattern in (
+            r"conta\s*demo",
+            r"conta\s*principal",
+            r"demo",
+            r"treino",
+            r"practice",
+            r"virtual",
+        ):
             try:
-                if await loc.count() and re.search(
-                    r"conta\s*demo|demo|treino|practice|virtual",
-                    await loc.first.inner_text(),
-                    re.I,
-                ):
-                    return True
+                loc = page.get_by_text(re.compile(pattern, re.I))
+                count = min(await loc.count(), 8)
+                for i in range(count):
+                    item = loc.nth(i)
+                    if await item.is_visible():
+                        value = await self._text(item)
+                        if value:
+                            return value
             except Exception:
                 continue
-        return False
+        return None
+
+    async def _demo(self, page: Page) -> bool:
+        label = await self._account_label(page)
+        if not label:
+            return False
+        if re.search(r"conta\s*principal|principal", label, re.I):
+            return False
+        return bool(re.search(r"conta\s*demo|demo|treino|practice|virtual", label, re.I))
 
     async def _expiry_minutes(self, page: Page) -> int | None:
+        pattern = re.compile(r"(^|\D)5\s*(min|m)\b|00:?05:?00", re.I)
+
+        # 1) cloud selector
         cloud = self._cloud(page, "expiryDisplay")
         if cloud is not None:
             value = await self._text(cloud)
-            if re.search(r"(^|\D)5\s*(min|m)?($|\D)|00:?05:?00", value, re.I):
+            if pattern.search(value):
                 return 5
-        for loc in [
-            page.locator("text=/5\s*(min|m)\b/i"),
-            page.locator("text=/00:?05:?00/"),
-        ]:
-            if await self._visible(loc):
-                return 5
+
+        # 2) targeted expiry/control area; bounded so this stays light
+        for selector in (
+            ".layout_1 .icon-content .r-content",
+            ".layout_1 [class*='r-content']",
+            ".layout_1 .item .icon-content",
+            "section:nth-of-type(2) .icon-content .r-content",
+        ):
+            loc = page.locator(selector)
+            try:
+                count = min(await loc.count(), 20)
+                for i in range(count):
+                    item = loc.nth(i)
+                    if await item.is_visible():
+                        value = await self._text(item)
+                        if pattern.search(value):
+                            return 5
+            except Exception:
+                continue
+
+        # 3) text engine fallback, still only for exact 5m-like labels
+        for regex in (
+            re.compile(r"^\s*5\s*(min|m)\s*$", re.I),
+            re.compile(r"^\s*00:?05:?00\s*$", re.I),
+        ):
+            try:
+                loc = page.get_by_text(regex)
+                count = min(await loc.count(), 10)
+                for i in range(count):
+                    if await loc.nth(i).is_visible():
+                        return 5
+            except Exception:
+                continue
         return None
 
     async def health(self) -> PlatformHealth:
@@ -180,7 +269,8 @@ class HezilexAdapter(PlatformAdapter):
             asset_button = await self._asset_button(page)
             current = await self._current_asset(page)
             balance = await self._balance(page)
-            demo = await self._demo(page)
+            account_label = await self._account_label(page)
+            demo = bool(account_label and not re.search(r"principal", account_label, re.I) and re.search(r"demo|treino|practice|virtual", account_label, re.I))
             expiry = await self._expiry_minutes(page)
             return PlatformHealth(
                 connected=True,
@@ -195,7 +285,7 @@ class HezilexAdapter(PlatformAdapter):
                 # Full validation is done by probe_asset_controls() / doctor.
                 search_ready=await self._visible(asset_button),
                 message="Hezilex operacional" if demo and expiry == 5 else "Hezilex conectada; proteção DEMO/5m incompleta",
-                details={"url": page.url, "cloud_selector_count": len(self.selectors)},
+                details={"url": page.url, "cloud_selector_count": len(self.selectors), "account_label": account_label},
             )
         except Exception as exc:
             return PlatformHealth(connected=False, message=str(exc), details={"error": str(exc)})
