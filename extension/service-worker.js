@@ -7,10 +7,10 @@ const PAGE_KEY="traderoom";
 
 chrome.runtime.onInstalled.addListener(()=>start());
 chrome.runtime.onStartup.addListener(()=>start());
-chrome.alarms.onAlarm.addListener(a=>{if(a.name===ALARM)sync().catch(()=>{})});
+chrome.alarms.onAlarm.addListener(a=>{if(a.name===ALARM)safeSync().catch(()=>{})});
 chrome.runtime.onMessage.addListener((m,_s,reply)=>{
   if(m?.type==="GET_MV_BRIDGE_INFO"){info().then(data=>reply({ok:true,data})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
-  if(m?.type==="MV_BRIDGE_SYNC"){sync().then(data=>reply({ok:true,data})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
+  if(m?.type==="MV_BRIDGE_SYNC"){safeSync().then(data=>reply({ok:true,data})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
 });
 
 start();
@@ -19,7 +19,7 @@ async function start(){
   await migrateLegacyLocal();
   await ensureIdentity();
   chrome.alarms.create(ALARM,{periodInMinutes:.5});
-  setTimeout(()=>sync().catch(()=>{}),1200);
+  setTimeout(()=>safeSync().catch(()=>{}),1200);
 }
 
 async function migrateLegacyLocal(){
@@ -73,6 +73,14 @@ async function pageMessage(msg){
   try{return await chrome.tabs.sendMessage(t.id,msg)}catch{return null}
 }
 
+async function safeSync(){
+  try{return await sync()}
+  catch(e){
+    const prev=(await chrome.storage.local.get(["mvBridgeHealth"])).mvBridgeHealth||{};
+    await chrome.storage.local.set({mvBridgeHealth:{...prev,ok:false,lastAttempt:Date.now(),lastError:String(e?.message||e)}});
+    throw e;
+  }
+}
 async function sync(){
   await migrateLegacyLocal();
   const reg=await bridge("register");
@@ -180,6 +188,7 @@ async function sync(){
       claimed:!!data.claimed,
       lastSuccess:Date.now(),
       lastError:null,
+      lastAttempt:Date.now(),
       platform:data.platform||PLATFORM_KEY,
       calibrationRevision:cloud.mvCloudCalibration?.revision||data.calibration?.revision||null
     }
