@@ -1,9 +1,11 @@
 (()=>{
-if(globalThis.__MOEDAVERDE_CONTENT_V063__)return;
-globalThis.__MOEDAVERDE_CONTENT_V063__=true;
+if(globalThis.__MOEDAVERDE_CONTENT_V064__)return;
+globalThis.__MOEDAVERDE_CONTENT_V064__=true;
 
 const KEY="mvSelectors";
 const CAL_KEYS=["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetButton","assetDisplay","assetSearch"];
+const OPTIONAL_CAL_KEYS=["expiryMinus","expiryPlus","stakeDisplay"];
+const ALL_CAL_KEYS=[...CAL_KEYS,...OPTIONAL_CAL_KEYS];
 let armed=false,lastAvailable={available:[],checkedAt:0},calibrationHandler=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
@@ -45,20 +47,49 @@ function expiry5(el){const t=text(el).toLowerCase();return /(^|\D)5\s*(min|m)\b/
 function all(selector){try{return [...document.querySelectorAll(selector)]}catch{return[]}}
 
 async function beginCalibration(kind){
-  if(!CAL_KEYS.includes(kind))return {ok:false,error:"Item de calibração inválido."};
+  if(!ALL_CAL_KEYS.includes(kind))return {ok:false,error:"Item de calibração inválido."};
   if(calibrationHandler)document.removeEventListener("click",calibrationHandler,true);
   calibrationHandler=async e=>{
     e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
     document.removeEventListener("click",calibrationHandler,true);calibrationHandler=null;
-    let target=e.target;
-    if(kind==="buyButton"||kind==="sellButton"||kind==="assetButton")target=target.closest("button")||target;
-    if(kind==="assetSearch")target=target.closest("input")||target;
+    let target=normalizeCalibrationTarget(kind,e.target);
     const sel=cssSelector(target),stored=await selectors();
     stored[kind]=sel;
-    await chrome.storage.local.set({[KEY]:stored,mvCalibrationValidation:null,mvCalibrationDirty:true,mvCalibrationReadyForUpload:false});
+    const prev=(await chrome.storage.local.get(["mvCalibrationValidation"])).mvCalibrationValidation||{at:0,states:{}};
+    const states={...(prev.states||{}),[kind]:{status:"ready",configured:true,found:true,manual:true}};
+    await chrome.storage.local.set({
+      [KEY]:stored,
+      mvCalibrationValidation:{at:Date.now(),states},
+      mvCalibrationDirty:true,
+      mvCalibrationReadyForUpload:false
+    });
   };
   document.addEventListener("click",calibrationHandler,true);
   return {ok:true,waiting:true,kind};
+}
+
+function normalizeCalibrationTarget(kind,target){
+  if(!(target instanceof Element))throw new Error("Elemento inválido");
+  if(["buyButton","sellButton","assetButton","expiryMinus","expiryPlus"].includes(kind))return target.closest("button")||target;
+  if(kind==="assetSearch")return target.closest("input")||target;
+  if(kind==="stakeDisplay"){
+    const input=target.closest("input");if(input)return input;
+    let n=target;for(let i=0;i<4&&n;i++,n=n.parentElement){if(visible(n)&&parseMoney(text(n))!==null&&text(n).length<60)return n}
+    return target;
+  }
+  if(kind==="assetDisplay"){
+    const item=target.closest(".item,[class*='item']");
+    const title=item?.querySelector(".title,[class*='title']");
+    if(title&&visible(title)&&!title.closest(".top-megamenu,.megamenu-symbols"))return title;
+    const direct=target.closest(".title,[class*='title']");
+    if(direct&&visible(direct)&&!direct.closest(".top-megamenu,.megamenu-symbols"))return direct;
+    let n=target;
+    for(let i=0;i<4&&n;i++,n=n.parentElement){
+      const t=text(n);
+      if(visible(n)&&!n.closest(".top-megamenu,.megamenu-symbols")&&t&&t.length<=80)return n;
+    }
+  }
+  return target;
 }
 
 function cssSelector(el){
@@ -81,13 +112,16 @@ function cssSelector(el){
 function validFor(kind,el,symbols=[]){
   if(!el)return false;
   if(kind==="assetSearch")return el instanceof HTMLInputElement&&visible(el);
+  if(kind==="expiryMinus"||kind==="expiryPlus")return !!(el.closest("button")||el.tagName==="BUTTON")&&visible(el);
+  if(kind==="stakeDisplay")return visible(el)&&parseMoney(text(el))!==null;
   if(kind==="buyButton")return !!(el.closest("button")||el.tagName==="BUTTON")&&visible(el)&&/comprar|buy/i.test(text(el.closest("button")||el)||"comprar");
   if(kind==="sellButton")return !!(el.closest("button")||el.tagName==="BUTTON")&&visible(el)&&/vender|sell/i.test(text(el.closest("button")||el)||"vender");
   if(kind==="demoBadge")return visible(el)&&demoFrom(el);
   if(kind==="expiryDisplay")return visible(el)&&expiry5(el);
   if(kind==="balance")return visible(el)&&parseMoney(text(el))!==null;
   if(kind==="assetDisplay"){
-    const t=compact(text(el));return visible(el)&&!!t&&(symbols.length?symbols.some(s=>compact(s)===t):/[A-Z]{6}/.test(t));
+    const t=text(el).trim();
+    return visible(el)&&!el.closest(".top-megamenu,.megamenu-symbols")&&t.length>0&&t.length<=80;
   }
   return visible(el);
 }
@@ -111,14 +145,17 @@ async function findElement(kind,s){
   }else if(kind==="assetSearch"){
     found=all("input").filter(visible).find(el=>/pesquisar.*ativo|buscar.*ativo|search.*asset/i.test((el.placeholder||"")+" "+(el.getAttribute("aria-label")||"")));
   }else if(kind==="assetDisplay"){
-    const candidates=all("div.title,span,b,strong,div").filter(el=>visible(el)&&!el.closest(".top-megamenu,.megamenu-symbols"));
-    found=candidates.find(el=>symbols.some(sym=>compact(text(el))===compact(sym)));
+    found=q(".item.active .title")||q(".item.active [class*='title']");
+    if(!found){
+      const candidates=all(".title,[class*='title']").filter(el=>visible(el)&&!el.closest(".top-megamenu,.megamenu-symbols")&&text(el).length>0&&text(el).length<=80);
+      found=candidates.find(el=>symbols.some(sym=>compact(text(el))===compact(sym)))||candidates.find(el=>/bitcoin|ethereum|euro|d[oó]lar|pound|yen|gold|silver/i.test(text(el)))||null;
+    }
   }else if(kind==="assetButton"){
     found=q(".icon-button.p-0 button")||all("button").filter(visible).find(el=>el.querySelector(".material-symbols-outlined")&&/symbol|asset|expand|search|keyboard_arrow/i.test(text(el)+text(el.querySelector(".material-symbols-outlined"))));
   }
 
   if(found){
-    if(kind==="buyButton"||kind==="sellButton"||kind==="assetButton")found=found.closest("button")||found;
+    if(["buyButton","sellButton","assetButton","expiryMinus","expiryPlus"].includes(kind))found=found.closest("button")||found;
     const repaired=cssSelector(found);
     if(repaired&&repaired!==s[kind]){
       s[kind]=repaired;
@@ -248,7 +285,28 @@ async function diagnostics(){
   const s=await selectors();
   const demo=await findElement("demoBadge",s),bal=await findElement("balance",s),exp=await findElement("expiryDisplay",s),asset=await findElement("assetDisplay",s);
   const selectorStates=await quickSelectorStates();
-  return{demoConfirmed:!!demo&&demoFrom(demo),expiry5m:!!exp&&expiry5(exp),balance:parseMoney(text(bal)),currentSymbol:text(asset)||null,calibratedTotal:CAL_KEYS.filter(k=>!!s[k]).length,selectorStates,availableSymbols:lastAvailable.available,platformAvailability:lastAvailable};
+  const optionalSelectorStates={};
+  for(const k of OPTIONAL_CAL_KEYS){
+    if(!s[k])optionalSelectorStates[k]={status:"pending",configured:false,found:false};
+    else{
+      const el=q(s[k]);
+      const ok=validFor(k,el,[]);
+      optionalSelectorStates[k]={status:ok?"ready":"broken",configured:true,found:ok};
+    }
+  }
+  const stakeEl=s.stakeDisplay?q(s.stakeDisplay):null;
+  return{
+    demoConfirmed:!!demo&&demoFrom(demo),
+    expiry5m:!!exp&&expiry5(exp),
+    balance:parseMoney(text(bal)),
+    currentSymbol:text(asset)||null,
+    stakeValue:stakeEl?parseMoney(text(stakeEl)):null,
+    calibratedTotal:CAL_KEYS.filter(k=>!!s[k]).length,
+    selectorStates,
+    optionalSelectorStates,
+    availableSymbols:lastAvailable.available,
+    platformAvailability:lastAvailable
+  };
 }
 
 async function openAssetMenu(s){
