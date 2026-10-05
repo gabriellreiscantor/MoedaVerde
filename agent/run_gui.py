@@ -34,6 +34,7 @@ GREEN = "#40E67A"
 GREEN_DARK = "#123D22"
 WARN = "#E6B94A"
 RED = "#E45D68"
+EM_DASH = chr(0x2014)
 
 
 class AsyncWorker:
@@ -510,7 +511,7 @@ class MoedaVerdeApp:
                         self.log(
                             f"Sync OK \u2022 {count}/8 \u2022 {health.get('current_symbol') or 'sem ativo'} \u2022 "
                             f"{'DEMO' if health.get('demo_confirmed') else 'conta?'} \u2022 "
-                            f"{health.get('expiry_minutes') or '\u2014'} min \u2022 {state}"
+                            f"{health.get('expiry_minutes') or EM_DASH} min \u2022 {state}"
                         )
 
                 elif kind == "doctor":
