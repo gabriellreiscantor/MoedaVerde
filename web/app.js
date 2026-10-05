@@ -25,7 +25,7 @@ function bind(){
   $("settingsForm").onsubmit=saveSettings;$("claimForm").onsubmit=claimExtension;
   $("installations").onclick=handleInstallationAction;
   $("start").onclick=()=>startCentral();$("stop").onclick=()=>stopCentral();$("scan").onclick=()=>scan(true);
-  $("armAgent").onclick=()=>armAgent();$("disarmAgent").onclick=()=>disarmAgent();
+  $("armAgent").onclick=()=>armAgent();$("disarmAgent").onclick=()=>disarmAgent();$("switchAgentAsset").onclick=()=>switchAgentAsset();
   $("refreshOpps").onclick=()=>refresh(true);$("refreshJournal").onclick=()=>refresh(true);$("chartSymbol").onchange=()=>drawChart(true);
   document.querySelectorAll("[data-tf]").forEach(b=>b.onclick=()=>{S.chartTf=Number(b.dataset.tf)||5;document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("active",x===b));$("chartTfLabel").textContent=S.chartTf===5?"Visualização agregada: 5 minutos":"Visualização: 1 minuto";drawChart(true)});
 }
@@ -308,7 +308,13 @@ function modelStats(){const o={};for(const x of S.outcomes){const k=x.model_key;
 function renderJournal(){
   const rows=S.trades.slice(0,60);$("journalTable").innerHTML=table(rows,["Hora","Ativo","Direção","Resultado","P/L"],r=>[new Date(r.opened_at).toLocaleString("pt-BR"),r.symbol,dir(r.direction),r.result||"—",money(r.pnl)]);
 }
-function fillChartSymbols(){const el=$("chartSymbol"),cur=el.value;const syms=[...new Set([...(S.settings?.symbols||[]),...S.predictions.map(x=>x.symbol)])];el.innerHTML=syms.map(s=>`<option>${esc(s)}</option>`).join("");if(syms.includes(cur))el.value=cur}
+function fillChartSymbols(){
+  const el=$("chartSymbol"),agentEl=$("agentAssetSymbol"),cur=el?.value||"",agentCur=agentEl?.value||"";
+  const syms=[...new Set([...(S.settings?.symbols||[]),...S.predictions.map(x=>x.symbol)])];
+  const html=syms.map(s=>`<option>${esc(s)}</option>`).join("");
+  if(el){el.innerHTML=html;if(syms.includes(cur))el.value=cur}
+  if(agentEl){agentEl.innerHTML=html;if(syms.includes(agentCur))agentEl.value=agentCur}
+}
 async function drawChart(force=false,healthOnly=false){
   if(!$("page-dashboard").classList.contains("active"))return;
   const symbol=$("chartSymbol").value;if(!symbol)return;
@@ -416,6 +422,20 @@ async function disarmAgent(){
   toast("Comando enviado","Aguardando o Agent confirmar PARADO.","warn");
   setTimeout(()=>healthRefresh(true),1200);
 }
+async function switchAgentAsset(){
+  if(!S.installation){toast("Agent não disponível","Vincule uma ponte local primeiro.","error");return}
+  if(S.status?.running){toast("Desarme primeiro","A troca de ativo de teste só é liberada com o Agent PARADO.","error");return}
+  if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5){
+    toast("Proteção ativa","Para trocar o ativo, a Hezilex precisa estar em Conta DEMO e 5 minutos.","error");return;
+  }
+  const symbol=$("agentAssetSymbol")?.value||"";
+  if(!symbol){toast("Escolha um ativo","Selecione um ativo para o teste.","error");return}
+  const {error}=await sendCommand("SWITCH_ASSET",{symbol});
+  if(error){toast("Não foi possível trocar",error.message||String(error),"error");return}
+  pushActivity("central","Troca de ativo solicitada","SWITCH_ASSET → "+symbol+". Nenhuma ordem de trade será enviada.","ok");
+  toast("Comando enviado","Aguardando a Hezilex mudar para "+symbol+".","success");
+  setTimeout(()=>healthRefresh(true),1200);
+}
 function schedule(ms){
   clearTimeout(S.timer);
   if(localStorage.getItem("mv_running")==="1"){S.nextScanAt=Date.now()+ms;S.timer=setTimeout(()=>scan(false),ms)}
@@ -491,6 +511,7 @@ function renderControlState(){
   if($("armAgent"))$("armAgent").disabled=armed;
   if($("disarmAgent"))$("disarmAgent").disabled=!armed;
   if($("agentExecutionState"))$("agentExecutionState").textContent=armed?"ARMADO":"PARADO";
+  if($("switchAgentAsset"))$("switchAgentAsset").disabled=armed||!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5;
   $("lastScan").textContent=S.lastScanAt?humanAge(Date.now()-S.lastScanAt):"ainda não";
   $("nextScan").textContent=running?(S.engineBusy?"agora":countdown((S.nextScanAt||Date.now())-Date.now())):"—";
   $("chartCountdown").textContent=running?(S.engineBusy?"analisando":countdown((S.nextScanAt||Date.now())-Date.now())):"central parada";
