@@ -9,37 +9,54 @@ let installation=null;
 let status=null;
 let userId=null;
 let busy=false;
+let controlsReady=false;
 
 const $=id=>document.getElementById(id);
 
 boot();
 
 async function boot(){
-  const {data:{session}}=await sb.auth.getSession();
-  userId=session?.user?.id||null;
-  if(!userId)return;
-
   document.addEventListener("click",handleControlClick,true);
-  await refreshState();
-  setInterval(()=>{ if(!document.hidden) refreshState(); },2000);
-  document.addEventListener("visibilitychange",()=>{ if(!document.hidden) refreshState(); });
-  window.addEventListener("online",refreshState);
+  render();
+
+  const {data:{session}}=await sb.auth.getSession();
+  await adoptSession(session);
+
+  sb.auth.onAuthStateChange(async(_event,nextSession)=>{
+    await adoptSession(nextSession);
+  });
+
+  setInterval(()=>{ if(!document.hidden&&userId) refreshState(); },2000);
+  document.addEventListener("visibilitychange",()=>{ if(!document.hidden&&userId) refreshState(); });
+  window.addEventListener("online",()=>{ if(userId) refreshState(); });
 
   try{
     sb.channel("mv-agent-controls-live")
+      .on("postgres_changes",{event:"*",schema:"public",table:"mv_installations"},()=>refreshState())
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_extension_status"},()=>refreshState())
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_commands"},()=>refreshState())
       .subscribe();
   }catch{}
 }
 
+async function adoptSession(session){
+  userId=session?.user?.id||null;
+  installation=null;
+  status=null;
+  controlsReady=false;
+  render();
+  if(!userId)return;
+  await refreshState();
+}
+
 async function refreshState(){
+  if(!userId)return;
   try{
     const [ins,set]=await Promise.all([
       sb.from("mv_installations")
-        .select("install_id,platform,active")
+        .select("install_id,platform,active,claimed_at,last_seen_at")
         .eq("user_id",userId)
-        .eq("active",true)
+        .order("active",{ascending:false})
         .order("claimed_at",{ascending:false})
         .limit(20),
       sb.from("mv_settings")
@@ -49,7 +66,11 @@ async function refreshState(){
     ]);
 
     const rows=ins.data||[];
-    installation=rows.find(x=>x.platform==="hezilex")||rows[0]||null;
+    installation=rows.find(x=>x.active&&x.platform==="hezilex")
+      ||rows.find(x=>x.active)
+      ||rows.find(x=>x.platform==="hezilex")
+      ||rows[0]
+      ||null;
 
     if(installation){
       const st=await sb.from("mv_extension_status")
@@ -61,6 +82,7 @@ async function refreshState(){
       status=null;
     }
 
+    controlsReady=true;
     fillSymbols(set.data?.symbols||[]);
     render();
   }catch(e){
@@ -81,14 +103,15 @@ function fillSymbols(symbols){
 function render(){
   const armed=!!status?.running;
   const safe=!!status?.is_demo&&Number(status?.expiry_minutes||0)===5;
+  const ready=controlsReady&&!!installation;
   const arm=$("armAgent"),disarm=$("disarmAgent"),sw=$("switchAgentAsset"),state=$("agentExecutionState");
   const buy=$("testBuyDemo"),sell=$("testSellDemo");
   const scannerRunning=localStorage.getItem("mv_running")==="1";
-  if(arm)arm.disabled=busy||armed||!safe||!installation;
-  if(disarm)disarm.disabled=busy||!armed||!installation;
-  if(sw)sw.disabled=busy||armed||!safe||!installation;
-  if(buy)buy.disabled=busy||!armed||!safe||!installation||scannerRunning;
-  if(sell)sell.disabled=busy||!armed||!safe||!installation||scannerRunning;
+  if(arm)arm.disabled=busy||!ready||armed||!safe;
+  if(disarm)disarm.disabled=busy||!ready||!armed;
+  if(sw)sw.disabled=busy||!ready||armed||!safe;
+  if(buy)buy.disabled=busy||!ready||!armed||!safe||scannerRunning;
+  if(sell)sell.disabled=busy||!ready||!armed||!safe||scannerRunning;
   if(state)state.textContent=armed?"ARMADO":"PARADO";
 }
 
@@ -107,8 +130,12 @@ async function handleControlClick(e){
   render();
 
   try{
-    await refreshState();
-    if(!installation)throw new Error("Agent não vinculado.");
+    if(!userId){
+      const {data:{session}}=await sb.auth.getSession();
+      await adoptSession(session);
+    }
+    await ensureInstallation();
+    if(!installation)throw new Error("Agent ainda não carregou. Aguarde 1 segundo.");
 
     if(btn.id==="armAgent"){
       requireDemo5m();
@@ -153,6 +180,16 @@ async function handleControlClick(e){
     busy=false;
     render();
   }
+}
+
+async function ensureInstallation(){
+  if(installation)return installation;
+  for(let i=0;i<5;i++){
+    await refreshState();
+    if(installation)return installation;
+    await new Promise(r=>setTimeout(r,300));
+  }
+  return null;
 }
 
 function requireDemo5m(){
