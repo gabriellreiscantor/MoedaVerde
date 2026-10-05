@@ -217,39 +217,63 @@ class HezilexAdapter(PlatformAdapter):
             return False
         return bool(re.search(r"conta\s*demo|demo|treino|practice|virtual", label, re.I))
 
-    async def _expiry_minutes(self, page: Page) -> int | None:
-        pattern = re.compile(r"(^|\D)5\s*(min|m)\b|00:?05:?00", re.I)
+    @staticmethod
+    def _is_five_minute_text(value: str) -> bool:
+        text_value = " ".join((value or "").strip().split()).lower()
+        if not text_value:
+            return False
+        patterns = (
+            r"^5\s*(min|mins|minuto|minutos|m)$",
+            r"^0?5:00$",
+            r"^00:0?5$",
+            r"^00:0?5:00$",
+        )
+        return any(re.fullmatch(pattern, text_value, re.I) for pattern in patterns)
 
-        # 1) cloud selector
+    async def _expiry_minutes(self, page: Page) -> int | None:
+        # 1) exact cloud selector when still valid
         cloud = self._cloud(page, "expiryDisplay")
         if cloud is not None:
             value = await self._text(cloud)
-            if pattern.search(value):
+            if self._is_five_minute_text(value):
                 return 5
 
-        # 2) targeted expiry/control area; bounded so this stays light
+        # 2) targeted trading controls only; no whole-page scan
         for selector in (
             ".layout_1 .icon-content .r-content",
             ".layout_1 [class*='r-content']",
             ".layout_1 .item .icon-content",
+            ".layout_1 .item",
+            ".layout_1 section:nth-of-type(2) > div",
             "section:nth-of-type(2) .icon-content .r-content",
         ):
             loc = page.locator(selector)
             try:
-                count = min(await loc.count(), 20)
+                count = min(await loc.count(), 24)
                 for i in range(count):
                     item = loc.nth(i)
-                    if await item.is_visible():
-                        value = await self._text(item)
-                        if pattern.search(value):
+                    if not await item.is_visible():
+                        continue
+                    value = await self._text(item)
+                    if self._is_five_minute_text(value):
+                        return 5
+
+                    # Some controls wrap the time with labels/icons.
+                    for match in re.findall(
+                        r"(?<!\d)(?:0?5:00|00:0?5(?::00)?|5\s*(?:min|mins|minuto|minutos|m))(?!\d)",
+                        value,
+                        re.I,
+                    ):
+                        if self._is_five_minute_text(match):
                             return 5
             except Exception:
                 continue
 
-        # 3) text engine fallback, still only for exact 5m-like labels
+        # 3) exact visible labels as a final fallback
         for regex in (
-            re.compile(r"^\s*5\s*(min|m)\s*$", re.I),
-            re.compile(r"^\s*00:?05:?00\s*$", re.I),
+            re.compile(r"^\s*5\s*(min|mins|minuto|minutos|m)\s*$", re.I),
+            re.compile(r"^\s*0?5:00\s*$", re.I),
+            re.compile(r"^\s*00:0?5(?::00)?\s*$", re.I),
         ):
             try:
                 loc = page.get_by_text(regex)
