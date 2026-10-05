@@ -1,13 +1,16 @@
 const KEY="mvSelectors";
+const CAL_KEYS=["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetButton","assetDisplay","assetSearch"];
 let armed=false,lastAvailable={available:[],checkedAt:0};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+chrome.storage.local.get(["mvArmed"]).then(s=>{armed=!!s.mvArmed}).catch(()=>{});
 
 chrome.runtime.onMessage.addListener((msg,_s,reply)=>{
   (async()=>{
     if(msg?.type==="CALIBRATE") return reply(await calibrate(msg.kind));
     if(msg?.type==="GET_STATUS") return reply({ok:true,running:armed,diagnostics:await diagnostics()});
-    if(msg?.type==="START") {armed=true;return reply({ok:true})}
-    if(msg?.type==="STOP") {armed=false;return reply({ok:true})}
+    if(msg?.type==="VERIFY_CALIBRATION") return reply({ok:true,calibration:await verifyCalibration()});
+    if(msg?.type==="START") {armed=true;await chrome.storage.local.set({mvArmed:true});return reply({ok:true})}
+    if(msg?.type==="STOP") {armed=false;await chrome.storage.local.set({mvArmed:false});return reply({ok:true})}
     if(msg?.type==="SCAN_NOW") return reply({ok:true,diagnostics:await diagnostics()});
     if(msg?.type==="DISCOVER_AVAILABLE") return reply(await discoverAvailable(msg.symbols||[]));
     if(msg?.type==="DEMO_TRADE") return reply(await demoTrade(msg.payload||{}));
@@ -23,6 +26,7 @@ async function calibrate(kind){
       e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
       document.removeEventListener("click",handler,true);
       const sel=cssSelector(e.target),all=await selectors();all[kind]=sel;await chrome.storage.local.set({[KEY]:all});
+      chrome.runtime.sendMessage({type:"MV_BRIDGE_SYNC"}).catch(()=>{});
       resolve({ok:true,kind,selector:sel});
     };
     document.addEventListener("click",handler,true);
@@ -57,7 +61,7 @@ async function diagnostics(){
     expiry5m:!!exp&&expiry5(exp),
     balance:parseMoney(text(bal)),
     currentSymbol:text(asset)||null,
-    calibratedTotal:["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetButton","assetDisplay","assetSearch"].filter(k=>!!s[k]).length,
+    calibratedTotal:CAL_KEYS.filter(k=>!!s[k]).length,
     availableSymbols:lastAvailable.available,
     platformAvailability:lastAvailable
   };
@@ -115,4 +119,27 @@ async function demoTrade(p){
   target.click();
   await chrome.storage.local.set({mvLastDemoAction:{symbol:p.symbol,direction:p.direction,at:Date.now(),referencePrice:p.reference_price||null,confidence:p.confidence||null}});
   return {ok:true,symbol:p.symbol,direction:p.direction,balanceBefore:d2.balance};
+}
+
+async function verifyCalibration(){
+  const s=await selectors(),states={};
+  for(const key of CAL_KEYS){
+    if(!s[key]){states[key]="missing";continue}
+    if(q(s[key])){states[key]="ok";continue}
+    states[key]="broken";
+  }
+
+  // A busca de ativos pode existir somente quando o seletor está aberto.
+  if(s.assetSearch&&states.assetSearch==="broken"&&s.assetButton){
+    const button=q(s.assetButton);
+    if(button){
+      try{
+        button.click();await sleep(180);
+        states.assetSearch=q(s.assetSearch)?"ok":"broken";
+        document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+        await sleep(60);
+      }catch{}
+    }
+  }
+  return {states,total:CAL_KEYS.length,ok:Object.values(states).filter(v=>v==="ok").length};
 }
