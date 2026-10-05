@@ -72,14 +72,20 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function pageMessage(msg){
   const t=await hezilexTab();
   if(!t?.id)return {ok:false,error:"Abra a Traderoom da Hezilex."};
-  try{return await chrome.tabs.sendMessage(t.id,msg)}
+  let result;
+  try{result=await chrome.tabs.sendMessage(t.id,msg)}
   catch{
     try{
       await chrome.scripting.executeScript({target:{tabId:t.id},files:["content.js"]});
       await wait(120);
-      return await chrome.tabs.sendMessage(t.id,msg);
+      result=await chrome.tabs.sendMessage(t.id,msg);
     }catch{return {ok:false,error:"Não consegui conectar à Hezilex. Recarregue a página uma vez."}}
   }
+  if(msg?.type==="CALIBRATE"&&result?.ok){
+    await chrome.tabs.update(t.id,{active:true}).catch(()=>{});
+    if(t.windowId)await chrome.windows.update(t.windowId,{focused:true}).catch(()=>{});
+  }
+  return result;
 }
 async function openHezilex(){
   const t=await hezilexTab();
