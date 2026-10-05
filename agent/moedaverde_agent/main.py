@@ -134,10 +134,11 @@ class Agent:
             await self.cloud.telemetry("agent_assets", "discover", False, str(exc), {})
 
     async def run(self, status_callback=None) -> None:
-        print(f"MoedaVerde Agent v{__version__}")
-        print(self.cloud.pairing_info())
-        print("Execução automática: SOMENTE DEMO")
-        print()
+        if not status_callback:
+            print(f"MoedaVerde Agent v{__version__}")
+            print(self.cloud.pairing_info())
+            print("Execução automática: SOMENTE DEMO")
+            print()
 
         await self.cloud.register()
         last_assets_refresh = 0.0
@@ -173,17 +174,18 @@ class Agent:
                         })
                     except Exception:
                         pass
-                print(
-                    f"\r[{state}] "
-                    f"Hezilex={'OK' if health.connected else 'OFF'} | "
-                    f"DEMO={'OK' if health.demo_confirmed else '—'} | "
-                    f"5m={'OK' if health.expiry_minutes == 5 else '—'} | "
-                    f"{health.current_symbol or 'sem ativo'} | "
-                    f"{health.operational_count}/8 | "
-                    f"{'ARMADO' if self.armed else 'PARADO'}",
-                    end="",
-                    flush=True,
-                )
+                if not status_callback:
+                    print(
+                        f"\r[{state}] "
+                        f"Hezilex={'OK' if health.connected else 'OFF'} | "
+                        f"DEMO={'OK' if health.demo_confirmed else '—'} | "
+                        f"5m={'OK' if health.expiry_minutes == 5 else '—'} | "
+                        f"{health.current_symbol or 'sem ativo'} | "
+                        f"{health.operational_count}/8 | "
+                        f"{'ARMADO' if self.armed else 'PARADO'}",
+                        end="",
+                        flush=True,
+                    )
 
                 for cmd in data.get("commands") or []:
                     await self.process_command(cmd)
@@ -196,7 +198,8 @@ class Agent:
                         status_callback({"error": str(exc), "claimed": self.cloud.claimed})
                     except Exception:
                         pass
-                print(f"\n[ERRO] {exc}")
+                if not status_callback:
+                    print(f"\n[ERRO] {exc}")
                 await self.cloud.telemetry("agent_loop", "sync", False, str(exc), {})
 
             await asyncio.sleep(max(1.5, self.cfg.sync_seconds))
