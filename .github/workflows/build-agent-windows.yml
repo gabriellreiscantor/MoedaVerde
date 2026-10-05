@@ -1,0 +1,49 @@
+name: Build MoedaVerde Agent Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "agent/**"
+      - ".github/workflows/build-agent-windows.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r agent/requirements.txt
+          pip install pyinstaller
+
+      - name: Build Agent EXE
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --name MoedaVerdeAgent --paths agent --collect-all playwright agent/run_agent.py
+
+      - name: Build package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Copy-Item dist/MoedaVerdeAgent.exe package/MoedaVerdeAgent.exe
+          Copy-Item agent/start_chrome_debug.bat package/start_chrome_debug.bat
+          Copy-Item agent/README.md package/README.md
+          Compress-Archive -Path package/* -DestinationPath MoedaVerdeAgent-Windows.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoedaVerdeAgent-Windows
+          path: MoedaVerdeAgent-Windows.zip
+          if-no-files-found: error
