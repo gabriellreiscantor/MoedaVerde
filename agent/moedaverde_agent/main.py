@@ -101,20 +101,40 @@ class Agent:
             elif kind == "PREPARE_DEMO_TRADE":
                 if not self.armed:
                     raise RuntimeError("Agent DEMO não está armado.")
+                if self.open_trade:
+                    raise RuntimeError("Já existe uma operação DEMO aberta.")
                 result = await self.adapter.execute_demo(
                     str(cmd.get("symbol") or ""),
                     str(cmd.get("direction") or ""),
                     cmd.get("payload") or {},
                 )
                 now = datetime.now(timezone.utc)
+                expiry_seconds = int(cmd.get("expiry_seconds") or 300)
                 self.open_trade = {
                     "id": command_id,
                     "symbol": cmd.get("symbol"),
                     "direction": cmd.get("direction"),
                     "beforeBalance": result.get("balanceBefore"),
                     "openedAt": now.isoformat(),
-                    "expirySeconds": int(cmd.get("expiry_seconds") or 300),
+                    "expirySeconds": expiry_seconds,
                 }
+                try:
+                    await self.cloud.demo_open(
+                        command_id=str(command_id),
+                        symbol=str(cmd.get("symbol") or ""),
+                        direction=str(cmd.get("direction") or ""),
+                        before_balance=float(result.get("balanceBefore")),
+                        opened_at=now.isoformat(),
+                        expiry_seconds=expiry_seconds,
+                    )
+                except Exception as persist_exc:
+                    await self.cloud.telemetry(
+                        "demo_trade",
+                        "persist_open",
+                        False,
+                        str(persist_exc),
+                        {"command_id": command_id},
+                    )
             else:
                 raise RuntimeError(f"Comando não suportado: {kind}")
 
@@ -171,6 +191,25 @@ class Agent:
                     available_symbols=self.available,
                     open_trade=self.open_trade,
                 )
+
+                settlement = data.get("settlement") or {}
+                settled_trade = settlement.get("trade") or {}
+                if settlement.get("settled") and self.open_trade:
+                    settled_id = str(settled_trade.get("commandId") or "")
+                    current_id = str(self.open_trade.get("id") or "")
+                    if not settled_id or settled_id == current_id:
+                        await self.cloud.telemetry(
+                            "demo_trade",
+                            "settled",
+                            True,
+                            f"Resultado: {settlement.get('result') or 'UNKNOWN'}",
+                            {
+                                "command_id": current_id,
+                                "result": settlement.get("result"),
+                                "pnl": settled_trade.get("pnl"),
+                            },
+                        )
+                        self.open_trade = None
 
                 calibration = data.get("calibration")
                 if calibration:
