@@ -11,6 +11,8 @@ chrome.alarms.onAlarm.addListener(a=>{if(a.name===ALARM)safeSync().catch(()=>{})
 chrome.runtime.onMessage.addListener((m,_s,reply)=>{
   if(m?.type==="GET_MV_BRIDGE_INFO"){info().then(data=>reply({ok:true,data})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
   if(m?.type==="MV_BRIDGE_SYNC"){safeSync().then(data=>reply({ok:true,data})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
+  if(m?.type==="MV_PAGE_ACTION"){pageMessage(m.message||{}).then(data=>reply(data||{ok:false,error:"Hezilex não respondeu."})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
+  if(m?.type==="MV_OPEN_HEZILEX"){openHezilex().then(data=>reply(data)).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
 });
 
 start();
