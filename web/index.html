@@ -113,26 +113,53 @@
 
       <div class="grid2 dashboard-main">
         <article class="card chart-card">
-          <div class="card-head">
-            <div><div class="section-kicker">MARKET FEED</div><h3>Mercado</h3><small id="chartMeta">últimos candles salvos</small></div>
-            <select id="chartSymbol" class="compact-select"></select>
+          <div class="card-head chart-head">
+            <div><div class="section-kicker">MARKET FEED · REAL DATA</div><h3>Mercado</h3><small id="chartMeta">aguardando snapshot real</small></div>
+            <div class="chart-controls">
+              <div class="tf-group"><button class="tf" data-tf="1">1m</button><button class="tf active" data-tf="5">5m</button></div>
+              <select id="chartSymbol" class="compact-select"></select>
+            </div>
           </div>
-          <div class="chart-shell"><canvas id="chart" width="900" height="360"></canvas></div>
+          <div class="market-strip">
+            <div><span>Preço atual</span><strong id="chartPrice">—</strong></div>
+            <div><span>Sinal mais recente</span><strong id="chartSignal">—</strong></div>
+            <div><span>Horizonte</span><strong>+5 min</strong></div>
+            <div><span>Próximo scan</span><strong id="chartCountdown">—</strong></div>
+          </div>
+          <div class="chart-shell"><canvas id="chart" width="980" height="420"></canvas></div>
+          <div class="chart-foot"><span>Base: candles reais de 1 minuto</span><span id="chartTfLabel">Visualização agregada: 5 minutos</span></div>
         </article>
 
         <article class="card control-card">
-          <div class="card-head"><div><div class="section-kicker">EXECUTION BRIDGE</div><h3>Controle DEMO</h3></div><span id="enginePill" class="pill">PARADO</span></div>
+          <div class="card-head"><div><div class="section-kicker">CENTRAL</div><h3>Estado do cérebro</h3></div><span id="enginePill" class="pill">PARADO</span></div>
+          <div id="centralHero" class="central-hero">
+            <div class="central-orb"><i></i></div>
+            <div><strong id="centralTitle">Central parada</strong><small id="centralMeta">Clique em iniciar para começar os scans.</small></div>
+          </div>
           <div class="buttons">
-            <button id="start" class="btn primary"><span class="btn-dot"></span>Iniciar central</button>
+            <button id="start" class="btn primary"><span class="btn-dot"></span><span id="startLabel">Iniciar central</span></button>
             <button id="scan" class="btn secondary">Analisar agora</button>
-            <button id="stop" class="btn danger">Parar</button>
+            <button id="stop" class="btn danger">Pausar central</button>
           </div>
           <div class="status-list">
             <div><span>Extensão</span><b id="bridgeState">—</b></div>
             <div><span>Conta</span><b id="demoState">—</b></div>
-            <div><span>Ativo atual</span><b id="currentSymbol">—</b></div>
+            <div><span>Ativo na Hezilex</span><b id="currentSymbol">—</b></div>
             <div><span>Expiração</span><b id="expiry">5 min</b></div>
+            <div><span>Último scan</span><b id="lastScan">—</b></div>
+            <div><span>Próximo scan</span><b id="nextScan">—</b></div>
           </div>
+        </article>
+      </div>
+
+      <div class="grid-live">
+        <article class="card activity-card">
+          <div class="card-head"><div><div class="section-kicker">LIVE ACTIVITY</div><h3>O que o MoedaVerde está fazendo</h3><small>Eventos reais do scanner, mercado e extensão.</small></div><span class="live-dot"><i></i> AO VIVO</span></div>
+          <div id="activityFeed" class="activity-feed"></div>
+        </article>
+        <article class="card readiness-card">
+          <div class="card-head"><div><div class="section-kicker">SYSTEM CHECK</div><h3>Prontidão</h3><small>O que está operacional agora.</small></div></div>
+          <div id="readiness"></div>
         </article>
       </div>
 
@@ -159,7 +186,7 @@
         <article class="card form-card">
           <div class="section-kicker">BRIDGE PAIRING</div>
           <h3>Vincular extensão Chrome</h3>
-          <p class="muted">Cole o ID da instalação e o código exibidos pela MoedaVerde Bridge.</p>
+          <p class="muted">Cole o ID da instalação e o código exibidos pela MoedaVerde.</p>
           <form id="claimForm">
             <label><span>ID da instalação</span><input id="installId" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
             <label><span>Código de pareamento</span><input id="bridgeToken" type="password" required placeholder="••••••••••••••••"></label>
