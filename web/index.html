@@ -85,7 +85,7 @@
         <p id="subtitle">Estado do laboratório em tempo real</p>
       </div>
       <div class="top-actions">
-        <span id="bridgePill" class="pill warn"><i></i>EXTENSÃO OFFLINE</span>
+        <span id="bridgePill" class="pill warn"><i></i>PONTE OFFLINE</span>
         <span id="marketPill" class="pill warn"><i></i>MERCADO VERIFICANDO</span>
         <span id="autoPill" class="pill ok"><i></i>AUTO REFRESH</span>
       </div>
@@ -95,7 +95,7 @@
       <div class="metrics">
         <article class="metric metric-balance">
           <div class="metric-top"><span>Saldo</span><span class="metric-glyph">₿</span></div>
-          <strong id="balance">R$ —</strong><small id="balanceMeta">aguardando extensão</small>
+          <strong id="balance">R$ —</strong><small id="balanceMeta">aguardando ponte local</small>
         </article>
         <article class="metric">
           <div class="metric-top"><span>P/L hoje</span><span class="metric-glyph">↗</span></div>
@@ -142,7 +142,7 @@
             <button id="stop" class="btn danger">Pausar central</button>
           </div>
           <div class="status-list">
-            <div><span>Extensão</span><b id="bridgeState">—</b></div>
+            <div><span>Ponte local</span><b id="bridgeState">—</b></div>
             <div><span>Conta</span><b id="demoState">—</b></div>
             <div><span>Ativo na Hezilex</span><b id="currentSymbol">—</b></div>
             <div><span>Expiração</span><b id="expiry">5 min</b></div>
@@ -154,7 +154,7 @@
 
       <div class="grid-live">
         <article class="card activity-card">
-          <div class="card-head"><div><div class="section-kicker">LIVE ACTIVITY</div><h3>O que o MoedaVerde está fazendo</h3><small>Eventos reais do scanner, mercado e extensão.</small></div><span class="live-dot"><i></i> AO VIVO</span></div>
+          <div class="card-head"><div><div class="section-kicker">LIVE ACTIVITY</div><h3>O que o MoedaVerde está fazendo</h3><small>Eventos reais do scanner, mercado e ponte local.</small></div><span class="live-dot"><i></i> AO VIVO</span></div>
           <div id="activityFeed" class="activity-feed"></div>
         </article>
         <article class="card readiness-card">
@@ -184,8 +184,8 @@
     <section id="page-connection" class="page">
       <div class="grid2">
         <article class="card form-card">
-          <div class="section-kicker">EXTENSION CONNECTION</div>
-          <h3>Vincular extensão Chrome</h3>
+          <div class="section-kicker">LOCAL CONNECTION</div>
+          <h3>Vincular ponte local</h3>
           <p class="muted">Vínculo único entre esta conta e a ponte local do MoedaVerde (Agent ou extensão). Se você reinstalou ou abriu a extensão por outra pasta, ela pode ganhar um novo ID — use os códigos da versão que está aberta agora.</p>
           <form id="claimForm">
             <label><span>ID da instalação</span><input id="installId" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
