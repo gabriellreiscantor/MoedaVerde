@@ -5,62 +5,73 @@ cd /d "%~dp0"
 
 echo.
 echo ==========================================
-echo        MoedaVerde Agent - Hezilex
+echo       MoedaVerde Agent - Hezilex
 echo ==========================================
 echo.
-echo Procurando Google Chrome...
+echo Procurando Brave / Chrome / Edge...
 
-set "CHROME="
+set "BROWSER="
+set "BROWSER_NAME="
 
-if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (
-  set "CHROME=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
+rem Brave - caminhos mais comuns
+if exist "%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe" (
+  set "BROWSER=%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"
+  set "BROWSER_NAME=Brave"
+)
+if not defined BROWSER if exist "%ProgramFiles(x86)%\BraveSoftware\Brave-Browser\Application\brave.exe" (
+  set "BROWSER=%ProgramFiles(x86)%\BraveSoftware\Brave-Browser\Application\brave.exe"
+  set "BROWSER_NAME=Brave"
+)
+if not defined BROWSER if exist "%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe" (
+  set "BROWSER=%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"
+  set "BROWSER_NAME=Brave"
 )
 
-if not defined CHROME if exist "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" (
-  set "CHROME=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
+rem Chrome como fallback
+if not defined BROWSER if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (
+  set "BROWSER=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
+  set "BROWSER_NAME=Chrome"
+)
+if not defined BROWSER if exist "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" (
+  set "BROWSER=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
+  set "BROWSER_NAME=Chrome"
+)
+if not defined BROWSER if exist "%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe" (
+  set "BROWSER=%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
+  set "BROWSER_NAME=Chrome"
 )
 
-if not defined CHROME if exist "%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe" (
-  set "CHROME=%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
+rem Edge como ultimo fallback
+if not defined BROWSER if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" (
+  set "BROWSER=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
+  set "BROWSER_NAME=Edge"
+)
+if not defined BROWSER if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" (
+  set "BROWSER=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
+  set "BROWSER_NAME=Edge"
 )
 
-if not defined CHROME (
-  for /f "tokens=2,*" %%A in ('reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe" /ve 2^>nul ^| find "REG_SZ"') do set "CHROME=%%B"
-)
-
-if not defined CHROME (
-  for /f "tokens=2,*" %%A in ('reg query "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe" /ve 2^>nul ^| find "REG_SZ"') do set "CHROME=%%B"
-)
-
-if not defined CHROME (
+if not defined BROWSER (
   echo.
-  echo [ERRO] Nao encontrei o Google Chrome neste computador.
+  echo [ERRO] Nao encontrei Brave, Chrome nem Edge.
   echo.
-  echo Instale o Google Chrome ou me envie uma captura desta tela.
+  echo Me envie outra captura desta tela.
   echo.
   pause
   exit /b 1
 )
 
-if not exist "%CHROME%" (
-  echo.
-  echo [ERRO] O Chrome foi localizado no registro, mas o arquivo nao existe:
-  echo %CHROME%
-  echo.
-  pause
-  exit /b 1
-)
-
-set "PROFILE=%LOCALAPPDATA%\MoedaVerde\ChromeProfile"
+set "PROFILE=%LOCALAPPDATA%\MoedaVerde\BrowserProfile"
 if not exist "%PROFILE%" mkdir "%PROFILE%" >nul 2>nul
 
-echo Chrome encontrado:
-echo %CHROME%
+echo Navegador encontrado:
+echo %BROWSER_NAME%
+echo %BROWSER%
 echo.
 echo Abrindo uma janela separada para o MoedaVerde...
 echo.
 
-start "" "%CHROME%" ^
+start "" "%BROWSER%" ^
   --remote-debugging-port=9222 ^
   --user-data-dir="%PROFILE%" ^
   --new-window ^
@@ -68,15 +79,14 @@ start "" "%CHROME%" ^
 
 if errorlevel 1 (
   echo.
-  echo [ERRO] O Windows nao conseguiu iniciar o Chrome.
+  echo [ERRO] O Windows nao conseguiu iniciar o navegador.
   echo.
   pause
   exit /b 1
 )
 
 timeout /t 3 /nobreak >nul
-
-echo Chrome solicitado com sucesso.
+echo Navegador solicitado com sucesso.
 echo Se a janela abriu, pode fechar esta tela.
 echo.
 timeout /t 4 /nobreak >nul
