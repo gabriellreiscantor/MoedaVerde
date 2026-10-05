@@ -377,6 +377,30 @@ Deno.serve(async (req) => {
       .update({ last_seen_at: new Date().toISOString() })
       .eq("install_id", installId);
 
+    if (action === "update_manifest") {
+      const channel = cleanKey(body?.channel, "stable");
+      const updatePlatform = cleanKey(body?.update_platform, "windows-x64");
+      if (!["stable", "beta"].includes(channel)) return json({ error: "invalid_update_channel" }, 400);
+      if (updatePlatform !== "windows-x64") return json({ error: "unsupported_update_platform" }, 400);
+
+      const { data: release, error: releaseError } = await supabase
+        .from("mv_agent_releases")
+        .select("version,channel,platform,download_url,sha256,size_bytes,notes,mandatory,published_at")
+        .eq("channel", channel)
+        .eq("platform", updatePlatform)
+        .eq("active", true)
+        .order("published_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (releaseError) throw releaseError;
+
+      return json({
+        ok: true,
+        current_version: body?.current_version ? String(body.current_version).slice(0, 40) : null,
+        release: release ?? null
+      });
+    }
+
     if (action === "demo_open") {
       const { data: installation } = await supabase
         .from("mv_installations")
