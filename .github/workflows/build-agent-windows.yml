@@ -40,7 +40,18 @@ jobs:
       - name: Build unified desktop app
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name MoedaVerde --icon agent/moedaverde.ico --paths agent --collect-all playwright agent/run_gui.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name MoedaVerde --icon agent/moedaverde.ico --paths agent --collect-all playwright --collect-submodules moedaverde_agent --hidden-import moedaverde_agent.gui --hidden-import moedaverde_agent.main --hidden-import moedaverde_agent.cloud --hidden-import moedaverde_agent.config --hidden-import moedaverde_agent.browser --hidden-import moedaverde_agent.models --hidden-import moedaverde_agent.adapters.hezilex agent/run_gui.py
+
+      - name: Smoke test desktop executable
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\dist\MoedaVerde.exe" -PassThru
+          Start-Sleep -Seconds 6
+          if ($p.HasExited) {
+            throw "MoedaVerde.exe encerrou durante o smoke test. ExitCode=$($p.ExitCode)"
+          }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "Smoke test OK: aplicativo permaneceu aberto."
 
       - uses: actions/upload-artifact@v4
         with:
