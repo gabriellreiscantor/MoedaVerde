@@ -26,7 +26,12 @@ function bind(){
   $("stop").onclick=()=>pageAction({type:"STOP"},"Execução DEMO parada.");
   $("openHezilex").onclick=async()=>{await chrome.runtime.sendMessage({type:"MV_OPEN_HEZILEX"}).catch(()=>null);window.close()};
   $("validateCal").onclick=runFunctionalTest;
-  chrome.storage.onChanged.addListener((changes,area)=>{if(area==="local"&&changes.mvCalibrationTest)renderTest(changes.mvCalibrationTest.newValue)});
+  chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area!=="local")return;
+    if(changes.mvCalibrationTest)renderTest(changes.mvCalibrationTest.newValue);
+    if(changes.mvDemoOperationTest)renderDemoTest(changes.mvDemoOperationTest.newValue);
+  });
+  $("demoOpTest").onclick=runDemoOperationTest;
   $("copyId").onclick=()=>copyValue("installId","ID copiado.");
   $("copyToken").onclick=()=>copyValue("bridgeToken","Código copiado.");
   $("copyBoth").onclick=copyBoth;
@@ -37,11 +42,11 @@ async function refresh(manual=false){
   const [info,pageStatus,testStore]=await Promise.all([
     chrome.runtime.sendMessage({type:"GET_MV_BRIDGE_INFO"}).catch(()=>null),
     page({type:"GET_STATUS"}),
-    chrome.storage.local.get(["mvCalibrationTest"]).catch(()=>({}))
+    chrome.storage.local.get(["mvCalibrationTest","mvDemoOperationTest"]).catch(()=>({}))
   ]);
   if(manual)done($("refreshBtn"),"↻");
   const d=info?.data||{},h=d.health||{},p=pageStatus?.diagnostics||{};
-  last={d,h,p,pageStatus};renderTest(testStore?.mvCalibrationTest||null);
+  last={d,h,p,pageStatus};renderTest(testStore?.mvCalibrationTest||null);renderDemoTest(testStore?.mvDemoOperationTest||null);
 
   $("installId").value=d.installId||"";
   $("bridgeToken").value=d.bridgeToken||"";
@@ -143,10 +148,12 @@ async function runFunctionalTest(){
   busy($("validateCal"),"Testando…");
   const start={running:true,startedAt:Date.now(),completed:0,total:8,steps:[]};
   renderTest(start);
-  const r=await page({type:"RUN_CALIBRATION_TEST",delayMs:850});
+  const r=await page({type:"RUN_CALIBRATION_TEST",delayMs:900});
   done($("validateCal"),"Testar calibração");
-  if(r?.ok)show("8/8 testes passaram.","ok");
-  else show((r?.failed??"Alguns")+" teste(s) falharam. Veja abaixo.","bad");
+  if(r?.ok){
+    show("8/8 testes passaram e a Hezilex voltou ao estado normal.","ok");
+    await chrome.runtime.sendMessage({type:"MV_BRIDGE_SYNC"}).catch(()=>null);
+  }else show((r?.failed??"Alguns")+" teste(s) falharam. Veja exatamente qual abaixo.","bad");
   await refresh();
 }
 function renderTest(t){
@@ -161,10 +168,10 @@ function renderTest(t){
   $("testProgress").style.width=pct+"%";
   if(t.running)$("testSummary").textContent="Testando "+completed+"/"+total;
   else $("testSummary").textContent=(t.passed??0)+"/"+total+" passaram";
-  const labels={demoBadge:"Conta DEMO",balance:"Saldo",expiryDisplay:"Expiração 5 min",assetDisplay:"Ativo atual",assetButton:"Seletor de ativo",assetSearch:"Busca de ativo",buyButton:"Comprar",sellButton:"Vender"};
+  const labels={demoBadge:"Conta DEMO",balance:"Saldo",expiryDisplay:"Expiração 5 min",buyButton:"Comprar",sellButton:"Vender",assetDisplay:"Ativo atual",assetButton:"Seletor de ativo",assetSearch:"Busca de ativo"};
   const doneMap=new Map((t.steps||[]).map(x=>[x.key,x]));
   const current=t.current;
-  $("testSteps").innerHTML=["demoBadge","balance","expiryDisplay","assetDisplay","assetButton","assetSearch","buyButton","sellButton"].map(k=>{
+  $("testSteps").innerHTML=["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetDisplay","assetButton","assetSearch"].map(k=>{
     const r=doneMap.get(k),running=current===k&&!r;
     const cls=r?(r.ok?"ok":"bad"):"";
     const state=r?(r.ok?"PASSOU":"FALHOU"):running?"TESTANDO":"—";
@@ -173,3 +180,33 @@ function renderTest(t){
   }).join("");
 }
 function escapeAttr(v){return String(v??"").replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]))}
+
+async function runDemoOperationTest(){
+  if(!last.pageStatus?.ok){show("Abra a Hezilex antes do teste operacional.","bad");return}
+  if(!last.p?.demoConfirmed||!last.p?.expiry5m){show("Teste bloqueado: confirme conta DEMO e expiração de 5 min.","bad");return}
+  const ok=confirm("Este teste vai enviar 1 COMPRA e 1 VENDA de verdade na CONTA DEMO atual. Nenhum dinheiro real será usado. Continuar?");
+  if(!ok)return;
+  busy($("demoOpTest"),"Enviando testes…");
+  const r=await page({type:"RUN_DEMO_OPERATION_TEST",delayMs:1400});
+  done($("demoOpTest"),"Teste operacional DEMO");
+  if(r?.ok)show("COMPRA e VENDA DEMO enviadas com sucesso.","ok");
+  else show(r?.error||"O teste operacional falhou.","bad");
+  await chrome.runtime.sendMessage({type:"MV_BRIDGE_SYNC"}).catch(()=>null);
+  await refresh();
+}
+function renderDemoTest(t){
+  if(!$("demoTestSummary"))return;
+  const span=$("demoTestSummary").querySelector("span");
+  if(!t){
+    span.textContent="Aguardando";
+    $("demoTestResults").innerHTML='<div class="demo-result"><span>Nenhuma ordem de teste enviada.</span><span>—</span></div>';
+    return;
+  }
+  span.textContent=t.running?("Testando "+Number(t.completed||0)+"/2"):((t.passed??0)+"/2 enviadas");
+  const map=new Map((t.steps||[]).map(x=>[x.key,x]));
+  const current=t.current;
+  $("demoTestResults").innerHTML=["BUY","SELL"].map(k=>{
+    const r=map.get(k),run=current===k&&!r,label=k==="BUY"?"COMPRA DEMO":"VENDA DEMO";
+    return '<div class="demo-result '+(r?.ok?"ok":"")+'"><span>'+label+'</span><span>'+(r?.ok?"ENVIADA":run?"ENVIANDO":"—")+'</span></div>';
+  }).join("");
+}
