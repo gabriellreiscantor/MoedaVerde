@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MoedaVerde",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Extensão local do MoedaVerde para conexão com plataformas e execução automatizada somente em conta DEMO.",
   "permissions": [
     "activeTab",
