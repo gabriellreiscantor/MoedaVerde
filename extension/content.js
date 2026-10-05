@@ -1,9 +1,9 @@
 (()=>{
-if(globalThis.__MOEDAVERDE_CONTENT_V066__)return;
-globalThis.__MOEDAVERDE_CONTENT_V066__=true;
+if(globalThis.__MOEDAVERDE_CONTENT_V067__)return;
+globalThis.__MOEDAVERDE_CONTENT_V067__=true;
 
 const KEY="mvSelectors";
-const CONTENT_VERSION="0.6.6";
+const CONTENT_VERSION="0.6.7";
 const CAL_KEYS=["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetButton","assetDisplay","assetSearch"];
 const OPTIONAL_CAL_KEYS=["expiryMinus","expiryPlus","stakeDisplay"];
 const ALL_CAL_KEYS=[...CAL_KEYS,...OPTIONAL_CAL_KEYS];
@@ -46,6 +46,14 @@ function compact(s){return String(s||"").normalize("NFD").replace(/[\u0300-\u036
 function demoFrom(el){return /demo|treino|practice|virtual/i.test(text(el))}
 function expiry5(el){const t=text(el).toLowerCase();return /(^|\D)5\s*(min|m)\b/.test(t)||/00:?05:?00/.test(t)}
 function all(selector){try{return [...document.querySelectorAll(selector)]}catch{return[]}}
+async function setCalibrationHealth(key,status,detail="",source="live"){
+  const st=await chrome.storage.local.get(["mvCalibrationHealth"]);
+  const map={...(st.mvCalibrationHealth||{})};
+  map[key]={status,detail,source,at:Date.now()};
+  await chrome.storage.local.set({mvCalibrationHealth:map});
+  return map[key];
+}
+async function getCalibrationHealth(){return (await chrome.storage.local.get(["mvCalibrationHealth"])).mvCalibrationHealth||{}}
 function telemetry(event_type,step,ok,message,details={}){
   chrome.runtime.sendMessage({type:"MV_TELEMETRY",event:{event_type,step,ok,message,details:{...details,content_version:CONTENT_VERSION,url:location.href}}}).catch(()=>{});
 }
@@ -95,10 +103,13 @@ async function beginCalibration(kind){
       const stored=await selectors();
       stored[kind]=sel;
       const prev=(await chrome.storage.local.get(["mvCalibrationValidation"])).mvCalibrationValidation||{at:0,states:{}};
+      const dirtyStore=await chrome.storage.local.get(["mvCalibrationDirtyKeys"]);
+      const dirtyKeys=[...new Set([...(dirtyStore.mvCalibrationDirtyKeys||[]),kind])];
       await chrome.storage.local.set({
         [KEY]:stored,
         mvCalibrationValidation:{at:Date.now(),states:{...(prev.states||{}),[kind]:{status:"ready",configured:true,found:true,manual:true}}},
         mvCalibrationDirty:true,
+        mvCalibrationDirtyKeys:dirtyKeys,
         mvCalibrationReadyForUpload:false
       });
 
@@ -113,15 +124,18 @@ async function beginCalibration(kind){
       });
 
       if(ok){
-        showPageToast("✓ "+calibrationLabel(kind)+" calibrado",true);
+        await setCalibrationHealth(kind,"ready","Calibração manual validada","manual");
+        showPageToast("✓ "+calibrationLabel(kind)+" operacional",true);
       }else{
         const current=(await chrome.storage.local.get(["mvCalibrationValidation"])).mvCalibrationValidation||{at:Date.now(),states:{}};
         current.states={...(current.states||{}),[kind]:{status:"broken",configured:true,found}};
         current.at=Date.now();
         await chrome.storage.local.set({mvCalibrationValidation:current});
+        await setCalibrationHealth(kind,"broken","Calibração manual não validou","manual");
         showPageToast("✕ Não consegui validar "+calibrationLabel(kind),false);
       }
     }catch(err){
+      await setCalibrationHealth(kind,"broken",String(err?.message||err),"manual").catch(()=>{});
       telemetry("calibration_error",kind,false,String(err?.message||err),{});
       showPageToast("✕ Erro ao calibrar: "+String(err?.message||err),false);
     }
@@ -210,7 +224,9 @@ async function findElement(kind,s){
   }else if(kind==="balance"){
     found=q(".account-resume .text-orange .countup-wrap span")||all("span,b,strong").filter(visible).find(el=>/R\$/.test(text(el))&&parseMoney(text(el))!==null);
   }else if(kind==="assetSearch"){
-    found=all("input").filter(visible).find(el=>/pesquisar.*ativo|buscar.*ativo|search.*asset/i.test((el.placeholder||"")+" "+(el.getAttribute("aria-label")||"")));
+    found=q('input[placeholder*="Pesquisar"]')||q('input[placeholder*="ativo"]')||q(".top-megamenu input.form-control")||q(".megamenu-symbols input");
+    if(found&&!visible(found))found=null;
+    if(!found)found=all("input").filter(visible).find(el=>/pesquisar.*ativo|buscar.*ativo|search.*asset/i.test((el.placeholder||"")+" "+(el.getAttribute("aria-label")||"")));
   }else if(kind==="assetDisplay"){
     found=q(".item.active .title")||q(".item.active [class*='title']");
     if(!found){
@@ -218,7 +234,7 @@ async function findElement(kind,s){
       found=candidates.find(el=>symbols.some(sym=>compact(text(el))===compact(sym)))||candidates.find(el=>/bitcoin|ethereum|euro|d[oó]lar|pound|yen|gold|silver/i.test(text(el)))||null;
     }
   }else if(kind==="assetButton"){
-    found=q(".icon-button.p-0 button")||all("button").filter(visible).find(el=>el.querySelector(".material-symbols-outlined")&&/symbol|asset|expand|search|keyboard_arrow/i.test(text(el)+text(el.querySelector(".material-symbols-outlined"))));
+    found=q("#tour_add_symbol")||q(".icon-button.p-0 button")||all("button").filter(visible).find(el=>el.querySelector(".material-symbols-outlined")&&/symbol|asset|expand|search|keyboard_arrow|add/i.test(text(el)+text(el.querySelector(".material-symbols-outlined"))));
   }
 
   if(found){
@@ -233,27 +249,38 @@ async function findElement(kind,s){
 }
 
 async function quickSelectorStates(){
-  const s=await selectors(),saved=(await chrome.storage.local.get(["mvCalibrationValidation"])).mvCalibrationValidation;
-  const useSaved=saved&&Date.now()-Number(saved.at||0)<300000?saved.states:null;
-  const states={};
+  const s=await selectors(),health=await getCalibrationHealth(),states={};
   for(const k of CAL_KEYS){
-    if(!s[k]){states[k]={status:"pending",configured:false,found:false};continue}
-    if(useSaved?.[k]){states[k]=useSaved[k];continue}
-    if(k==="assetSearch"){states[k]={status:"ready",configured:true,found:null};continue}
+    if(k==="assetSearch"){
+      const visibleSearch=await findElement("assetSearch",s);
+      if(visibleSearch){
+        states[k]={status:"ready",configured:true,found:true,source:"live"};
+        await setCalibrationHealth(k,"ready","Busca visível","live");
+      }else if(health[k]?.status){
+        states[k]={status:health[k].status,configured:!!s[k]||health[k].status==="ready",found:health[k].status==="ready",source:health[k].source||"health"};
+      }else{
+        states[k]={status:"pending",configured:!!s[k],found:false,source:"none"};
+      }
+      continue;
+    }
     const el=await findElement(k,s),found=!!el;
-    states[k]={status:found?"ready":"broken",configured:true,found};
+    if(found){
+      states[k]={status:"ready",configured:true,found:true,source:s[k]?"saved_or_auto":"auto"};
+      await setCalibrationHealth(k,"ready","Elemento localizado","live");
+    }else if(s[k]||health[k]?.status==="ready"){
+      states[k]={status:"broken",configured:!!s[k],found:false,source:"live"};
+      await setCalibrationHealth(k,"broken","Elemento não localizado","live");
+    }else{
+      states[k]={status:"pending",configured:false,found:false,source:"none"};
+    }
   }
   return states;
 }
 
 async function validateCalibration(){
-  const s=await selectors(),states={};
-  for(const k of CAL_KEYS){
-    if(!s[k])states[k]={status:"pending",configured:false,found:false};
-    else if(k==="assetSearch")states[k]={status:"ready",configured:true,found:null};
-    else{const el=await findElement(k,s);states[k]={status:el?"ready":"broken",configured:true,found:!!el}}
-  }
-  const result={at:Date.now(),states};await chrome.storage.local.set({mvCalibrationValidation:result});
+  const states=await quickSelectorStates();
+  const result={at:Date.now(),states};
+  await chrome.storage.local.set({mvCalibrationValidation:result});
   return {ok:Object.values(states).every(x=>x.status==="ready"),...result};
 }
 
@@ -296,6 +323,7 @@ async function runCalibrationTest(delayMs=900){
     let ok=false,detail="";
     try{const r=await fn();ok=!!r.ok;detail=String(r.detail||"")}catch(e){detail=String(e?.message||e)}
     results.push({key,label,ok,detail,at:Date.now()});test.completed=results.length;
+    await setCalibrationHealth(key,ok?"ready":"broken",detail,"functional_test");
     await writeTest({...test,steps:[...results]});await sleep(delay);
   };
 
@@ -306,10 +334,12 @@ async function runCalibrationTest(delayMs=900){
   await record("sellButton","Vender",async()=>{const el=await findElement("sellButton",s),ok=!!el&&probeClick(el);flash(el,ok?"ok":"bad");return{ok,detail:ok?"Clique testado e interceptado — nenhuma ordem enviada":"Botão Vender não respondeu ao teste"}});
   await record("assetDisplay","Ativo atual",async()=>{const el=await findElement("assetDisplay",s),value=text(el),ok=!!el&&!!value;flash(el,ok?"ok":"bad");return{ok,detail:ok?("Ativo atual: "+value):"Não consegui identificar o ativo atual"}});
   await record("assetButton","Seletor de ativo",async()=>{
-    const el=await findElement("assetButton",s);if(!el)return{ok:false,detail:"Seletor de ativo não encontrado"};
-    flash(el,"ok");(el.closest("button")||el).click();await sleep(350);
-    const search=await findElement("assetSearch",s);
-    return{ok:!!search,detail:search?"Seletor abriu e a busca apareceu":"O seletor foi clicado, mas a busca não apareceu"};
+    try{
+      const input=await openAssetMenu(s);
+      const btn=await findElement("assetButton",s);
+      flash(btn||input,"ok");
+      return{ok:!!input,detail:"Seletor abriu e a busca apareceu"};
+    }catch(e){return{ok:false,detail:String(e?.message||e)}}
   });
   await record("assetSearch","Buscar ativo",async()=>{
     const input=await findElement("assetSearch",s);if(!input)return{ok:false,detail:"Campo de busca não encontrado"};
@@ -326,8 +356,12 @@ async function runCalibrationTest(delayMs=900){
   await closeAssetMenu(s).catch(()=>{});
   const states={};for(const r of results)states[r.key]={status:r.ok?"ready":"broken",configured:!!s[r.key],found:r.ok};
   const passed=results.filter(x=>x.ok).length,validation={at:Date.now(),states};
-  const dirty=(await chrome.storage.local.get(["mvCalibrationDirty"])).mvCalibrationDirty===true;
-  await chrome.storage.local.set({mvCalibrationValidation:validation,...(passed===8&&dirty?{mvCalibrationReadyForUpload:true,mvCalibrationDirty:false}:{})});
+  const dirtyStore=await chrome.storage.local.get(["mvCalibrationDirty","mvCalibrationDirtyKeys"]);
+  const dirty=dirtyStore.mvCalibrationDirty===true||(dirtyStore.mvCalibrationDirtyKeys||[]).length>0;
+  await chrome.storage.local.set({
+    mvCalibrationValidation:validation,
+    ...(passed===8&&dirty?{mvCalibrationReadyForUpload:true,mvCalibrationDirty:false,mvCalibrationDirtyKeys:[]}:{})
+  });
   const final={running:false,startedAt:test.startedAt,finishedAt:Date.now(),completed:8,total:8,current:null,passed,failed:8-passed,steps:results};
   await writeTest(final);
   telemetry("calibration_test","all",passed===8,passed+"/8 etapas passaram",{passed,failed:8-passed,steps:results.map(x=>({key:x.key,ok:x.ok,detail:x.detail}))});
@@ -370,7 +404,8 @@ async function diagnostics(){
     balance:parseMoney(text(bal)),
     currentSymbol:text(asset)||null,
     stakeValue:stakeEl?parseMoney(text(stakeEl)):null,
-    calibratedTotal:CAL_KEYS.filter(k=>!!s[k]).length,
+    calibratedTotal:Object.values(selectorStates).filter(x=>x.status==="ready").length,
+    operationalTotal:Object.values(selectorStates).filter(x=>x.status==="ready").length,
     selectorStates,
     optionalSelectorStates,
     availableSymbols:lastAvailable.available,
@@ -381,9 +416,16 @@ async function diagnostics(){
 async function openAssetMenu(s){
   let input=await findElement("assetSearch",s);if(input)return input;
   const button=await findElement("assetButton",s);if(!button)throw new Error("Seletor de ativo não encontrado.");
-  (button.closest("button")||button).click();await sleep(320);
-  input=await findElement("assetSearch",s);if(!input)throw new Error("Busca de ativo não encontrada após abrir o seletor.");
-  return input;
+  const target=button.closest("button")||button;
+  target.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true,view:window}));
+  target.dispatchEvent(new MouseEvent("mouseup",{bubbles:true,cancelable:true,view:window}));
+  target.click();
+  for(let i=0;i<12;i++){
+    await sleep(120);
+    input=await findElement("assetSearch",s);
+    if(input)return input;
+  }
+  throw new Error("Seletor foi clicado, mas a busca de ativo não abriu.");
 }
 async function discoverAvailable(symbols){
   const s=await selectors(),input=await openAssetMenu(s),available=[];

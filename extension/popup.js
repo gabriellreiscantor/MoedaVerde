@@ -7,7 +7,7 @@ init();
 async function init(){
   bind();
   await refresh();
-  timer=setInterval(refresh,10000);
+  timer=setInterval(refresh,3000);
 }
 function bind(){
   $("refreshBtn").onclick=()=>refresh(true);
@@ -31,6 +31,7 @@ function bind(){
     if(area!=="local")return;
     if(changes.mvCalibrationTest)renderTest(changes.mvCalibrationTest.newValue);
     if(changes.mvDemoOperationTest)renderDemoTest(changes.mvDemoOperationTest.newValue);
+    if(changes.mvCalibrationHealth)refresh();
   });
   $("demoOpTest").onclick=runDemoOperationTest;
   $("copyId").onclick=()=>copyValue("installId","ID copiado.");
@@ -43,7 +44,7 @@ async function refresh(manual=false){
   const [info,pageStatus,testStore]=await Promise.all([
     chrome.runtime.sendMessage({type:"GET_MV_BRIDGE_INFO"}).catch(()=>null),
     page({type:"GET_STATUS"}),
-    chrome.storage.local.get(["mvCalibrationTest","mvDemoOperationTest","mvCalibrationValidation","mvSelectors"]).catch(()=>({}))
+    chrome.storage.local.get(["mvCalibrationTest","mvDemoOperationTest","mvCalibrationValidation","mvCalibrationHealth","mvSelectors"]).catch(()=>({}))
   ]);
   if(manual)done($("refreshBtn"),"↻");
   const d=info?.data||{},h=d.health||{},p=pageStatus?.diagnostics||{};
@@ -67,9 +68,9 @@ async function refresh(manual=false){
   setState("demoState",demoOk?"DEMO · 5m":p.demoConfirmed?"Ajustar 5m":"Verificar",demoOk?"ok":"warn");
   $("demoMeta").textContent=demoOk?"Conta DEMO e expiração protegidas":p.demoConfirmed?"Defina expiração em 5 minutos":"Conta DEMO ainda não confirmada";
 
-  const mergedStates=mergeCalibrationStates({
+  const mergedStates=operationalStates({
     pageStates:p.selectorStates||{},
-    storedStates:testStore?.mvCalibrationValidation?.states||{},
+    health:testStore?.mvCalibrationHealth||{},
     test:testStore?.mvCalibrationTest||null
   });
   const localKeys=Object.keys(testStore?.mvSelectors||{});
@@ -114,24 +115,20 @@ async function refresh(manual=false){
   $("pairPanel").classList.toggle("needs-link",!paired);
   $("syncCloud").textContent=paired?"Sincronizar nuvem":"Verificar conexão";
 }
-function mergeCalibrationStates({pageStates={},storedStates={},test=null}){
+function operationalStates({pageStates={},health={},test=null}){
   const out={};
-  const passed=new Map((test?.steps||[]).map(x=>[x.key,x]));
-  const recentTest=!!test&&!test.running&&test.finishedAt&&Date.now()-Number(test.finishedAt)<30*60*1000;
+  const tested=new Map((test?.steps||[]).map(x=>[x.key,x]));
   for(const key of CAL_KEYS){
-    const tested=passed.get(key);
-    if(recentTest&&tested){
-      out[key]={status:tested.ok?"ready":"broken",configured:true,found:!!tested.ok,source:"test"};
+    if(pageStates?.[key]?.status){
+      out[key]={...pageStates[key],source:pageStates[key].source||"live"};
       continue;
     }
-    if(storedStates?.[key]){
-      out[key]={...storedStates[key],source:"stored"};
+    if(health?.[key]?.status){
+      out[key]={status:health[key].status,configured:true,found:health[key].status==="ready",source:health[key].source||"health"};
       continue;
     }
-    if(pageStates?.[key]){
-      out[key]={...pageStates[key],source:"page"};
-      continue;
-    }
+    const t=tested.get(key);
+    if(t)out[key]={status:t.ok?"ready":"broken",configured:true,found:!!t.ok,source:"test"};
   }
   return out;
 }
@@ -144,12 +141,12 @@ function renderCalibration(states,keys,pageOnline){
     if(st!=="pending")configured++;
     if(st==="broken")broken++;
     btn.classList.remove("ready","pending","broken");btn.classList.add(st);
-    const label=st==="ready"?"Calibrado":st==="broken"?"Quebrado":"Pendente";
+    const label=st==="ready"?"Operacional":st==="broken"?"Falhou":"Não testado";
     btn.querySelector(".cal-status b").textContent=label;
   });
   $("calBadge").textContent=configured+"/8";
   setState("calState",broken?broken+" quebrado"+(broken>1?"s":""):configured===8?"8/8":"Faltam "+(8-configured),broken?"bad":configured===8?"ok":"warn");
-  $("calMeta").textContent=broken?"Alguns elementos não estão operacionais":configured===8?"8/8 elementos operacionais":"Os amarelos ainda não foram validados";
+  $("calMeta").textContent=broken?"Há elementos que falharam no diagnóstico":configured===8?"8/8 operacionais agora":"Aguardando diagnóstico dos itens restantes";
 }
 function renderOptionalCalibration(states,keys){
   let configured=0;

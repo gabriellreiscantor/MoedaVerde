@@ -131,7 +131,7 @@ async function sync(){
   const reg=await bridge("register");
   const st=await chrome.storage.local.get([
     "mvCentralSettings","mvAvailable","mvAvailableAt","mvOpenTrade",
-    "mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload","mvCalibrationDirty"
+    "mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload","mvCalibrationDirty","mvCalibrationDirtyKeys"
   ]);
   let settings=st.mvCentralSettings||null;
   let page=await pageMessage({type:"GET_STATUS"});
@@ -147,7 +147,7 @@ async function sync(){
 
   await settleOpenTrade(st.mvOpenTrade,page?.diagnostics||null);
   const local=await chrome.storage.local.get([
-    "mvAvailable","mvAvailableAt","mvOpenTrade","mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload","mvCalibrationDirty"
+    "mvAvailable","mvAvailableAt","mvOpenTrade","mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload","mvCalibrationDirty","mvCalibrationDirtyKeys"
   ]);
   const d=page?.diagnostics||{};
   const selectors=local.mvSelectors&&typeof local.mvSelectors==="object"?local.mvSelectors:{};
@@ -186,7 +186,7 @@ async function sync(){
         platform_key:PLATFORM_KEY,
         page_key:PAGE_KEY,
         content_version:page?.contentVersion||d.contentVersion||null,
-        calibrated:d.calibratedTotal||Object.keys(selectors).length,
+        calibrated:Number(d.operationalTotal??d.calibratedTotal??0),
         availableSymbols:local.mvAvailable||d.availableSymbols||[],
         platformAvailability:{
           available:local.mvAvailable||d.availableSymbols||[],
@@ -212,12 +212,17 @@ async function sync(){
     await chrome.storage.local.set({mvCalibrationReadyForUpload:false});
   }
 
-  if(data.calibration?.selectors&&Object.keys(data.calibration.selectors).length&&!local.mvCalibrationDirty){
+  if(data.calibration?.selectors&&Object.keys(data.calibration.selectors).length){
     const cloudRevision=Number(data.calibration.revision||0);
     const localRevision=Number(local.mvCloudCalibration?.revision||0);
     if(cloudRevision>=localRevision){
+      const dirtyKeys=new Set(local.mvCalibrationDirtyKeys||[]);
+      const merged={...(local.mvSelectors||{})};
+      for(const [key,value] of Object.entries(data.calibration.selectors)){
+        if(!dirtyKeys.has(key))merged[key]=value;
+      }
       await chrome.storage.local.set({
-        mvSelectors:data.calibration.selectors,
+        mvSelectors:merged,
         mvCloudCalibration:{
           platform_key:data.calibration.platform_key,
           page_key:data.calibration.page_key,
