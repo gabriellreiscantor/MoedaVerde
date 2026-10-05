@@ -23,6 +23,19 @@ ALIASES = {
 class HezilexAdapter(PlatformAdapter):
     def __init__(self, browser: BrowserSession):
         self.browser = browser
+        self.selectors: dict[str, str] = {}
+
+    def set_selectors(self, selectors: dict[str, str] | None) -> None:
+        self.selectors = {str(k): str(v) for k, v in (selectors or {}).items() if v}
+
+    def _cloud(self, page: Page, key: str) -> Locator | None:
+        selector = self.selectors.get(key)
+        if not selector:
+            return None
+        try:
+            return page.locator(selector)
+        except Exception:
+            return None
 
     async def _page(self) -> Page:
         return await self.browser.page()
@@ -44,24 +57,36 @@ class HezilexAdapter(PlatformAdapter):
             return False
 
     async def _buy(self, page: Page) -> Locator:
+        cloud = self._cloud(page, "buyButton")
+        if cloud is not None and await self._visible(cloud):
+            return cloud
         loc = page.locator("#tour_transaction_up")
         if await self._visible(loc):
             return loc
         return page.get_by_role("button", name=re.compile(r"comprar|buy", re.I))
 
     async def _sell(self, page: Page) -> Locator:
+        cloud = self._cloud(page, "sellButton")
+        if cloud is not None and await self._visible(cloud):
+            return cloud
         loc = page.locator("#tour_transaction_down")
         if await self._visible(loc):
             return loc
         return page.get_by_role("button", name=re.compile(r"vender|sell", re.I))
 
     async def _asset_button(self, page: Page) -> Locator:
+        cloud = self._cloud(page, "assetButton")
+        if cloud is not None and await self._visible(cloud):
+            return cloud
         loc = page.locator("#tour_add_symbol")
         if await self._visible(loc):
             return loc
         return page.locator(".icon-button.p-0 button")
 
     async def _asset_search(self, page: Page) -> Locator:
+        cloud = self._cloud(page, "assetSearch")
+        if cloud is not None and await self._visible(cloud):
+            return cloud.first
         candidates = [
             page.locator('input[placeholder*="Pesquisar"]'),
             page.locator('input[placeholder*="ativo"]'),
@@ -74,6 +99,11 @@ class HezilexAdapter(PlatformAdapter):
         return page.locator("input[data-moedaverde-never='1']")
 
     async def _current_asset(self, page: Page) -> str | None:
+        cloud = self._cloud(page, "assetDisplay")
+        if cloud is not None:
+            value = await self._text(cloud)
+            if value:
+                return value
         for loc in [
             page.locator(".item.active .title"),
             page.locator(".item.active [class*='title']"),
@@ -85,13 +115,17 @@ class HezilexAdapter(PlatformAdapter):
 
     async def _balance(self, page: Page) -> float | None:
         raw = ""
-        for loc in [
-            page.locator(".account-resume .text-orange .countup-wrap span"),
-            page.locator(".text-orange .countup-wrap span"),
-        ]:
-            raw = await self._text(loc)
-            if raw:
-                break
+        cloud = self._cloud(page, "balance")
+        if cloud is not None:
+            raw = await self._text(cloud)
+        if not raw:
+            for loc in [
+                page.locator(".account-resume .text-orange .countup-wrap span"),
+                page.locator(".text-orange .countup-wrap span"),
+            ]:
+                raw = await self._text(loc)
+                if raw:
+                    break
         if not raw:
             return None
         cleaned = re.sub(r"[^0-9,.-]", "", raw)
@@ -102,6 +136,11 @@ class HezilexAdapter(PlatformAdapter):
             return None
 
     async def _demo(self, page: Page) -> bool:
+        cloud = self._cloud(page, "demoBadge")
+        if cloud is not None:
+            value = await self._text(cloud)
+            if re.search(r"conta\s*demo|demo|treino|practice|virtual", value, re.I):
+                return True
         candidates = [
             page.locator(".account-resume"),
             page.locator("[class*='account']"),
@@ -120,6 +159,11 @@ class HezilexAdapter(PlatformAdapter):
         return False
 
     async def _expiry_minutes(self, page: Page) -> int | None:
+        cloud = self._cloud(page, "expiryDisplay")
+        if cloud is not None:
+            value = await self._text(cloud)
+            if re.search(r"(^|\D)5\s*(min|m)?($|\D)|00:?05:?00", value, re.I):
+                return 5
         for loc in [
             page.locator("text=/5\s*(min|m)\b/i"),
             page.locator("text=/00:?05:?00/"),
@@ -151,7 +195,7 @@ class HezilexAdapter(PlatformAdapter):
                 # Full validation is done by probe_asset_controls() / doctor.
                 search_ready=await self._visible(asset_button),
                 message="Hezilex operacional" if demo and expiry == 5 else "Hezilex conectada; proteção DEMO/5m incompleta",
-                details={"url": page.url},
+                details={"url": page.url, "cloud_selector_count": len(self.selectors)},
             )
         except Exception as exc:
             return PlatformHealth(connected=False, message=str(exc), details={"error": str(exc)})
