@@ -200,6 +200,50 @@ class HezilexAdapter(PlatformAdapter):
         except Exception as exc:
             return PlatformHealth(connected=False, message=str(exc), details={"error": str(exc)})
 
+    async def debug_core_readings(self) -> dict[str, Any]:
+        page = await self._page()
+        result: dict[str, Any] = {}
+        for key in ("demoBadge", "balance", "expiryDisplay"):
+            selector = self.selectors.get(key)
+            entry: dict[str, Any] = {
+                "selector": selector,
+                "found": False,
+                "visible": False,
+                "text": None,
+                "value": None,
+                "html": None,
+                "error": None,
+            }
+            if not selector:
+                entry["error"] = "selector_missing"
+                result[key] = entry
+                continue
+            try:
+                loc = page.locator(selector)
+                count = await loc.count()
+                entry["count"] = count
+                if count:
+                    first = loc.first
+                    entry["found"] = True
+                    entry["visible"] = await first.is_visible()
+                    try:
+                        entry["text"] = " ".join((await first.inner_text()).split())
+                    except Exception:
+                        pass
+                    try:
+                        entry["value"] = await first.input_value()
+                    except Exception:
+                        pass
+                    try:
+                        raw_html = await first.evaluate("(el) => el.outerHTML")
+                        entry["html"] = raw_html[:1200] if raw_html else None
+                    except Exception:
+                        pass
+            except Exception as exc:
+                entry["error"] = str(exc)
+            result[key] = entry
+        return result
+
     async def probe_asset_controls(self) -> dict[str, Any]:
         page = await self._page()
         button = await self._asset_button(page)
