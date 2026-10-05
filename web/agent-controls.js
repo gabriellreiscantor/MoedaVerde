@@ -82,14 +82,18 @@ function render(){
   const armed=!!status?.running;
   const safe=!!status?.is_demo&&Number(status?.expiry_minutes||0)===5;
   const arm=$("armAgent"),disarm=$("disarmAgent"),sw=$("switchAgentAsset"),state=$("agentExecutionState");
+  const buy=$("testBuyDemo"),sell=$("testSellDemo");
+  const scannerRunning=localStorage.getItem("mv_running")==="1";
   if(arm)arm.disabled=busy||armed||!safe||!installation;
   if(disarm)disarm.disabled=busy||!armed||!installation;
   if(sw)sw.disabled=busy||armed||!safe||!installation;
+  if(buy)buy.disabled=busy||!armed||!safe||!installation||scannerRunning;
+  if(sell)sell.disabled=busy||!armed||!safe||!installation||scannerRunning;
   if(state)state.textContent=armed?"ARMADO":"PARADO";
 }
 
 async function handleControlClick(e){
-  const btn=e.target.closest("#armAgent,#disarmAgent,#switchAgentAsset");
+  const btn=e.target.closest("#armAgent,#disarmAgent,#switchAgentAsset,#testBuyDemo,#testSellDemo");
   if(!btn)return;
 
   // This dedicated controller owns these buttons so stale app.js code cannot
@@ -120,6 +124,24 @@ async function handleControlClick(e){
       if(!symbol)throw new Error("Escolha um ativo.");
       await send("SWITCH_ASSET",{symbol});
       feedback(btn,"Comando enviado ✓","Trocar ativo na Hezilex");
+    }else if(btn.id==="testBuyDemo"||btn.id==="testSellDemo"){
+      requireDemo5m();
+      if(!status?.running)throw new Error("Arme o Agent DEMO primeiro.");
+      if(localStorage.getItem("mv_running")==="1")throw new Error("Pause a Central antes do teste manual.");
+      const symbol=$("agentAssetSymbol")?.value||"";
+      if(!symbol)throw new Error("Escolha um ativo.");
+      const direction=btn.id==="testBuyDemo"?"BUY":"SELL";
+      const label=direction==="BUY"?"COMPRA":"VENDA";
+      const ok=window.confirm("TESTE DEMO: executar exatamente 1 "+label+" em "+symbol+" com expiração de 5 minutos?\n\nIsso NÃO inicia o scanner nem o modo operar.");
+      if(!ok)return;
+      await assertNoOpenTradeCommand();
+      await send("PREPARE_DEMO_TRADE",{
+        symbol,
+        direction,
+        expiry_seconds:300,
+        payload:{source:"manual_shell_test",manual:true,test_only:true}
+      });
+      feedback(btn,"ORDEM ENVIADA ✓",direction==="BUY"?"TESTAR COMPRA DEMO":"TESTAR VENDA DEMO");
     }
 
     setTimeout(refreshState,700);
@@ -138,6 +160,18 @@ function requireDemo5m(){
   if(Number(status?.expiry_minutes||0)!==5)throw new Error("Expiração precisa estar em 5 minutos.");
 }
 
+async function assertNoOpenTradeCommand(){
+  const {data,error}=await sb.from("mv_commands")
+    .select("id,status,created_at")
+    .eq("install_id",installation.install_id)
+    .eq("command_type","PREPARE_DEMO_TRADE")
+    .in("status",["PENDING","ACKNOWLEDGED"])
+    .order("created_at",{ascending:false})
+    .limit(1);
+  if(error)throw error;
+  if(data?.length)throw new Error("Já existe uma operação DEMO em processamento.");
+}
+
 async function send(command_type,extra={}){
   const {error}=await sb.from("mv_commands").insert({
     user_id:userId,
@@ -146,7 +180,12 @@ async function send(command_type,extra={}){
     ...extra
   });
   if(error)throw error;
-  showMessage(command_type==="SWITCH_ASSET"?"Troca de ativo enviada ao Agent.":"Comando enviado ao Agent.");
+  const msg=command_type==="SWITCH_ASSET"
+    ?"Troca de ativo enviada ao Agent."
+    :command_type==="PREPARE_DEMO_TRADE"
+      ?"1 operação DEMO enviada ao Agent."
+      :"Comando enviado ao Agent.";
+  showMessage(msg);
 }
 
 function feedback(btn,now,later){
