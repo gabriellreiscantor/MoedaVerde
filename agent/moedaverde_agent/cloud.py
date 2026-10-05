@@ -112,10 +112,17 @@ class CloudBridge:
         self.claimed = bool(data.get("claimed"))
         if data.get("settings"):
             self.settings = data["settings"]
+        if data.get("calibration"):
+            self.state["calibration"] = data["calibration"]
+            self.config.write_state(self.state)
         return data
 
     async def complete(self, command_id: str, ok: bool, error: str | None = None) -> None:
         await self.call("complete", command_id=command_id, ok=ok, error=error)
+
+    def cached_calibration(self) -> dict[str, Any] | None:
+        value = self.state.get("calibration")
+        return value if isinstance(value, dict) else None
 
     def pairing_info(self) -> str:
         return f"ID da instalação: {self.install_id}\nCódigo de pareamento: {self.token}"
