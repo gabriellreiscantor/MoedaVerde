@@ -525,6 +525,18 @@ class HezilexAdapter(PlatformAdapter):
         except Exception:
             pass
 
+    async def _first_visible_text(self, page: Page, text: str) -> Locator | None:
+        locator = page.get_by_text(text, exact=False)
+        try:
+            count = min(await locator.count(), 30)
+            for i in range(count):
+                item = locator.nth(i)
+                if await item.is_visible():
+                    return item
+        except Exception:
+            pass
+        return None
+
     async def list_assets(self, symbols: list[str]) -> list[str]:
         page = await self._page()
         search = await self._open_asset_menu(page)
@@ -534,9 +546,9 @@ class HezilexAdapter(PlatformAdapter):
                 found = False
                 for alias in ALIASES.get(symbol, [symbol]):
                     await search.fill(alias)
-                    await page.wait_for_timeout(180)
-                    option = page.get_by_text(alias, exact=False)
-                    if await self._visible(option):
+                    await page.wait_for_timeout(220)
+                    option = await self._first_visible_text(page, alias)
+                    if option is not None:
                         found = True
                         break
                 if found:
@@ -557,15 +569,33 @@ class HezilexAdapter(PlatformAdapter):
         try:
             for alias in aliases:
                 await search.fill(alias)
-                await page.wait_for_timeout(220)
-                option = page.get_by_text(alias, exact=False)
-                if await self._visible(option):
-                    await option.first.click()
-                    await page.wait_for_timeout(450)
+                await page.wait_for_timeout(260)
+
+                option = await self._first_visible_text(page, alias)
+                if option is not None:
+                    try:
+                        await option.click()
+                    except Exception:
+                        await option.evaluate("(el) => el.click()")
+                    await page.wait_for_timeout(550)
                     new_current = (await self._current_asset(page) or "").lower()
-                    return bool(new_current) and any(
+                    if new_current and any(
                         a.lower() in new_current or new_current in a.lower() for a in aliases
-                    )
+                    ):
+                        return True
+
+                # Keyboard fallback for search lists that highlight the first card.
+                try:
+                    await search.press("ArrowDown")
+                    await search.press("Enter")
+                    await page.wait_for_timeout(550)
+                    new_current = (await self._current_asset(page) or "").lower()
+                    if new_current and any(
+                        a.lower() in new_current or new_current in a.lower() for a in aliases
+                    ):
+                        return True
+                except Exception:
+                    pass
             return False
         finally:
             await self._close_asset_menu(page)
