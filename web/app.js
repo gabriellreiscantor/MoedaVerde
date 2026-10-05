@@ -454,7 +454,7 @@ function renderReadiness(){
   const demo=!!S.status?.is_demo&&Number(S.status?.expiry_minutes||0)===5;
   const api=!!localStorage.getItem("mv_td_key");
   const items=[
-    ["Extensão conectada",!!ext,ext?"online":"offline"],
+    ["Ponte local conectada",!!ext,ext?"online":"offline"],
     ["Conta DEMO + 5 min",demo,demo?"protegida":"verificar"],
     ["Calibração Hezilex",cal,cal?"8/8":"incompleta"],
     ["API de mercado",api,api?"configurada":"faltando"],
