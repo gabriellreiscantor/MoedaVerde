@@ -18,6 +18,7 @@ from . import __version__
 from .cloud import CloudBridge
 from .config import Config
 from .main import Agent
+from .logo_data import LOGO_PNG_BASE64
 
 HEZILEX_URL = "https://app.hezilex.com/traderoom"
 SITE_URL = "https://moedaverde.vercel.app/web/"
@@ -73,6 +74,12 @@ class MoedaVerdeApp:
         self.root.minsize(900, 650)
         self.root.configure(bg=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.logo_image = tk.PhotoImage(data=LOGO_PNG_BASE64)
+        self.logo_small = self.logo_image.subsample(2, 2)
+        try:
+            self.root.iconphoto(True, self.logo_image)
+        except Exception:
+            pass
 
         self._build_ui()
         self._set_agent_state("PARADO", MUTED)
@@ -87,11 +94,16 @@ class MoedaVerdeApp:
 
         header = tk.Frame(shell, bg=BG)
         header.pack(fill="x")
-        tk.Label(header, text="MOEDAVERDE", bg=BG, fg=GREEN, font=("Segoe UI Semibold", 10)).pack(anchor="w")
-        tk.Label(header, text="Agent local", bg=BG, fg=TEXT, font=("Segoe UI Semibold", 25)).pack(anchor="w", pady=(3, 0))
+        brand = tk.Frame(header, bg=BG)
+        brand.pack(side="left", anchor="nw")
+        tk.Label(brand, image=self.logo_small, bg=BG, bd=0).pack(side="left", padx=(0, 12), pady=(0, 2))
+        brand_text = tk.Frame(brand, bg=BG)
+        brand_text.pack(side="left", anchor="n")
+        tk.Label(brand_text, text="MOEDAVERDE", bg=BG, fg=GREEN, font=("Segoe UI Semibold", 10)).pack(anchor="w")
+        tk.Label(brand_text, text="Agent local", bg=BG, fg=TEXT, font=("Segoe UI Semibold", 25)).pack(anchor="w", pady=(2, 0))
         tk.Label(
-            header,
-            text=f"Um único aplicativo para Hezilex + vínculo + teste + Agent  •  v{__version__}",
+            brand_text,
+            text=f"Um \\u00fanico aplicativo para Hezilex + v\\u00ednculo + teste + Agent  \\u2022  v{__version__}",
             bg=BG,
             fg=MUTED,
             font=("Segoe UI", 10),
@@ -128,17 +140,17 @@ class MoedaVerdeApp:
         for col, (key, title) in enumerate([
             ("hezilex", "Hezilex"),
             ("account", "Conta"),
-            ("expiry", "Expiração"),
+            ("expiry", "Expira\\u00e7\\u00e3o"),
             ("balance", "Saldo"),
             ("symbol", "Ativo"),
-            ("calibration", "Calibração"),
+            ("calibration", "Calibra\\u00e7\\u00e3o"),
         ]):
             status_wrap.grid_columnconfigure(col, weight=1)
             card = tk.Frame(status_wrap, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
             card.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 6, 0))
-            tk.Label(card, text=title.upper(), bg=PANEL, fg=MUTED, font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=12, pady=(12, 4))
-            var = tk.StringVar(value="—")
-            tk.Label(card, textvariable=var, bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 12)).pack(anchor="w", padx=12, pady=(0, 12))
+            tk.Label(card, text=title.upper(), bg=PANEL, fg=MUTED, font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=12, pady=(12, 4))
+            var = tk.StringVar(value="\\u2014")
+            tk.Label(card, textvariable=var, bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=12, pady=(0, 12))
             self.status_vars[key] = var
 
         lower = tk.Frame(shell, bg=BG)
@@ -149,30 +161,30 @@ class MoedaVerdeApp:
 
         pair = self._card(lower)
         pair.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
-        tk.Label(pair, text="VÍNCULO", bg=PANEL, fg=MUTED, font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(pair, text="V\\u00cdNCULO", bg=PANEL, fg=MUTED, font=("Segoe UI Semibold", 9)).pack(anchor="w", padx=18, pady=(16, 4))
         tk.Label(pair, text="Identidade deste computador", bg=PANEL, fg=TEXT, font=("Segoe UI Semibold", 15)).pack(anchor="w", padx=18)
-        self.pair_state = tk.Label(pair, text="Carregando…", bg=PANEL, fg=WARN, font=("Segoe UI Semibold", 10))
+        self.pair_state = tk.Label(pair, text="Carregando\\u2026", bg=PANEL, fg=WARN, font=("Segoe UI Semibold", 10))
         self.pair_state.pack(anchor="w", padx=18, pady=(5, 12))
 
-        tk.Label(pair, text="ID da instalação", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=18)
-        self.id_var = tk.StringVar(value="—")
+        tk.Label(pair, text="ID da instala\\u00e7\\u00e3o", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=18)
+        self.id_var = tk.StringVar(value="\\u2014")
         id_entry = tk.Entry(pair, textvariable=self.id_var, state="readonly", readonlybackground=PANEL_2, fg=TEXT, relief="flat", font=("Consolas", 9))
         id_entry.pack(fill="x", padx=18, pady=(4, 10), ipady=8)
 
-        tk.Label(pair, text="Código de pareamento", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=18)
-        self.code_var = tk.StringVar(value="••••••••••••••••••••••••")
+        tk.Label(pair, text="C\\u00f3digo de pareamento", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", padx=18)
+        self.code_var = tk.StringVar(value="\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022")
         code_entry = tk.Entry(pair, textvariable=self.code_var, state="readonly", readonlybackground=PANEL_2, fg=TEXT, relief="flat", font=("Consolas", 9))
         code_entry.pack(fill="x", padx=18, pady=(4, 10), ipady=8)
 
         copy_row = tk.Frame(pair, bg=PANEL)
         copy_row.pack(fill="x", padx=18, pady=(2, 12))
         self._button(copy_row, "Copiar ID", self.copy_id, width=11).pack(side="left")
-        self._button(copy_row, "Copiar código", self.copy_code, width=13).pack(side="left", padx=(8, 0))
+        self._button(copy_row, "Copiar c\\u00f3digo", self.copy_code, width=13).pack(side="left", padx=(8, 0))
         self._button(copy_row, "Copiar ambos", self.copy_both, width=12).pack(side="left", padx=(8, 0))
 
         tk.Label(
             pair,
-            text="O código fica somente neste PC. Use-o no site apenas para vincular esta instalação.",
+            text="O c\\u00f3digo fica somente neste PC. Use-o no site apenas para vincular esta instala\\u00e7\\u00e3o.",
             bg=PANEL,
             fg=MUTED,
             wraplength=390,
@@ -202,7 +214,7 @@ class MoedaVerdeApp:
 
         diag_row = tk.Frame(live, bg=PANEL)
         diag_row.pack(fill="x", padx=18, pady=(0, 16))
-        self.copy_diag_btn = self._button(diag_row, "Copiar diagnóstico", self.copy_diagnostic, width=16)
+        self.copy_diag_btn = self._button(diag_row, "Copiar diagn\\u00f3stico", self.copy_diagnostic, width=16)
         self.copy_diag_btn.pack(side="left")
         self.save_diag_btn = self._button(diag_row, "Salvar TXT", self.save_diagnostic, width=11)
         self.save_diag_btn.pack(side="left", padx=(8, 0))
@@ -211,12 +223,12 @@ class MoedaVerdeApp:
         foot.pack(fill="x", pady=(10, 0))
         tk.Label(
             foot,
-            text="Execução automática protegida: somente Conta DEMO + expiração de 5 minutos.",
+            text="Execu\\u00e7\\u00e3o autom\\u00e1tica protegida: somente Conta DEMO + expira\\u00e7\\u00e3o de 5 minutos.",
             bg=BG,
             fg=MUTED,
             font=("Segoe UI", 9),
         ).pack(side="left")
-        tk.Label(foot, text="Site/Supabase = cérebro  •  Agent = olhos e mãos", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="right")
+        tk.Label(foot, text="Site/Supabase = c\\u00e9rebro  \\u2022  Agent = olhos e m\\u00e3os", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="right")
 
     def _card(self, parent):
         return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
@@ -292,19 +304,19 @@ class MoedaVerdeApp:
         if not self.install_id:
             return
         self._copy(self.install_id)
-        self.log("ID da instalação copiado.")
+        self.log("ID da instala\\u00e7\\u00e3o copiado.")
 
     def copy_code(self) -> None:
         if not self.bridge_token:
             return
         self._copy(self.bridge_token)
-        self.log("Código de pareamento copiado.")
+        self.log("C\\u00f3digo de pareamento copiado.")
 
     def copy_both(self) -> None:
         if not self.install_id or not self.bridge_token:
             return
         self._copy(f"ID: {self.install_id}\nCODIGO: {self.bridge_token}")
-        self.log("ID + código copiados.")
+        self.log("ID + c\\u00f3digo copiados.")
 
     def _copy(self, text: str) -> None:
         self.root.clipboard_clear()
@@ -345,11 +357,11 @@ class MoedaVerdeApp:
                     urllib.request.urlopen(req, timeout=1).read()
                 except Exception:
                     pass
-            return {"ok": True, "message": "Navegador MoedaVerde já estava aberto."}
+            return {"ok": True, "message": "Navegador MoedaVerde j\\u00e1 estava aberto."}
 
         found = self._find_browser()
         if not found:
-            raise RuntimeError("Não encontrei Brave, Chrome nem Edge neste computador.")
+            raise RuntimeError("N\\u00e3o encontrei Brave, Chrome nem Edge neste computador.")
 
         name, exe = found
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or str(Path.home())
@@ -366,7 +378,7 @@ class MoedaVerdeApp:
         return {"ok": True, "message": f"{name} dedicado aberto para o MoedaVerde."}
 
     def open_hezilex(self) -> None:
-        self.log("Abrindo a Hezilex no navegador dedicado…")
+        self.log("Abrindo a Hezilex no navegador dedicado\\u2026")
         threading.Thread(target=self._browser_thread, daemon=True).start()
 
     def _browser_thread(self) -> None:
@@ -382,10 +394,10 @@ class MoedaVerdeApp:
 
     def start_agent(self) -> None:
         if self.agent_future and not self.agent_future.done():
-            self.log("Agent já está em execução.")
+            self.log("Agent j\\u00e1 est\\u00e1 em execu\\u00e7\\u00e3o.")
             return
         self._set_agent_state("INICIANDO", WARN)
-        self.log("Iniciando Agent e sync contínuo…")
+        self.log("Iniciando Agent e sync cont\\u00ednuo\\u2026")
         self.agent_future = self.worker.submit(self._agent_task())
         self.agent_future.add_done_callback(lambda f: self._future_done(f, "agent_done"))
 
@@ -398,16 +410,16 @@ class MoedaVerdeApp:
 
     def stop_agent(self) -> None:
         if self.agent_future and not self.agent_future.done():
-            self.log("Parando Agent…")
+            self.log("Parando Agent\\u2026")
             self.agent_future.cancel()
             self._set_agent_state("PARANDO", WARN)
         else:
             self._set_agent_state("PARADO", MUTED)
-            self.log("Agent já estava parado.")
+            self.log("Agent j\\u00e1 estava parado.")
 
     def run_doctor(self) -> None:
         self.test_btn.configure(state="disabled")
-        self.log("Executando diagnóstico completo…")
+        self.log("Executando diagn\\u00f3stico completo\\u2026")
         fut = self.worker.submit(self._doctor_task())
         fut.add_done_callback(lambda f: self._future_done(f, "doctor"))
 
@@ -420,17 +432,17 @@ class MoedaVerdeApp:
 
     def copy_diagnostic(self) -> None:
         if not self.last_diag:
-            self.log("Ainda não há diagnóstico para copiar.")
+            self.log("Ainda n\\u00e3o h\\u00e1 diagn\\u00f3stico para copiar.")
             return
         self._copy(json.dumps(self.last_diag, ensure_ascii=False, indent=2))
-        self.log("Diagnóstico copiado.")
+        self.log("Diagn\\u00f3stico copiado.")
 
     def save_diagnostic(self) -> None:
         if not self.last_diag:
-            self.log("Ainda não há diagnóstico para salvar.")
+            self.log("Ainda n\\u00e3o h\\u00e1 diagn\\u00f3stico para salvar.")
             return
         path = filedialog.asksaveasfilename(
-            title="Salvar diagnóstico",
+            title="Salvar diagn\\u00f3stico",
             defaultextension=".txt",
             filetypes=[("Arquivo de texto", "*.txt"), ("JSON", "*.json")],
             initialfile="diagnostico_moedaverde.txt",
@@ -438,7 +450,7 @@ class MoedaVerdeApp:
         if not path:
             return
         Path(path).write_text(json.dumps(self.last_diag, ensure_ascii=False, indent=2), encoding="utf-8")
-        self.log(f"Diagnóstico salvo em {path}")
+        self.log(f"Diagn\\u00f3stico salvo em {path}")
 
     def _apply_health(self, health: dict, operational_count: int | None = None) -> None:
         connected = bool(health.get("connected"))
@@ -449,13 +461,13 @@ class MoedaVerdeApp:
         count = operational_count if operational_count is not None else 0
 
         self.status_vars["hezilex"].set("ONLINE" if connected else "OFFLINE")
-        self.status_vars["account"].set("DEMO ✓" if demo else "NÃO CONFIRMADA")
-        self.status_vars["expiry"].set("5 min ✓" if expiry == 5 else "—")
+        self.status_vars["account"].set("DEMO \\u2713" if demo else "N\\u00c3O CONFIRMADA")
+        self.status_vars["expiry"].set("5 min \\u2713" if expiry == 5 else "\\u2014")
         self.status_vars["balance"].set(
             f"R$ {float(balance):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-            if balance is not None else "—"
+            if balance is not None else "\\u2014"
         )
-        self.status_vars["symbol"].set(str(symbol or "—").upper())
+        self.status_vars["symbol"].set(str(symbol or "\\u2014").upper())
         self.status_vars["calibration"].set(f"{count}/8")
 
         if connected and demo and expiry == 5 and count == 8:
@@ -471,14 +483,14 @@ class MoedaVerdeApp:
                     self.install_id = payload.get("install_id") or ""
                     self.bridge_token = payload.get("bridge_token") or ""
                     self.claimed = bool(payload.get("claimed"))
-                    self.id_var.set(self.install_id or "—")
-                    self.code_var.set("••••••••••••••••••••••••" if self.bridge_token else "—")
+                    self.id_var.set(self.install_id or "\\u2014")
+                    self.code_var.set("\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022\\u2022" if self.bridge_token else "\\u2014")
                     if self.claimed:
-                        self.pair_state.configure(text="VINCULADO ✓", fg=GREEN)
+                        self.pair_state.configure(text="VINCULADO \\u2713", fg=GREEN)
                         self._set_bridge_state("VINCULADO", GREEN)
                     else:
-                        self.pair_state.configure(text="AGUARDANDO VÍNCULO", fg=WARN)
-                        self._set_bridge_state("AGUARDANDO VÍNCULO", WARN)
+                        self.pair_state.configure(text="AGUARDANDO V\\u00cdNCULO", fg=WARN)
+                        self._set_bridge_state("AGUARDANDO V\\u00cdNCULO", WARN)
 
                 elif kind == "browser":
                     self.log(payload.get("message", "Navegador aberto."))
@@ -489,15 +501,15 @@ class MoedaVerdeApp:
                     else:
                         claimed = bool(payload.get("claimed"))
                         self.claimed = claimed
-                        self._set_bridge_state("VINCULADO" if claimed else "AGUARDANDO VÍNCULO", GREEN if claimed else WARN)
+                        self._set_bridge_state("VINCULADO" if claimed else "AGUARDANDO V\\u00cdNCULO", GREEN if claimed else WARN)
                         health = payload.get("health") or {}
                         count = int(payload.get("operational_count") or 0)
                         self._apply_health(health, count)
                         state = "ARMADO" if payload.get("armed") else "PARADO"
                         self.log(
-                            f"Sync OK • {count}/8 • {health.get('current_symbol') or 'sem ativo'} • "
-                            f"{'DEMO' if health.get('demo_confirmed') else 'conta?'} • "
-                            f"{health.get('expiry_minutes') or '—'} min • {state}"
+                            f"Sync OK \\u2022 {count}/8 \\u2022 {health.get('current_symbol') or 'sem ativo'} \\u2022 "
+                            f"{'DEMO' if health.get('demo_confirmed') else 'conta?'} \\u2022 "
+                            f"{health.get('expiry_minutes') or '\\u2014'} min \\u2022 {state}"
                         )
 
                 elif kind == "doctor":
@@ -506,11 +518,11 @@ class MoedaVerdeApp:
                     health = payload.get("health") or {}
                     count = int(payload.get("operational_count") or 0)
                     self._apply_health(health, count)
-                    self.log(f"Diagnóstico concluído: {count}/8.")
+                    self.log(f"Diagn\\u00f3stico conclu\\u00eddo: {count}/8.")
                     if count == 8:
-                        messagebox.showinfo("MoedaVerde", "Diagnóstico concluído com sucesso: 8/8.")
+                        messagebox.showinfo("MoedaVerde", "Diagn\\u00f3stico conclu\\u00eddo com sucesso: 8/8.")
                     else:
-                        messagebox.showwarning("MoedaVerde", f"Diagnóstico concluído: {count}/8.\nVeja o status e copie o diagnóstico se precisar.")
+                        messagebox.showwarning("MoedaVerde", f"Diagn\\u00f3stico conclu\\u00eddo: {count}/8.\nVeja o status e copie o diagn\\u00f3stico se precisar.")
 
                 elif kind == "agent_done":
                     if not self.closing:
@@ -519,7 +531,7 @@ class MoedaVerdeApp:
 
                 elif kind == "error":
                     self.test_btn.configure(state="normal")
-                    self.log("ERRO • " + str(payload))
+                    self.log("ERRO \\u2022 " + str(payload))
                     if not self.closing:
                         messagebox.showerror("MoedaVerde", str(payload))
         except queue.Empty:
