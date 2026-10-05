@@ -207,7 +207,7 @@ async function claimExtension(e){
   e.preventDefault();$("claimMsg").textContent="Vinculando...";
   const body={action:"claim",install_id:$("installId").value.trim(),bridge_token:$("bridgeToken").value.trim(),label:"Hezilex Chrome"};
   const r=await fetch(CONFIG.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.publishableKey,"Authorization":"Bearer "+S.session.access_token},body:JSON.stringify(body)});
-  const j=await r.json();$("claimMsg").textContent=r.ok?"Extensão vinculada.":(j.error||"Falha ao vincular");if(r.ok){toast("Extensão vinculada","A Bridge agora faz parte desta central.");$("bridgeToken").value="";await refresh()}else{toast("Falha ao vincular",j.error||"Verifique o ID e o código de pareamento.","error")}
+  const j=await r.json();$("claimMsg").textContent=r.ok?"Extensão vinculada.":(j.error||"Falha ao vincular");if(r.ok){toast("Extensão vinculada","A extensão agora faz parte desta central.");$("bridgeToken").value="";await refresh()}else{toast("Falha ao vincular",j.error||"Verifique o ID e o código de pareamento.","error")}
 }
 function renderInstallations(){
   const el=$("installations");if(!S.installation){el.innerHTML='<div class="empty">Nenhuma extensão vinculada.</div>';return}
