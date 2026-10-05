@@ -224,6 +224,8 @@ class Agent:
                             "operational_count": health.operational_count,
                             "armed": self.armed,
                             "available_symbols": list(self.available),
+                            "open_trade": self.open_trade,
+                            "settlement": settlement,
                         })
                     except Exception:
                         pass
