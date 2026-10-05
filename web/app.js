@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261005-1932";
+const APP_BUILD="20261005-1945";
 
 boot();
 async function boot(){
@@ -384,7 +384,13 @@ function fillChartSymbols(){
   const syms=[...new Set([...(S.settings?.symbols||[]),...S.predictions.map(x=>x.symbol)])];
   const html=syms.map(s=>`<option>${esc(s)}</option>`).join("");
   if(el){el.innerHTML=html;if(syms.includes(cur))el.value=cur}
-  if(agentEl){agentEl.innerHTML=html;if(syms.includes(agentCur))agentEl.value=agentCur}
+  if(agentEl){
+    const live=(S.status?.metadata?.availableSymbols||[]).map(x=>String(x).toUpperCase()).filter(Boolean);
+    const operable=live.length?[...new Set(live)]:syms;
+    agentEl.innerHTML=operable.map(s=>`<option>${esc(s)}</option>`).join("");
+    if(operable.includes(agentCur))agentEl.value=agentCur;
+    else if(operable.length)agentEl.value=operable[0];
+  }
 }
 async function drawChart(force=false,healthOnly=false){
   if(!$("page-dashboard").classList.contains("active"))return;
