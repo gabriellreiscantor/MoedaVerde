@@ -21,7 +21,7 @@ button,input{font:inherit}.wrap{padding:18px}.top{display:flex;align-items:cente
 <body>
 <div class="wrap">
   <div class="top">
-    <div class="brand"><img src="icons/icon48.png" alt=""><div><h1>MoedaVerde <span class="version">v0.6.3</span></h1><p>Extensão local · Hezilex · execução DEMO</p></div></div>
+    <div class="brand"><img src="icons/icon48.png" alt=""><div><h1>MoedaVerde <span class="version">v0.6.4</span></h1><p>Extensão local · Hezilex · execução DEMO</p></div></div>
     <span id="mainPill" class="pill warn">VERIFICANDO</span>
   </div>
 
@@ -71,6 +71,15 @@ button,input{font:inherit}.wrap{padding:18px}.top{display:flex;align-items:cente
         <button class="cal-btn pending" data-cal="assetButton"><span class="cal-name">Seletor de ativo</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
         <button class="cal-btn pending" data-cal="assetDisplay"><span class="cal-name">Ativo atual</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
         <button class="cal-btn pending" data-cal="assetSearch"><span class="cal-name">Busca de ativo</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+      </div>
+      <div class="advanced-cal">
+        <div class="section-head" style="margin:14px 0 8px"><div><h2>Controles avançados</h2><p>Opcionais agora; importantes para automatizar ajuste de expiração e valor.</p></div><span id="advancedBadge" class="tiny-badge">0/3</span></div>
+        <div class="cal-grid">
+          <button class="cal-btn pending optional" data-cal="expiryMinus"><span class="cal-name">Expiração −</span><span class="cal-status"><i class="dot"></i><b>Opcional</b></span></button>
+          <button class="cal-btn pending optional" data-cal="expiryPlus"><span class="cal-name">Expiração +</span><span class="cal-status"><i class="dot"></i><b>Opcional</b></span></button>
+          <button class="cal-btn pending optional" data-cal="stakeDisplay"><span class="cal-name">Valor da operação</span><span class="cal-status"><i class="dot"></i><b>Opcional</b></span></button>
+        </div>
+        <div class="testnote">Sem esses três, o sistema ainda consegue validar DEMO + 5 min e operar usando o valor já configurado na Hezilex. Com eles, conseguimos evoluir depois para corrigir expiração e controlar o valor automaticamente.</div>
       </div>
       <div class="cal-actions"><button id="validateCal" class="btn primary">Testar calibração</button><button id="syncCloud" class="btn ghost">Sincronizar nuvem</button></div>
       <div id="testBox" class="testbox">
