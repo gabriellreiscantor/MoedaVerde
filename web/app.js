@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261005-1918";
+const APP_BUILD="20261005-1932";
 
 boot();
 async function boot(){
@@ -161,6 +161,9 @@ function startAutoRefresh(){
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_installations"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"lab_demo_actions"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_trade_decisions"},()=>refresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"lab_predictions"},()=>refresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"lab_prediction_outcomes"},()=>refresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"mv_settings"},()=>refresh(false))
       .subscribe();
   }catch(e){console.warn("realtime",e)}
 }
@@ -852,14 +855,14 @@ function renderReadiness(){
   const scannerRunning=localStorage.getItem("mv_running")==="1";
   const operate=!!S.settings?.operating_enabled;
   const items=[
-    ["Agent / ponte local",!!ext,ext?"online":"offline"],
-    ["Conta DEMO + 5 min",demo,demo?"protegida":"verificar"],
-    ["Calibração Hezilex",cal,cal?"8/8":"incompleta"],
-    ["API de mercado",api,api?"configurada":"faltando"],
-    ["Scanner de mercado",scannerRunning,scannerRunning?"ativo":"pausado"],
-    ["Modo Operar",operate,operate?(effectiveOperatingMode()==="DEMO_AUTO"?"demo auto":"simulação"):"pausado"]
+    ["Agent / ponte local",!!ext,ext?"online":"offline",ext?"ok":"bad"],
+    ["Conta DEMO + 5 min",demo,demo?"protegida":"verificar",demo?"ok":"bad"],
+    ["Calibração Hezilex",cal,cal?"8/8":"incompleta",cal?"ok":"bad"],
+    ["API de mercado",api,api?"configurada":"faltando",api?"ok":"bad"],
+    ["Scanner de mercado",scannerRunning,scannerRunning?"ativo":"pausado",scannerRunning?"ok":"warn"],
+    ["Modo Operar",operate,operate?(effectiveOperatingMode()==="DEMO_AUTO"?"demo auto":"simulação"):"pausado",operate?"ok":"warn"]
   ];
-  el.innerHTML='<div class="ready-list">'+items.map(([name,ok,state],i)=>'<div class="ready-row '+(ok?"ok":i===5?"warn":"bad")+'"><i></i><span>'+esc(name)+'</span><b>'+esc(state)+'</b></div>').join("")+'</div>';
+  el.innerHTML='<div class="ready-list">'+items.map(([name,ok,state,severity])=>'<div class="ready-row '+severity+'"><i></i><span>'+esc(name)+'</span><b>'+esc(state)+'</b></div>').join("")+'</div>';
 }
 function todayTrades(){const d=new Date().toISOString().slice(0,10);return S.trades.filter(x=>String(x.opened_at||"").slice(0,10)===d)}
 function consecutiveLosses(rows){let n=0;for(const x of rows){if(Number(x.pnl||0)<0||String(x.result).toUpperCase()==="LOSS")n++;else break}return n}
