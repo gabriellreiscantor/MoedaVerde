@@ -25,6 +25,7 @@ function bind(){
   $("settingsForm").onsubmit=saveSettings;$("claimForm").onsubmit=claimExtension;
   $("installations").onclick=handleInstallationAction;
   $("start").onclick=()=>startCentral();$("stop").onclick=()=>stopCentral();$("scan").onclick=()=>scan(true);
+  $("armAgent").onclick=()=>armAgent();$("disarmAgent").onclick=()=>disarmAgent();
   $("refreshOpps").onclick=()=>refresh(true);$("refreshJournal").onclick=()=>refresh(true);$("chartSymbol").onchange=()=>drawChart(true);
   document.querySelectorAll("[data-tf]").forEach(b=>b.onclick=()=>{S.chartTf=Number(b.dataset.tf)||5;document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("active",x===b));$("chartTfLabel").textContent=S.chartTf===5?"Visualização agregada: 5 minutos":"Visualização: 1 minuto";drawChart(true)});
 }
@@ -387,16 +388,33 @@ async function startCentral(send=true){
   if(already&&send)return;
   localStorage.setItem("mv_running","1");
   if(!already)pushActivity("central","Central iniciada","Scanner ligado; preparando primeira análise.","ok");
-  if(send)await sendCommand("START_DEMO");
   if(!S.timer)schedule(already?1000:350);
-  if(send)toast("Central ativa","O scanner está rodando e a execução DEMO foi armada.","success");
+  if(send)toast("Central ativa","O scanner está rodando. A execução DEMO continua separada e só opera se o Agent estiver ARMADO.","success");
   render();
 }
 async function stopCentral(){
   localStorage.setItem("mv_running","0");clearTimeout(S.timer);S.timer=null;S.nextScanAt=null;
-  await sendCommand("STOP_DEMO");
   pushActivity("central","Central pausada","Scanner interrompido pelo usuário.","warn");
   toast("Central pausada","Nenhuma nova análise automática será iniciada.","warn");render();
+}
+async function armAgent(){
+  if(!S.installation){toast("Agent não disponível","Vincule uma ponte local primeiro.","error");return}
+  if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5){
+    toast("Proteção ativa","Para armar, a Hezilex precisa estar em Conta DEMO e 5 minutos.","error");return;
+  }
+  const {error}=await sendCommand("START_DEMO");
+  if(error){toast("Não foi possível armar",error.message||String(error),"error");return}
+  pushActivity("central","Agent DEMO solicitado","Comando START_DEMO enviado. Aguardando confirmação do Agent.","ok");
+  toast("Comando enviado","Aguardando o Agent confirmar ARMADO.","success");
+  setTimeout(()=>healthRefresh(true),1200);
+}
+async function disarmAgent(){
+  if(!S.installation){toast("Agent não disponível","Vincule uma ponte local primeiro.","error");return}
+  const {error}=await sendCommand("STOP_DEMO");
+  if(error){toast("Não foi possível desarmar",error.message||String(error),"error");return}
+  pushActivity("central","Desarme solicitado","Comando STOP_DEMO enviado ao Agent.","warn");
+  toast("Comando enviado","Aguardando o Agent confirmar PARADO.","warn");
+  setTimeout(()=>healthRefresh(true),1200);
 }
 function schedule(ms){
   clearTimeout(S.timer);
@@ -437,6 +455,7 @@ function rank(analyses){
 }
 async function maybeDemo(o){
   if(o.prob<Number(S.settings.min_probability)||o.margin<Number(S.settings.min_margin))return;
+  if(!S.status?.running)return;
   if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5)return;
   const t=todayTrades(),pnl=t.reduce((a,x)=>a+Number(x.pnl||0),0),losses=consecutiveLosses(t);
   if(pnl>=Number(S.settings.daily_target)||pnl<=-Math.abs(Number(S.settings.daily_stop))||t.length>=Number(S.settings.max_trades_per_day)||losses>=Number(S.settings.max_consecutive_losses))return;
@@ -468,6 +487,10 @@ function renderControlState(){
   $("startLabel").textContent=running?"CENTRAL ATIVA ✓":"Iniciar central";
   $("stop").disabled=!running;
   $("scan").disabled=S.engineBusy;
+  const armed=!!S.status?.running;
+  if($("armAgent"))$("armAgent").disabled=armed;
+  if($("disarmAgent"))$("disarmAgent").disabled=!armed;
+  if($("agentExecutionState"))$("agentExecutionState").textContent=armed?"ARMADO":"PARADO";
   $("lastScan").textContent=S.lastScanAt?humanAge(Date.now()-S.lastScanAt):"ainda não";
   $("nextScan").textContent=running?(S.engineBusy?"agora":countdown((S.nextScanAt||Date.now())-Date.now())):"—";
   $("chartCountdown").textContent=running?(S.engineBusy?"analisando":countdown((S.nextScanAt||Date.now())-Date.now())):"central parada";
