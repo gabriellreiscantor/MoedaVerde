@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from playwright.async_api import Locator, Page
+
+from .base import PlatformAdapter
+from ..browser import BrowserSession
+from ..models import PlatformHealth
+
+ALIASES = {
+    "BTC/USD": ["BTC/USD", "Bitcoin", "BTC"],
+    "ETH/USD": ["ETH/USD", "Ethereum", "ETH"],
+    "EUR/USD": ["EUR/USD"],
+    "GBP/USD": ["GBP/USD"],
+    "USD/JPY": ["USD/JPY"],
+    "EUR/JPY": ["EUR/JPY"],
+    "XAU/USD": ["XAU/USD", "Gold", "Ouro"],
+    "XAG/USD": ["XAG/USD", "Silver", "Prata"],
+}
+
+class HezilexAdapter(PlatformAdapter):
+    def __init__(self, browser: BrowserSession):
+        self.browser = browser
+
+    async def _page(self) -> Page:
+        return await self.browser.page()
+
+    @staticmethod
+    async def _text(locator: Locator) -> str:
+        try:
+            if await locator.count() == 0:
+                return ""
+            return " ".join((await locator.first.inner_text()).split())
+        except Exception:
+            return ""
+
+    @staticmethod
+    async def _visible(locator: Locator) -> bool:
+        try:
+            return await locator.count() > 0 and await locator.first.is_visible()
+        except Exception:
+            return False
+
+    async def _buy(self, page: Page) -> Locator:
+        loc = page.locator("#tour_transaction_up")
+        if await self._visible(loc):
+            return loc
+        return page.get_by_role("button", name=re.compile(r"comprar|buy", re.I))
+
+    async def _sell(self, page: Page) -> Locator:
+        loc = page.locator("#tour_transaction_down")
+        if await self._visible(loc):
+            return loc
+        return page.get_by_role("button", name=re.compile(r"vender|sell", re.I))
+
+    async def _asset_button(self, page: Page) -> Locator:
+        loc = page.locator("#tour_add_symbol")
+        if await self._visible(loc):
+            return loc
+        return page.locator(".icon-button.p-0 button")
+
+    async def _asset_search(self, page: Page) -> Locator:
+        candidates = [
+            page.locator('input[placeholder*="Pesquisar"]'),
+            page.locator('input[placeholder*="ativo"]'),
+            page.locator(".top-megamenu input.form-control"),
+            page.locator(".megamenu-symbols input"),
+        ]
+        for loc in candidates:
+            if await self._visible(loc):
+                return loc.first
+        return page.locator("input[data-moedaverde-never='1']")
+
+    async def _current_asset(self, page: Page) -> str | None:
+        for loc in [
+            page.locator(".item.active .title"),
+            page.locator(".item.active [class*='title']"),
+        ]:
+            value = await self._text(loc)
+            if value:
+                return value
+        return None
+
+    async def _balance(self, page: Page) -> float | None:
+        raw = ""
+        for loc in [
+            page.locator(".account-resume .text-orange .countup-wrap span"),
+            page.locator(".text-orange .countup-wrap span"),
+        ]:
+            raw = await self._text(loc)
+            if raw:
+                break
+        if not raw:
+            return None
+        cleaned = re.sub(r"[^0-9,.-]", "", raw)
+        cleaned = re.sub(r"\.(?=\d{3}(?:\D|$))", "", cleaned).replace(",", ".")
+        try:
+            return float(cleaned)
+        except ValueError:
+            return None
+
+    async def _demo(self, page: Page) -> bool:
+        body = await page.locator("body").inner_text()
+        return bool(re.search(r"conta\s*demo|demo|treino|practice|virtual", body, re.I))
+
+    async def _expiry_minutes(self, page: Page) -> int | None:
+        for loc in [
+            page.locator("text=/5\s*(min|m)\b/i"),
+            page.locator("text=/00:?05:?00/"),
+        ]:
+            if await self._visible(loc):
+                return 5
+        return None
+
+    async def health(self) -> PlatformHealth:
+        try:
+            page = await self._page()
+            buy = await self._buy(page)
+            sell = await self._sell(page)
+            asset_button = await self._asset_button(page)
+            search = await self._asset_search(page)
+            current = await self._current_asset(page)
+            balance = await self._balance(page)
+            demo = await self._demo(page)
+            expiry = await self._expiry_minutes(page)
+            return PlatformHealth(
+                connected=True,
+                demo_confirmed=demo,
+                expiry_minutes=expiry,
+                balance=balance,
+                current_symbol=current,
+                buy_ready=await self._visible(buy) and await buy.first.is_enabled(),
+                sell_ready=await self._visible(sell) and await sell.first.is_enabled(),
+                asset_switch_ready=await self._visible(asset_button),
+                search_ready=await self._visible(search),
+                message="Hezilex operacional" if demo and expiry == 5 else "Hezilex conectada; proteção DEMO/5m incompleta",
+                details={"url": page.url},
+            )
+        except Exception as exc:
+            return PlatformHealth(connected=False, message=str(exc), details={"error": str(exc)})
+
+    async def _open_asset_menu(self, page: Page) -> Locator:
+        search = await self._asset_search(page)
+        if await self._visible(search):
+            return search
+        button = await self._asset_button(page)
+        if not await self._visible(button):
+            raise RuntimeError("Seletor de ativo não encontrado.")
+        await button.first.click()
+        for _ in range(15):
+            await page.wait_for_timeout(100)
+            search = await self._asset_search(page)
+            if await self._visible(search):
+                return search
+        raise RuntimeError("O seletor abriu, mas a busca de ativo não apareceu.")
+
+    async def _close_asset_menu(self, page: Page) -> None:
+        try:
+            await page.keyboard.press("Escape")
+            await page.wait_for_timeout(120)
+        except Exception:
+            pass
+
+    async def list_assets(self, symbols: list[str]) -> list[str]:
+        page = await self._page()
+        search = await self._open_asset_menu(page)
+        available: list[str] = []
+        try:
+            for symbol in symbols:
+                found = False
+                for alias in ALIASES.get(symbol, [symbol]):
+                    await search.fill(alias)
+                    await page.wait_for_timeout(180)
+                    option = page.get_by_text(alias, exact=False)
+                    if await self._visible(option):
+                        found = True
+                        break
+                if found:
+                    available.append(symbol)
+            await search.fill("")
+            return available
+        finally:
+            await self._close_asset_menu(page)
+
+    async def select_asset(self, symbol: str) -> bool:
+        page = await self._page()
+        current = (await self._current_asset(page) or "").lower()
+        aliases = ALIASES.get(symbol, [symbol])
+        if current and any(a.lower() in current or current in a.lower() for a in aliases):
+            return True
+
+        search = await self._open_asset_menu(page)
+        try:
+            for alias in aliases:
+                await search.fill(alias)
+                await page.wait_for_timeout(220)
+                option = page.get_by_text(alias, exact=False)
+                if await self._visible(option):
+                    await option.first.click()
+                    await page.wait_for_timeout(450)
+                    new_current = (await self._current_asset(page) or "").lower()
+                    return bool(new_current) and any(
+                        a.lower() in new_current or new_current in a.lower() for a in aliases
+                    )
+            return False
+        finally:
+            await self._close_asset_menu(page)
+
+    async def execute_demo(self, symbol: str, direction: str, payload: dict[str, Any]) -> dict[str, Any]:
+        direction = direction.upper()
+        if direction not in {"BUY", "SELL"}:
+            raise RuntimeError("Direção inválida.")
+
+        health = await self.health()
+        if not health.demo_confirmed:
+            raise RuntimeError("Bloqueado: conta DEMO não confirmada.")
+        if health.expiry_minutes != 5:
+            raise RuntimeError("Bloqueado: expiração de 5 minutos não confirmada.")
+
+        if not await self.select_asset(symbol):
+            raise RuntimeError(f"Não consegui selecionar {symbol}.")
+
+        health2 = await self.health()
+        if not health2.demo_confirmed or health2.expiry_minutes != 5:
+            raise RuntimeError("Proteção DEMO/5m falhou após trocar o ativo.")
+
+        page = await self._page()
+        target = await (self._buy(page) if direction == "BUY" else self._sell(page))
+        if not await self._visible(target) or not await target.first.is_enabled():
+            raise RuntimeError("Botão de execução não está disponível.")
+
+        before = health2.balance
+        await target.first.click()
+        return {
+            "ok": True,
+            "symbol": symbol,
+            "direction": direction,
+            "balanceBefore": before,
+            "demo": True,
+        }
