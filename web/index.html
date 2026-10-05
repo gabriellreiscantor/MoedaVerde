@@ -166,6 +166,34 @@
         </article>
       </div>
 
+      <article class="card operate-card">
+        <div class="card-head">
+          <div><div class="section-kicker">OPERATING MODE</div><h3>Modo Operar</h3><small>Decisão completa com risco e execução DEMO separadas.</small></div>
+          <span id="operateModePill" class="pill">PARADO</span>
+        </div>
+        <div class="operate-grid">
+          <div id="operateDecision" class="operate-decision">
+            <div class="operate-empty"><b>Nenhuma decisão ainda</b><small>Ative o Modo Operar. O próximo scan registrará o que o cérebro faria.</small></div>
+          </div>
+          <div>
+            <div class="buttons">
+              <button id="startOperate" class="btn primary">Ativar SIMULAÇÃO</button>
+              <button id="stopOperate" class="btn secondary">Pausar Modo Operar</button>
+            </div>
+            <div class="buttons">
+              <button id="unlockDemoAuto" class="btn danger">Desbloquear DEMO automático</button>
+            </div>
+            <small class="muted">SIMULAÇÃO nunca envia ordem. DEMO automático exige confirmação dupla nesta sessão e só funciona com Agent ONLINE + ARMADO + Conta DEMO + 5 min.</small>
+            <div class="status-list operate-status">
+              <div><span>Modo Operar</span><b id="operateState">PARADO</b></div>
+              <div><span>Execução</span><b id="executeModeState">SIMULAÇÃO</b></div>
+              <div><span>Operação aberta</span><b id="openTradeState">nenhuma</b></div>
+              <div><span>Última decisão</span><b id="lastDecisionAt">—</b></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
       <div class="grid-live">
         <article class="card activity-card">
           <div class="card-head"><div><div class="section-kicker">LIVE ACTIVITY</div><h3>O que o MoedaVerde está fazendo</h3><small>Eventos reais do scanner, mercado e ponte local.</small></div><span class="live-dot"><i></i> AO VIVO</span></div>
@@ -236,7 +264,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261005-1848"></script>
-<script type="module" src="./connection-live-v2.js?v=20261005-1848"></script>
-<script type="module" src="./agent-controls.js?v=20261005-1848"></script>\n</body>
+<script type="module" src="./app.js?v=20261005-1918"></script>
+</body>
 </html>
