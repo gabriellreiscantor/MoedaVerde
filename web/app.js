@@ -4,7 +4,7 @@ import { fetchCandles, analyze } from "./engine.js";
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,status:null,calibrations:[],predictions:[],outcomes:[],trades:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[]};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
 
 boot();
@@ -23,6 +23,7 @@ function bind(){
   document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>go(b.dataset.page));
   document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
   $("settingsForm").onsubmit=saveSettings;$("claimForm").onsubmit=claimExtension;
+  $("installations").onclick=handleInstallationAction;
   $("start").onclick=()=>startCentral();$("stop").onclick=()=>stopCentral();$("scan").onclick=()=>scan(true);
   $("refreshOpps").onclick=()=>refresh(true);$("refreshJournal").onclick=()=>refresh(true);$("chartSymbol").onchange=()=>drawChart(true);
   document.querySelectorAll("[data-tf]").forEach(b=>b.onclick=()=>{S.chartTf=Number(b.dataset.tf)||5;document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("active",x===b));$("chartTfLabel").textContent=S.chartTf===5?"Visualização agregada: 5 minutos":"Visualização: 1 minuto";drawChart(true)});
@@ -79,12 +80,13 @@ async function refresh(force=false){
       .eq("user_id",uid).maybeSingle(),
     sb.from("mv_installations")
       .select("install_id,label,platform,active,claimed_at,last_seen_at")
-      .eq("user_id",uid).eq("active",true).order("claimed_at",{ascending:false}).limit(5)
+      .eq("user_id",uid).order("active",{ascending:false}).order("claimed_at",{ascending:false}).limit(20)
   ]);
 
   S.settings=set.data||S.settings||defaults();
   cacheSettings(S.settings);
-  S.installation=ins.data?.[0]||null;
+  S.installations=(ins.data||[]).filter(x=>x.platform!=="cloud");
+  S.installation=S.installations.find(x=>x.active&&x.platform==="hezilex")||S.installations.find(x=>x.active)||null;
 
   if(S.installation){
     const st=await sb.from("mv_extension_status")
@@ -207,14 +209,48 @@ async function claimExtension(e){
   e.preventDefault();$("claimMsg").textContent="Vinculando...";
   const body={action:"claim",install_id:$("installId").value.trim(),bridge_token:$("bridgeToken").value.trim(),label:"Hezilex Chrome"};
   const r=await fetch(CONFIG.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.publishableKey,"Authorization":"Bearer "+S.session.access_token},body:JSON.stringify(body)});
-  const j=await r.json();$("claimMsg").textContent=r.ok?"Extensão vinculada.":(j.error||"Falha ao vincular");if(r.ok){toast("Extensão vinculada","Esta versão virou a extensão ativa. A anterior foi desativada e a sincronização automática deve aparecer em até 30s.");$("bridgeToken").value="";await refresh()}else{toast("Falha ao vincular",j.error||"Verifique o ID e o código de pareamento.","error")}
+  const j=await r.json();$("claimMsg").textContent=r.ok?"Extensão vinculada.":(j.error||"Falha ao vincular");if(r.ok){
+    toast("Extensão vinculada","Esta passou a ser a única Hezilex ativa. As instalações anteriores ficaram inativas.");
+    $("installId").value="";$("bridgeToken").value="";
+    await refresh();
+    go("connection");
+  }else{toast("Falha ao vincular",j.error||"Verifique o ID e o código de pareamento.","error")}
 }
 function renderInstallations(){
-  const el=$("installations");if(!S.installation){el.innerHTML='<div class="empty">Nenhuma extensão vinculada.</div>';return}
-  const cal=S.calibrations.find(x=>x.platform_key===S.installation.platform&&x.page_key==="traderoom");
+  const el=$("installations"),rows=S.installations||[];
+  if(!rows.length){el.innerHTML='<div class="empty">Nenhuma extensão vinculada.</div>';return}
+  const cal=S.calibrations.find(x=>x.platform_key==="hezilex"&&x.page_key==="traderoom");
   const count=cal?Number(cal.metadata?.selector_count||0):0;
   const cloud=cal?`Calibração cloud r${cal.revision} · ${count}/8`:"Calibração cloud aguardando primeira sincronização";
-  el.innerHTML=`<div class="install"><b>${esc(S.installation.label)}</b><small>${esc(S.installation.install_id)}</small><small>${esc(S.installation.platform||"hezilex")} · ${S.installation.active?"ativa":"inativa"}</small><small>${esc(cloud)}</small></div>`;
+  el.innerHTML=rows.map(x=>{
+    const active=!!x.active&&S.installation?.install_id===x.install_id;
+    const last=x.last_seen_at?humanAge(Date.now()-new Date(x.last_seen_at).getTime()):"sem atividade recente";
+    return `<div class="install ${active?"install-active":"install-inactive"}">
+      <div class="install-head">
+        <div><b>${esc(x.label||"MoedaVerde")}</b><span class="install-state ${active?"ok":"muted"}">${active?"ATIVA":"INATIVA"}</span></div>
+        <button class="install-remove" data-remove-install="${esc(x.install_id)}">${S.removeConfirm===x.install_id?"Confirmar remoção":"Remover"}</button>
+      </div>
+      <small class="install-id">${esc(x.install_id)}</small>
+      <small>${active?"Sincronização principal do site":"Não é usada pelo site"} · ${esc(last)}</small>
+      <small>${esc(cloud)}</small>
+    </div>`;
+  }).join("");
+}
+async function handleInstallationAction(e){
+  const btn=e.target.closest("[data-remove-install]");if(!btn)return;
+  const id=btn.dataset.removeInstall;if(!id)return;
+  if(S.removeConfirm!==id){
+    S.removeConfirm=id;renderInstallations();
+    setTimeout(()=>{if(S.removeConfirm===id){S.removeConfirm=null;renderInstallations()}},5000);
+    return;
+  }
+  btn.disabled=true;btn.textContent="Removendo…";
+  const {error}=await sb.from("mv_installations").delete().eq("install_id",id).eq("user_id",S.session.user.id);
+  S.removeConfirm=null;
+  if(error){toast("Não foi possível remover",error.message,"error");await refresh();return}
+  toast("Instalação removida","O vínculo antigo foi apagado. A calibração cloud foi preservada.");
+  if(S.installation?.install_id===id){S.installation=null;S.status=null}
+  await refresh();
 }
 function renderPredictions(){
   const rows=S.ranking.length?S.ranking:S.predictions.slice(0,20).map(p=>({symbol:p.symbol,direction:p.direction,prob:Number(p.calibrated_probability||p.confidence_score||0),margin:Math.round(Math.abs(Number(p.buy_score||50)-Number(p.sell_score||50))),regime:p.regime,model:p.model_key}));
