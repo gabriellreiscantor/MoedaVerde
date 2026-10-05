@@ -61,8 +61,7 @@ async function refreshState(){
       status=null;
     }
 
-    const platformAvailable=Array.isArray(status?.metadata?.availableSymbols)?status.metadata.availableSymbols:[];
-    fillSymbols(platformAvailable.length?platformAvailable:(set.data?.symbols||[]));
+    fillSymbols(set.data?.symbols||[]);
     render();
   }catch(e){
     console.warn("agent controls refresh",e);
