@@ -36,7 +36,13 @@ jobs:
         shell: pwsh
         run: |
           $env:PYTHONPATH = "agent"
-          python -c "import moedaverde_agent; import moedaverde_agent.main; import moedaverde_agent.cloud; import moedaverde_agent.config; import moedaverde_agent.browser; import moedaverde_agent.adapters.hezilex; import run_gui; print('PYTHON IMPORTS OK')"
+          python -c "import moedaverde_agent; import moedaverde_agent.main; import moedaverde_agent.cloud; import moedaverde_agent.config; import moedaverde_agent.browser; import moedaverde_agent.updater; import moedaverde_agent.adapters.hezilex; import run_gui; print('PYTHON IMPORTS OK')"
+
+      - name: Updater logic self-test
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "agent"
+          python -c "from moedaverde_agent.updater import updater_self_test; updater_self_test(); print('UPDATER LOGIC OK')"
 
       - name: Prepare Windows icon
         shell: pwsh
@@ -69,6 +75,28 @@ jobs:
             throw "Resposta invalida do self-test: $result"
           }
           Write-Host "SELF-TEST OK: GUI CARREGOU OK"
+
+      - name: Compiled updater self-test
+        shell: pwsh
+        run: |
+          $marker = Join-Path $env:RUNNER_TEMP "moedaverde-updater-smoke.txt"
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath ".\dist\MoedaVerde.exe" -ArgumentList "--self-test-updater", $marker -PassThru
+          if (-not $p.WaitForExit(15000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "MoedaVerde.exe nao concluiu o updater self-test em 15 segundos."
+          }
+          if ($p.ExitCode -ne 0) {
+            throw "MoedaVerde.exe falhou no updater self-test. ExitCode=$($p.ExitCode)"
+          }
+          if (-not (Test-Path $marker)) {
+            throw "MoedaVerde.exe nao confirmou o updater self-test."
+          }
+          $result = (Get-Content $marker -Raw).Trim()
+          if ($result -ne "UPDATER OK") {
+            throw "Resposta invalida do updater self-test: $result"
+          }
+          Write-Host "UPDATER SELF-TEST OK"
 
       - uses: actions/upload-artifact@v4
         with:
