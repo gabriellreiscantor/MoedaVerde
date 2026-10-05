@@ -1,9 +1,15 @@
 {
   "manifest_version": 3,
   "name": "MoedaVerde",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Extensão local do MoedaVerde para conexão com plataformas e execução automatizada somente em conta DEMO.",
-  "permissions": ["activeTab","alarms","storage","tabs","scripting"],
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "storage",
+    "tabs",
+    "scripting"
+  ],
   "host_permissions": [
     "*://hezilex.com/*",
     "*://*.hezilex.com/*",
@@ -23,12 +29,19 @@
       "128": "icons/icon128.png"
     }
   },
-  "content_scripts": [{
-    "matches": ["*://hezilex.com/*","*://*.hezilex.com/*"],
-    "js": ["content.js"],
-    "run_at": "document_idle",
-    "all_frames": false
-  }],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://hezilex.com/*",
+        "*://*.hezilex.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
