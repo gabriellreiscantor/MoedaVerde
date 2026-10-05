@@ -5,7 +5,10 @@ const ALARM="mv-sync";
 const PLATFORM_KEY="hezilex";
 const PAGE_KEY="traderoom";
 
-chrome.runtime.onInstalled.addListener(()=>start());
+chrome.runtime.onInstalled.addListener(details=>{
+  start();
+  if(details?.reason==="update")reloadHezilexTabs().catch(()=>{});
+});
 chrome.runtime.onStartup.addListener(()=>start());
 chrome.alarms.onAlarm.addListener(a=>{if(a.name===ALARM)safeSync().catch(()=>{})});
 chrome.runtime.onMessage.addListener((m,_s,reply)=>{
@@ -13,6 +16,7 @@ chrome.runtime.onMessage.addListener((m,_s,reply)=>{
   if(m?.type==="MV_BRIDGE_SYNC"){safeSync().then(data=>reply({ok:true,data})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
   if(m?.type==="MV_PAGE_ACTION"){pageMessage(m.message||{}).then(data=>reply(data||{ok:false,error:"Hezilex não respondeu."})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
   if(m?.type==="MV_OPEN_HEZILEX"){openHezilex().then(data=>reply(data)).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
+  if(m?.type==="MV_TELEMETRY"){sendTelemetry(m.event||{}).then(data=>reply({ok:true,data})).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true}
 });
 
 start();
@@ -69,6 +73,20 @@ async function bridge(action,payload={}){
 async function hezilexTab(){
   const t=await chrome.tabs.query({url:["*://hezilex.com/*","*://*.hezilex.com/*"]});
   return t.find(x=>x.active)||t[0]||null;
+}
+async function reloadHezilexTabs(){
+  const tabs=await chrome.tabs.query({url:["*://hezilex.com/*","*://*.hezilex.com/*"]});
+  await Promise.all(tabs.filter(t=>t.id).map(t=>chrome.tabs.reload(t.id).catch(()=>{})));
+}
+async function sendTelemetry(event){
+  return await bridge("telemetry",{
+    event_type:String(event.event_type||"extension_event"),
+    step:event.step??null,
+    ok:event.ok===true?true:event.ok===false?false:null,
+    message:event.message??null,
+    details:event.details&&typeof event.details==="object"?event.details:{},
+    extension_version:chrome.runtime.getManifest().version
+  });
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function pageMessage(msg){
@@ -167,6 +185,7 @@ async function sync(){
       metadata:{
         platform_key:PLATFORM_KEY,
         page_key:PAGE_KEY,
+        content_version:page?.contentVersion||d.contentVersion||null,
         calibrated:d.calibratedTotal||Object.keys(selectors).length,
         availableSymbols:local.mvAvailable||d.availableSymbols||[],
         platformAvailability:{

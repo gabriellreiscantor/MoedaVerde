@@ -1,8 +1,9 @@
 (()=>{
-if(globalThis.__MOEDAVERDE_CONTENT_V064__)return;
-globalThis.__MOEDAVERDE_CONTENT_V064__=true;
+if(globalThis.__MOEDAVERDE_CONTENT_V065__)return;
+globalThis.__MOEDAVERDE_CONTENT_V065__=true;
 
 const KEY="mvSelectors";
+const CONTENT_VERSION="0.6.5";
 const CAL_KEYS=["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetButton","assetDisplay","assetSearch"];
 const OPTIONAL_CAL_KEYS=["expiryMinus","expiryPlus","stakeDisplay"];
 const ALL_CAL_KEYS=[...CAL_KEYS,...OPTIONAL_CAL_KEYS];
@@ -17,7 +18,7 @@ chrome.runtime.onMessage.addListener((msg,_s,reply)=>{
     if(msg?.type==="VALIDATE_CALIBRATION") return reply(await validateCalibration());
     if(msg?.type==="RUN_CALIBRATION_TEST") return reply(await runCalibrationTest(msg.delayMs||900));
     if(msg?.type==="RUN_DEMO_OPERATION_TEST") return reply(await runDemoOperationTest(msg.delayMs||1200));
-    if(msg?.type==="GET_STATUS") return reply({ok:true,running:armed,diagnostics:await diagnostics()});
+    if(msg?.type==="GET_STATUS") return reply({ok:true,running:armed,contentVersion:CONTENT_VERSION,diagnostics:{...(await diagnostics()),contentVersion:CONTENT_VERSION}});
     if(msg?.type==="START"){
       const d=await diagnostics();
       if(!d.demoConfirmed) return reply({ok:false,error:"Conta DEMO não confirmada."});
@@ -45,27 +46,91 @@ function compact(s){return String(s||"").normalize("NFD").replace(/[\u0300-\u036
 function demoFrom(el){return /demo|treino|practice|virtual/i.test(text(el))}
 function expiry5(el){const t=text(el).toLowerCase();return /(^|\D)5\s*(min|m)\b/.test(t)||/00:?05:?00/.test(t)}
 function all(selector){try{return [...document.querySelectorAll(selector)]}catch{return[]}}
+function telemetry(event_type,step,ok,message,details={}){
+  chrome.runtime.sendMessage({type:"MV_TELEMETRY",event:{event_type,step,ok,message,details:{...details,content_version:CONTENT_VERSION,url:location.href}}}).catch(()=>{});
+}
+function showPageToast(message,ok=true){
+  document.getElementById("mv-calibration-toast")?.remove();
+  const el=document.createElement("div");
+  el.id="mv-calibration-toast";
+  el.textContent=message;
+  Object.assign(el.style,{position:"fixed",right:"22px",bottom:"22px",zIndex:"2147483647",padding:"12px 16px",borderRadius:"12px",font:"700 13px system-ui",color:ok?"#041109":"#fff",background:ok?"#58ef91":"#d94757",boxShadow:"0 12px 35px rgba(0,0,0,.35)",pointerEvents:"none"});
+  document.documentElement.appendChild(el);
+  setTimeout(()=>el.remove(),2400);
+}
+function selectorForKind(kind,target){
+  if(kind==="assetDisplay"){
+    const item=target.closest(".item,[class*='item']");
+    const title=item?.querySelector(".title,[class*='title']");
+    if(item?.classList.contains("active")&&title){
+      const semantic="section.theme-default > section:nth-of-type(1) .item.active .title";
+      try{if([...document.querySelectorAll(semantic)].includes(title))return semantic}catch{}
+      const simple=".item.active .title";
+      try{if([...document.querySelectorAll(simple)].includes(title))return simple}catch{}
+    }
+  }
+  return cssSelector(target);
+}
 
 async function beginCalibration(kind){
   if(!ALL_CAL_KEYS.includes(kind))return {ok:false,error:"Item de calibração inválido."};
+  telemetry("calibration_start",kind,true,"Aguardando clique do usuário",{});
+  showPageToast("MoedaVerde: clique no elemento de "+kind,true);
   if(calibrationHandler)document.removeEventListener("click",calibrationHandler,true);
   calibrationHandler=async e=>{
     e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
     document.removeEventListener("click",calibrationHandler,true);calibrationHandler=null;
-    let target=normalizeCalibrationTarget(kind,e.target);
-    const sel=cssSelector(target),stored=await selectors();
-    stored[kind]=sel;
-    const prev=(await chrome.storage.local.get(["mvCalibrationValidation"])).mvCalibrationValidation||{at:0,states:{}};
-    const states={...(prev.states||{}),[kind]:{status:"ready",configured:true,found:true,manual:true}};
-    await chrome.storage.local.set({
-      [KEY]:stored,
-      mvCalibrationValidation:{at:Date.now(),states},
-      mvCalibrationDirty:true,
-      mvCalibrationReadyForUpload:false
-    });
+    try{
+      const raw=e.target;
+      const target=normalizeCalibrationTarget(kind,raw);
+      const sel=selectorForKind(kind,target);
+      telemetry("calibration_click",kind,null,"Elemento clicado",{
+        raw_tag:raw?.tagName||null,
+        raw_text:text(raw).slice(0,120),
+        target_tag:target?.tagName||null,
+        target_text:text(target).slice(0,120),
+        selector:sel
+      });
+
+      const stored=await selectors();
+      stored[kind]=sel;
+      const prev=(await chrome.storage.local.get(["mvCalibrationValidation"])).mvCalibrationValidation||{at:0,states:{}};
+      await chrome.storage.local.set({
+        [KEY]:stored,
+        mvCalibrationValidation:{at:Date.now(),states:{...(prev.states||{}),[kind]:{status:"ready",configured:true,found:true,manual:true}}},
+        mvCalibrationDirty:true,
+        mvCalibrationReadyForUpload:false
+      });
+
+      const verifyStore=(await chrome.storage.local.get([KEY]))[KEY]||{};
+      const saved=verifyStore[kind]===sel;
+      const found=!!q(sel);
+      const valid=found&&validFor(kind,q(sel),[]);
+      const ok=saved&&found&&valid;
+
+      telemetry("calibration_saved",kind,ok,ok?"Calibração salva e validada":"Calibração foi salva, mas não validou",{
+        selector:sel,saved,found,valid,value:text(q(sel)).slice(0,120)
+      });
+
+      if(ok){
+        showPageToast("✓ "+calibrationLabel(kind)+" calibrado",true);
+      }else{
+        const current=(await chrome.storage.local.get(["mvCalibrationValidation"])).mvCalibrationValidation||{at:Date.now(),states:{}};
+        current.states={...(current.states||{}),[kind]:{status:"broken",configured:true,found}};
+        current.at=Date.now();
+        await chrome.storage.local.set({mvCalibrationValidation:current});
+        showPageToast("✕ Não consegui validar "+calibrationLabel(kind),false);
+      }
+    }catch(err){
+      telemetry("calibration_error",kind,false,String(err?.message||err),{});
+      showPageToast("✕ Erro ao calibrar: "+String(err?.message||err),false);
+    }
   };
   document.addEventListener("click",calibrationHandler,true);
-  return {ok:true,waiting:true,kind};
+  return {ok:true,waiting:true,kind,contentVersion:CONTENT_VERSION};
+}
+function calibrationLabel(kind){
+  return ({demoBadge:"Conta DEMO",balance:"Saldo",expiryDisplay:"Expiração",buyButton:"Comprar",sellButton:"Vender",assetButton:"Seletor de ativo",assetDisplay:"Ativo atual",assetSearch:"Busca de ativo",expiryMinus:"Expiração −",expiryPlus:"Expiração +",stakeDisplay:"Valor da operação"})[kind]||kind;
 }
 
 function normalizeCalibrationTarget(kind,target){
@@ -262,7 +327,9 @@ async function runCalibrationTest(delayMs=900){
   const dirty=(await chrome.storage.local.get(["mvCalibrationDirty"])).mvCalibrationDirty===true;
   await chrome.storage.local.set({mvCalibrationValidation:validation,...(passed===8&&dirty?{mvCalibrationReadyForUpload:true,mvCalibrationDirty:false}:{})});
   const final={running:false,startedAt:test.startedAt,finishedAt:Date.now(),completed:8,total:8,current:null,passed,failed:8-passed,steps:results};
-  await writeTest(final);return{ok:passed===8,...final};
+  await writeTest(final);
+  telemetry("calibration_test","all",passed===8,passed+"/8 etapas passaram",{passed,failed:8-passed,steps:results.map(x=>({key:x.key,ok:x.ok,detail:x.detail}))});
+  return{ok:passed===8,...final};
 }
 
 async function runDemoOperationTest(delayMs=1200){

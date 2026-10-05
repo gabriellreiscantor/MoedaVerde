@@ -56,7 +56,10 @@ async function refresh(manual=false){
   $("centralMeta").textContent=h.claimed?"Central reconheceu esta extensão":h.ok?"Copie os códigos abaixo para o site":"Sem resposta da nuvem";
 
   setState("hezilexState",pageStatus?.ok?"Conectada":"Offline",pageStatus?.ok?"ok":"bad");
-  $("hezilexMeta").textContent=pageStatus?.ok?(p.currentSymbol?("Ativo atual: "+p.currentSymbol):"Traderoom encontrada"):"Abra a Traderoom da Hezilex";
+  const manifestVersion=chrome.runtime.getManifest().version;
+  const contentVersion=pageStatus?.contentVersion||p.contentVersion||null;
+  const staleContent=pageStatus?.ok&&contentVersion&&contentVersion!==manifestVersion;
+  $("hezilexMeta").textContent=staleContent?("Página com script antigo "+contentVersion+" · recarregue a Hezilex"):pageStatus?.ok?(p.currentSymbol?("Ativo atual: "+p.currentSymbol):"Traderoom encontrada"):"Abra a Traderoom da Hezilex";
 
   const demoOk=pageStatus?.ok&&p.demoConfirmed&&p.expiry5m;
   setState("demoState",demoOk?"DEMO · 5m":p.demoConfirmed?"Ajustar 5m":"Verificar",demoOk?"ok":"warn");
@@ -142,7 +145,7 @@ async function pageAction(message,success){
 async function startCalibration(kind){
   const r=await page({type:"CALIBRATE",kind});
   if(!r?.ok){show(r?.error||"Abra a Hezilex antes de calibrar.","bad");return}
-  show("Agora clique no elemento correspondente dentro da Hezilex.","ok");
+  show("Modo calibração ativo. Clique UMA VEZ no elemento dentro da Hezilex; a confirmação aparecerá na própria página.","ok");
   setTimeout(()=>window.close(),420);
 }
 async function copyValue(id,msg){const v=$(id).value;if(!v)return;await navigator.clipboard.writeText(v);show(msg,"ok")}
