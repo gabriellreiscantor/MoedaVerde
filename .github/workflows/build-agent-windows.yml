@@ -38,7 +38,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
           Copy-Item dist/MoedaVerdeAgent.exe package/MoedaVerdeAgent.exe
-          Copy-Item agent/start_chrome_debug.bat package/start_chrome_debug.bat
+          Copy-Item agent/start_chrome_debug.bat package/1_ABRIR_HEZILEX.bat
+          Copy-Item agent/VINCULAR.bat package/2_VINCULAR.bat
+          Copy-Item agent/TESTAR.bat package/3_TESTAR.bat
+          Copy-Item agent/INICIAR_AGENT.bat package/4_INICIAR_AGENT.bat
           Copy-Item agent/README.md package/README.md
           Compress-Archive -Path package/* -DestinationPath MoedaVerdeAgent-Windows.zip -Force
 
