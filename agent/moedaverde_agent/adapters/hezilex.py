@@ -358,6 +358,132 @@ class HezilexAdapter(PlatformAdapter):
             result[key] = entry
         return result
 
+    async def debug_expiry_candidates(self) -> dict[str, Any]:
+        page = await self._page()
+        candidates: list[dict[str, Any]] = []
+        regions: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        candidate_selectors = (
+            ".layout_1 input",
+            ".layout_1 select",
+            ".layout_1 button",
+            ".layout_1 [role='button']",
+            ".layout_1 .r-content",
+            ".layout_1 [class*='r-content']",
+            ".layout_1 .icon-content",
+            ".layout_1 .item",
+            ".layout_1 section:nth-of-type(2) *",
+        )
+
+        for selector in candidate_selectors:
+            try:
+                loc = page.locator(selector)
+                count = min(await loc.count(), 50)
+                for i in range(count):
+                    item = loc.nth(i)
+                    if not await item.is_visible():
+                        continue
+                    data = await item.evaluate(
+                        """(el) => {
+                          const attrs = {};
+                          for (const a of Array.from(el.attributes || []).slice(0, 16)) {
+                            attrs[a.name] = a.value;
+                          }
+                          return {
+                            tag: (el.tagName || '').toLowerCase(),
+                            text: (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 500),
+                            value: ('value' in el ? String(el.value ?? '') : null),
+                            aria_label: el.getAttribute('aria-label'),
+                            title: el.getAttribute('title'),
+                            placeholder: el.getAttribute('placeholder'),
+                            role: el.getAttribute('role'),
+                            class_name: typeof el.className === 'string' ? el.className : '',
+                            attrs,
+                            html: (el.outerHTML || '').slice(0, 1800)
+                          };
+                        }"""
+                    )
+                    relevance = " ".join(
+                        str(data.get(k) or "")
+                        for k in ("text", "value", "aria_label", "title", "placeholder", "role", "class_name")
+                    )
+                    attrs_text = " ".join(
+                        f"{k}={v}" for k, v in (data.get("attrs") or {}).items()
+                    )
+                    relevance = f"{relevance} {attrs_text}"
+
+                    is_relevant = bool(
+                        re.search(
+                            r"(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)|\b\d+\s*(?:min|mins|minuto|minutos|m)\b|expir|tempo|time|duration",
+                            relevance,
+                            re.I,
+                        )
+                    )
+                    interactive = data.get("tag") in {"input", "select", "button"}
+                    has_useful_attrs = bool(
+                        data.get("value")
+                        or data.get("aria_label")
+                        or data.get("title")
+                        or data.get("placeholder")
+                    )
+                    if not (is_relevant or interactive or has_useful_attrs):
+                        continue
+
+                    sig = "|".join(
+                        str(data.get(k) or "")
+                        for k in ("tag", "text", "value", "aria_label", "title", "class_name")
+                    )
+                    if sig in seen:
+                        continue
+                    seen.add(sig)
+                    data["source_selector"] = selector
+                    data["source_index"] = i
+                    candidates.append(data)
+                    if len(candidates) >= 40:
+                        break
+                if len(candidates) >= 40:
+                    break
+            except Exception:
+                continue
+
+        for selector in (
+            ".layout_1 section:nth-of-type(2)",
+            ".layout_1",
+            "section:nth-of-type(2)",
+        ):
+            try:
+                loc = page.locator(selector)
+                count = min(await loc.count(), 6)
+                for i in range(count):
+                    item = loc.nth(i)
+                    if not await item.is_visible():
+                        continue
+                    data = await item.evaluate(
+                        """(el) => ({
+                          text: (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 1200),
+                          html: (el.outerHTML || '').slice(0, 5000),
+                          class_name: typeof el.className === 'string' ? el.className : ''
+                        })"""
+                    )
+                    regions.append({
+                        "selector": selector,
+                        "index": i,
+                        **data,
+                    })
+                    if len(regions) >= 4:
+                        break
+                if len(regions) >= 4:
+                    break
+            except Exception:
+                continue
+
+        return {
+            "candidate_count": len(candidates),
+            "candidates": candidates,
+            "regions": regions,
+        }
+
     async def probe_asset_controls(self) -> dict[str, Any]:
         page = await self._page()
         button = await self._asset_button(page)
