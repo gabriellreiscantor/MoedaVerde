@@ -113,7 +113,7 @@ async function sync(){
   const reg=await bridge("register");
   const st=await chrome.storage.local.get([
     "mvCentralSettings","mvAvailable","mvAvailableAt","mvOpenTrade",
-    "mvSelectors","mvLegacyMigration","mvCloudCalibration"
+    "mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload"
   ]);
   let settings=st.mvCentralSettings||null;
   let page=await pageMessage({type:"GET_STATUS"});
@@ -129,14 +129,14 @@ async function sync(){
 
   await settleOpenTrade(st.mvOpenTrade,page?.diagnostics||null);
   const local=await chrome.storage.local.get([
-    "mvAvailable","mvAvailableAt","mvOpenTrade","mvSelectors","mvLegacyMigration","mvCloudCalibration"
+    "mvAvailable","mvAvailableAt","mvOpenTrade","mvSelectors","mvLegacyMigration","mvCloudCalibration","mvCalibrationReadyForUpload"
   ]);
   const d=page?.diagnostics||{};
   const selectors=local.mvSelectors&&typeof local.mvSelectors==="object"?local.mvSelectors:{};
 
   const payload={
     page_key:PAGE_KEY,
-    calibration:Object.keys(selectors).length?{
+    calibration:local.mvCalibrationReadyForUpload&&Object.keys(selectors).length?{
       platform_key:PLATFORM_KEY,
       page_key:PAGE_KEY,
       profile_key:"default",
@@ -162,7 +162,7 @@ async function sync(){
       resolved_predictions:0,
       synced_events:0,
       queue_size:0,
-      last_message:page?.ok?"Bridge sincronizada":"Abra a Traderoom Hezilex",
+      last_message:page?.ok?"MoedaVerde sincronizada":"Abra a Traderoom Hezilex",
       metadata:{
         platform_key:PLATFORM_KEY,
         page_key:PAGE_KEY,
@@ -186,6 +186,10 @@ async function sync(){
   if(data.settings){
     settings=data.settings;
     await chrome.storage.local.set({mvCentralSettings:settings});
+  }
+
+  if(local.mvCalibrationReadyForUpload){
+    await chrome.storage.local.set({mvCalibrationReadyForUpload:false});
   }
 
   if(data.calibration?.selectors&&Object.keys(data.calibration.selectors).length){
