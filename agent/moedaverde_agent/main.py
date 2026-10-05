@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from datetime import datetime, timezone
+
+from . import __version__
+from .adapters import HezilexAdapter
+from .browser import BrowserSession
+from .cloud import CloudBridge
+from .config import Config
+
+class Agent:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.browser = BrowserSession(cfg.cdp_url)
+        self.adapter = HezilexAdapter(self.browser)
+        self.cloud = CloudBridge(cfg)
+        self.armed = False
+        self.available: list[str] = []
+        self.open_trade: dict | None = None
+
+    async def close(self) -> None:
+        await self.browser.close()
+        await self.cloud.close()
+
+    async def doctor(self) -> dict:
+        health = await self.adapter.health()
+        return {
+            "agent_version": __version__,
+            "cdp_url": self.cfg.cdp_url,
+            "health": health.to_dict(),
+            "operational_count": health.operational_count,
+        }
+
+    async def process_command(self, cmd: dict) -> None:
+        command_id = cmd.get("id")
+        kind = cmd.get("command_type")
+        try:
+            if kind == "START_DEMO":
+                health = await self.adapter.health()
+                if not health.demo_confirmed:
+                    raise RuntimeError("Conta DEMO não confirmada.")
+                if health.expiry_minutes != 5:
+                    raise RuntimeError("Expiração 5 min não confirmada.")
+                self.armed = True
+            elif kind == "STOP_DEMO":
+                self.armed = False
+            elif kind == "SCAN_NOW":
+                await self.adapter.health()
+            elif kind == "PREPARE_DEMO_TRADE":
+                if not self.armed:
+                    raise RuntimeError("Agent DEMO não está armado.")
+                result = await self.adapter.execute_demo(
+                    str(cmd.get("symbol") or ""),
+                    str(cmd.get("direction") or ""),
+                    cmd.get("payload") or {},
+                )
+                now = datetime.now(timezone.utc)
+                self.open_trade = {
+                    "id": command_id,
+                    "symbol": cmd.get("symbol"),
+                    "direction": cmd.get("direction"),
+                    "beforeBalance": result.get("balanceBefore"),
+                    "openedAt": now.isoformat(),
+                    "expirySeconds": int(cmd.get("expiry_seconds") or 300),
+                }
+            else:
+                raise RuntimeError(f"Comando não suportado: {kind}")
+
+            if command_id:
+                await self.cloud.complete(command_id, True)
+            await self.cloud.telemetry(
+                "agent_command",
+                kind,
+                True,
+                "Comando executado",
+                {"command_id": command_id},
+            )
+        except Exception as exc:
+            if command_id:
+                await self.cloud.complete(command_id, False, str(exc))
+            await self.cloud.telemetry(
+                "agent_command",
+                kind,
+                False,
+                str(exc),
+                {"command_id": command_id},
+            )
+
+    async def refresh_available(self) -> None:
+        symbols = list((self.cloud.settings or {}).get("symbols") or [])
+        if not symbols:
+            return
+        try:
+            self.available = await self.adapter.list_assets(symbols)
+        except Exception as exc:
+            await self.cloud.telemetry("agent_assets", "discover", False, str(exc), {})
+
+    async def run(self) -> None:
+        print(f"MoedaVerde Agent v{__version__}")
+        print(self.cloud.pairing_info())
+        print("Execução automática: SOMENTE DEMO")
+        print()
+
+        await self.cloud.register()
+        last_assets_refresh = 0.0
+
+        while True:
+            try:
+                health = await self.adapter.health()
+                now = asyncio.get_running_loop().time()
+                if now - last_assets_refresh > 300:
+                    await self.refresh_available()
+                    last_assets_refresh = now
+
+                data = await self.cloud.sync(
+                    health,
+                    armed=self.armed,
+                    available_symbols=self.available,
+                    open_trade=self.open_trade,
+                )
+
+                state = "VINCULADO" if data.get("claimed") else "AGUARDANDO VÍNCULO"
+                print(
+                    f"\r[{state}] "
+                    f"Hezilex={'OK' if health.connected else 'OFF'} | "
+                    f"DEMO={'OK' if health.demo_confirmed else '—'} | "
+                    f"5m={'OK' if health.expiry_minutes == 5 else '—'} | "
+                    f"{health.current_symbol or 'sem ativo'} | "
+                    f"{health.operational_count}/8 | "
+                    f"{'ARMADO' if self.armed else 'PARADO'}",
+                    end="",
+                    flush=True,
+                )
+
+                for cmd in data.get("commands") or []:
+                    await self.process_command(cmd)
+
+            except KeyboardInterrupt:
+                raise
+            except Exception as exc:
+                print(f"\n[ERRO] {exc}")
+                await self.cloud.telemetry("agent_loop", "sync", False, str(exc), {})
+
+            await asyncio.sleep(max(1.5, self.cfg.sync_seconds))
+
+async def _cmd_init(cfg: Config) -> None:
+    bridge = CloudBridge(cfg)
+    try:
+        data = await bridge.register()
+        print("MoedaVerde Agent criado.")
+        print(bridge.pairing_info())
+        print("Status:", "VINCULADO" if data.get("claimed") else "AINDA NÃO VINCULADO")
+        print("\nNo site: Conexão → Vincular extensão/agent → cole o ID e o código acima.")
+    finally:
+        await bridge.close()
+
+async def _cmd_doctor(cfg: Config) -> None:
+    agent = Agent(cfg)
+    try:
+        print(json.dumps(await agent.doctor(), ensure_ascii=False, indent=2))
+    finally:
+        await agent.close()
+
+async def _cmd_run(cfg: Config) -> None:
+    agent = Agent(cfg)
+    try:
+        await agent.run()
+    finally:
+        await agent.close()
+
+def cli() -> None:
+    parser = argparse.ArgumentParser(prog="MoedaVerde Agent")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("init", help="Gera identidade e mostra os dados de pareamento.")
+    sub.add_parser("doctor", help="Testa a conexão local com a Hezilex.")
+    sub.add_parser("run", help="Inicia o Agent.")
+    args = parser.parse_args()
+    cfg = Config()
+
+    try:
+        if args.command == "init":
+            asyncio.run(_cmd_init(cfg))
+        elif args.command == "doctor":
+            asyncio.run(_cmd_doctor(cfg))
+        elif args.command == "run":
+            asyncio.run(_cmd_run(cfg))
+    except KeyboardInterrupt:
+        print("\nAgent encerrado.")
+    except Exception as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        sys.exit(1)
