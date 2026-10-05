@@ -68,9 +68,28 @@ async function hezilexTab(){
   const t=await chrome.tabs.query({url:["*://hezilex.com/*","*://*.hezilex.com/*"]});
   return t.find(x=>x.active)||t[0]||null;
 }
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function pageMessage(msg){
-  const t=await hezilexTab();if(!t?.id)return null;
-  try{return await chrome.tabs.sendMessage(t.id,msg)}catch{return null}
+  const t=await hezilexTab();
+  if(!t?.id)return {ok:false,error:"Abra a Traderoom da Hezilex."};
+  try{return await chrome.tabs.sendMessage(t.id,msg)}
+  catch{
+    try{
+      await chrome.scripting.executeScript({target:{tabId:t.id},files:["content.js"]});
+      await wait(120);
+      return await chrome.tabs.sendMessage(t.id,msg);
+    }catch{return {ok:false,error:"Não consegui conectar à Hezilex. Recarregue a página uma vez."}}
+  }
+}
+async function openHezilex(){
+  const t=await hezilexTab();
+  if(t?.id){
+    await chrome.tabs.update(t.id,{active:true});
+    if(t.windowId)await chrome.windows.update(t.windowId,{focused:true}).catch(()=>{});
+    return {ok:true,reused:true};
+  }
+  const created=await chrome.tabs.create({url:"https://app.hezilex.com/traderoom",active:true});
+  return {ok:true,created:!!created?.id};
 }
 
 async function safeSync(){
@@ -295,6 +314,7 @@ async function info(){
     available:st.mvAvailable||[],
     cloudCalibration:st.mvCloudCalibration||null,
     selectorCount:Object.keys(st.mvSelectors||{}).length,
+    selectorKeys:Object.keys(st.mvSelectors||{}),
     legacyMigration:st.mvLegacyMigration||null
   };
 }

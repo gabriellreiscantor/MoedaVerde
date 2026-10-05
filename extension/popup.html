@@ -4,96 +4,80 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{color-scheme:dark;--bg:#050806;--panel:#0b110e;--panel2:#0e1712;--line:rgba(151,179,160,.14);--text:#f4f8f5;--muted:#75877d;--muted2:#53645a;--green:#58ef91;--green2:#31ca6d;--yellow:#e7c96f;--red:#ff7282}
-*{box-sizing:border-box}
-body{width:404px;margin:0;background:radial-gradient(circle at 92% -5%,rgba(88,239,145,.12),transparent 31%),linear-gradient(180deg,#070b08,#050806);color:var(--text);font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
-.wrap{padding:17px}
-.header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
-.brand{display:flex;gap:11px;align-items:center}.brand img{width:44px;height:44px;filter:drop-shadow(0 8px 18px rgba(88,239,145,.16))}
-.brand strong{display:block;font-size:16px;letter-spacing:-.03em}.brand small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
-.version{color:#53655a;font-size:9px}
-.state-pill{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 8px;font-size:8px;font-weight:800;letter-spacing:.08em;color:#9aaba1;background:rgba(255,255,255,.02)}
-.state-pill:before{content:"";width:6px;height:6px;border-radius:50%;background:#65766d}.state-pill.ok{color:#7ef0a6;border-color:rgba(88,239,145,.23);background:rgba(88,239,145,.07)}.state-pill.ok:before{background:var(--green);box-shadow:0 0 10px rgba(88,239,145,.7)}.state-pill.warn{color:var(--yellow);border-color:rgba(231,201,111,.2);background:rgba(231,201,111,.06)}.state-pill.warn:before{background:var(--yellow)}.state-pill.bad{color:#ff9aa5;border-color:rgba(255,114,130,.2);background:rgba(255,114,130,.06)}.state-pill.bad:before{background:var(--red)}
-.hero{padding:14px;border:1px solid rgba(88,239,145,.14);background:linear-gradient(135deg,rgba(88,239,145,.075),rgba(255,255,255,.012));border-radius:16px;margin-bottom:10px}.hero-top{display:flex;justify-content:space-between;gap:12px}.hero .eyebrow,.section-title{font-size:8px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:#5c7064}.hero h2{font-size:16px;margin:5px 0 3px;letter-spacing:-.03em}.hero p{margin:0;color:var(--muted);font-size:10px}.refresh{width:32px;height:32px;flex:0 0 32px;border:1px solid var(--line);border-radius:10px;background:#0c1410;color:#819389;font-size:15px;cursor:pointer}
-.status-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.status-card{padding:11px;border:1px solid var(--line);border-radius:13px;background:linear-gradient(180deg,rgba(14,22,18,.92),rgba(8,13,10,.93))}.status-card span{font-size:8px;color:#5e7166;text-transform:uppercase;letter-spacing:.1em}.status-card b{display:block;margin-top:5px;font-size:11px}.status-card small{display:block;color:var(--muted2);font-size:8.7px;margin-top:2px;min-height:13px}.status-card b.ok{color:var(--green)}.status-card b.warn{color:var(--yellow)}.status-card b.bad{color:var(--red)}
-.actions{display:grid;grid-template-columns:1.45fr 1fr;gap:8px;margin:11px 0}.btn{border:1px solid var(--line);border-radius:11px;padding:10px 11px;background:#111b15;color:#dfe8e2;font-weight:800;cursor:pointer;transition:.17s ease}.btn:hover{background:#152019}.btn.primary{background:linear-gradient(135deg,#63f49a,#31cb6e);border:0;color:#041109;box-shadow:0 8px 24px rgba(49,202,109,.13)}.btn.danger{background:rgba(255,114,130,.055);border-color:rgba(255,114,130,.14);color:#ed929e}.btn:disabled{opacity:.45;cursor:not-allowed}
-.notice{display:none;padding:10px 11px;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.02);color:#86988e;font-size:9.5px;margin:8px 0}.notice.show{display:block}.notice.ok{border-color:rgba(88,239,145,.18);color:#82dca2}.notice.bad{border-color:rgba(255,114,130,.18);color:#e6909b}
-.panel{border:1px solid var(--line);border-radius:15px;background:linear-gradient(180deg,rgba(14,22,18,.92),rgba(8,13,10,.94));margin-top:10px;overflow:hidden}.panel-head{padding:12px 13px;border-bottom:1px solid rgba(255,255,255,.035)}.panel-head strong{display:block;font-size:11px}.panel-head small{display:block;color:var(--muted);font-size:9px;margin-top:2px}
-.cal-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:11px}.cal-btn{display:flex;align-items:center;gap:8px;text-align:left;border:1px solid var(--line);border-radius:11px;padding:9px;background:#0c1410;color:#cdd8d1;cursor:pointer}.cal-btn:hover{background:#101a14}.cal-dot{width:8px;height:8px;border-radius:50%;background:var(--yellow);box-shadow:0 0 9px rgba(231,201,111,.25);flex:0 0 8px}.cal-copy{min-width:0}.cal-copy b{display:block;font-size:9.5px}.cal-copy small{display:block;color:#687a70;font-size:8px;margin-top:1px}.cal-btn.ok{border-color:rgba(88,239,145,.18);background:rgba(88,239,145,.045)}.cal-btn.ok .cal-dot{background:var(--green);box-shadow:0 0 10px rgba(88,239,145,.4)}.cal-btn.ok small{color:#67bd86}.cal-btn.missing{border-color:rgba(231,201,111,.15)}.cal-btn.broken{border-color:rgba(255,114,130,.2);background:rgba(255,114,130,.045)}.cal-btn.broken .cal-dot{background:var(--red);box-shadow:0 0 10px rgba(255,114,130,.35)}.cal-btn.broken small{color:#d17c87}
-.legend{display:flex;gap:12px;align-items:center;padding:0 12px 11px;color:#5d6f65;font-size:8px}.legend i{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px}.l-ok{background:var(--green)}.l-warn{background:var(--yellow)}.l-bad{background:var(--red)}
-.pair{padding:12px}.pair-intro{font-size:9.5px;color:#819389;margin-bottom:8px}.steps{display:grid;gap:5px;margin-bottom:10px}.step{display:flex;gap:8px;align-items:flex-start;color:#75877d;font-size:9px}.step i{width:17px;height:17px;border-radius:6px;background:rgba(88,239,145,.08);color:var(--green);font-style:normal;font-weight:800;display:grid;place-items:center;flex:0 0 17px}
-.field{margin-top:8px}.field label{display:block;color:#607268;font-size:8px;margin-bottom:4px}.field-row{display:flex;gap:6px}.field-row input{min-width:0;flex:1;background:#070c09;color:#dfe7e2;border:1px solid var(--line);border-radius:9px;padding:8px;font:8.5px ui-monospace,SFMono-Regular,Consolas,monospace}.copy{flex:0 0 64px;border:1px solid var(--line);border-radius:9px;background:#101813;color:#9cadA3;font-size:8.5px;font-weight:700;cursor:pointer}
-.linked{display:none;padding:12px}.linked.show{display:block}.linked strong{color:var(--green);font-size:10px}.linked p{color:#718379;font-size:9px;margin:4px 0 0}
-.advanced{margin-top:10px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.012)}summary{padding:10px 12px;cursor:pointer;color:#73857b;font-size:9px}.advanced-body{padding:0 11px 11px}.sync-btn{width:100%;border:1px solid var(--line);border-radius:9px;padding:8px;background:#0e1712;color:#95a79d;font-weight:700;cursor:pointer}
-.footer{text-align:center;color:#46564d;font-size:8px;margin-top:11px}
+:root{color-scheme:dark;--bg:#050806;--panel:#0b110e;--panel2:#0e1712;--line:rgba(151,179,160,.13);--line2:rgba(88,239,145,.22);--text:#f4f8f5;--muted:#778b80;--green:#58ef91;--green2:#31ca6d;--amber:#efc967;--red:#ff7282}
+*{box-sizing:border-box}body{width:428px;margin:0;background:radial-gradient(circle at 88% -10%,rgba(88,239,145,.13),transparent 31%),linear-gradient(rgba(255,255,255,.012) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.012) 1px,transparent 1px),var(--bg);background-size:auto,36px 36px,36px 36px,auto;color:var(--text);font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+button,input{font:inherit}.wrap{padding:18px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}.brand{display:flex;align-items:center;gap:11px}.brand img{width:46px;height:46px;object-fit:contain;filter:drop-shadow(0 8px 18px rgba(88,239,145,.18))}.brand h1{margin:0;font-size:17px;letter-spacing:-.035em}.brand p{margin:2px 0 0;color:var(--muted);font-size:9.5px}.version{color:#52645a;font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:rgba(255,255,255,.025);padding:7px 9px;border-radius:999px;font-size:8.5px;font-weight:800;letter-spacing:.08em}.pill:before{content:"";width:6px;height:6px;border-radius:50%;background:#697a70}.pill.ready,.pill.armed{color:#83f2aa;border-color:rgba(88,239,145,.2);background:rgba(88,239,145,.07)}.pill.ready:before,.pill.armed:before{background:var(--green);box-shadow:0 0 11px rgba(88,239,145,.75)}.pill.warn{color:#ead07d}.pill.warn:before{background:var(--amber)}
+.panel{border:1px solid var(--line);background:linear-gradient(180deg,rgba(14,22,18,.94),rgba(8,13,10,.95));border-radius:16px;box-shadow:0 16px 42px rgba(0,0,0,.22);margin-bottom:10px;overflow:hidden}.panel-body{padding:14px}.section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:11px}.section-head h2{margin:0;font-size:12px;letter-spacing:-.02em}.section-head p{margin:3px 0 0;color:var(--muted);font-size:9.5px}.tiny-badge{font-size:8px;border:1px solid var(--line);border-radius:999px;padding:5px 7px;color:#85988d;white-space:nowrap}
+.status-list{display:grid}.status-row{display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.04)}.status-row:last-child{border-bottom:0}.status-icon{width:30px;height:30px;border:1px solid var(--line);border-radius:10px;display:grid;place-items:center;color:#708479;background:rgba(255,255,255,.015);font-weight:800}.status-copy b{display:block;font-size:10.5px}.status-copy small{display:block;color:#63766b;font-size:9px;margin-top:1px}.state{font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;padding:5px 7px;border-radius:999px;background:rgba(255,255,255,.03);color:#87998f}.state.ok{background:rgba(88,239,145,.08);color:#79eaa1}.state.warn{background:rgba(239,201,103,.08);color:#e7c66b}.state.bad{background:rgba(255,114,130,.08);color:#ff93a0}
+.hero-actions{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:12px}.btn{border:1px solid var(--line);background:#111b15;color:#e7eee9;border-radius:11px;padding:10px 12px;font-weight:750;cursor:pointer;transition:.18s ease}.btn:hover{transform:translateY(-1px);border-color:rgba(255,255,255,.11)}.btn.primary{background:linear-gradient(135deg,#62f39a,#31ca6d);border:0;color:#041109;box-shadow:0 9px 25px rgba(49,202,109,.16)}.btn.danger{color:#ef9aa4;background:rgba(255,114,130,.06);border-color:rgba(255,114,130,.14)}.btn.ghost{background:rgba(255,255,255,.02);color:#9cafA4}.btn:disabled{opacity:.38;cursor:not-allowed;transform:none!important}.icon-btn{width:38px;padding:9px}
+.help{margin-top:9px;color:#62756a;font-size:9px}.help strong{color:#a9b8af}
+.pair-ready{display:none;padding:11px 14px;background:rgba(88,239,145,.055);border-top:1px solid rgba(88,239,145,.09);color:#78d99a;font-size:9.5px}.pair-ready.show{display:block}
+.pair-fields{display:grid;gap:8px}.field{display:grid;gap:5px}.field label{color:#71857a;font-size:9px}.input-row{display:grid;grid-template-columns:1fr auto;gap:6px}input{width:100%;min-width:0;border:1px solid var(--line);background:#060b08;color:#cfd9d3;border-radius:9px;padding:9px;font:9px ui-monospace,SFMono-Regular,Consolas,monospace;outline:none}.copy{padding:8px 10px;font-size:9px}.pair-instructions{padding:10px 11px;border:1px solid rgba(239,201,103,.13);background:rgba(239,201,103,.045);border-radius:10px;color:#9d906a;font-size:9px;line-height:1.5;margin-bottom:10px}.pair-instructions b{color:#e6cb7c}
+.cal-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}.cal-btn{position:relative;text-align:left;padding:10px 10px 9px;border-radius:11px;border:1px solid var(--line);background:#0d1511;color:#dfe8e2;cursor:pointer}.cal-btn:hover{transform:translateY(-1px)}.cal-btn .cal-name{display:block;font-weight:750;font-size:9.5px}.cal-btn .cal-status{display:flex;align-items:center;gap:5px;margin-top:4px;font-size:8px;color:#6e8176}.cal-btn .dot{width:6px;height:6px;border-radius:50%;background:#73837a}.cal-btn.pending{border-color:rgba(239,201,103,.19);background:rgba(239,201,103,.045)}.cal-btn.pending .dot{background:var(--amber)}.cal-btn.pending .cal-status{color:#c0a75f}.cal-btn.ready{border-color:rgba(88,239,145,.2);background:rgba(88,239,145,.055)}.cal-btn.ready .dot{background:var(--green);box-shadow:0 0 8px rgba(88,239,145,.6)}.cal-btn.ready .cal-status{color:#75d89a}.cal-btn.broken{border-color:rgba(255,114,130,.22);background:rgba(255,114,130,.055)}.cal-btn.broken .dot{background:var(--red)}.cal-btn.broken .cal-status{color:#e68a95}.legend{display:flex;gap:11px;flex-wrap:wrap;margin:8px 0 11px;color:#65786d;font-size:8px}.legend span{display:flex;align-items:center;gap:5px}.legend i{width:6px;height:6px;border-radius:50%;display:inline-block}.legend .g{background:var(--green)}.legend .y{background:var(--amber)}.legend .r{background:var(--red)}
+.cal-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}.footer{text-align:center;color:#4d5f55;font-size:8px;padding-top:2px}.toast{display:none;margin-bottom:10px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:#0c1510;color:#9eafa5;font-size:9px}.toast.show{display:block}.toast.ok{border-color:rgba(88,239,145,.17);color:#79dd9b}.toast.bad{border-color:rgba(255,114,130,.17);color:#e88d98}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="header">
-    <div class="brand">
-      <img src="icons/icon48.png" alt="">
-      <div><strong>MoedaVerde</strong><small>Extensão de execução e leitura</small><span class="version">v0.5.4</span></div>
-    </div>
-    <span id="runPill" class="state-pill">VERIFICANDO</span>
+  <div class="top">
+    <div class="brand"><img src="icons/icon48.png" alt=""><div><h1>MoedaVerde <span class="version">v0.6.0</span></h1><p>Extensão local · Hezilex · execução DEMO</p></div></div>
+    <span id="mainPill" class="pill warn">VERIFICANDO</span>
   </div>
 
-  <div class="hero">
-    <div class="hero-top">
-      <div><div class="eyebrow">ESTADO DO SISTEMA</div><h2 id="headline">Verificando conexão...</h2><p id="headlineMeta">A extensão sincroniza automaticamente.</p></div>
-      <button id="refresh" class="refresh" title="Atualizar status">↻</button>
-    </div>
-  </div>
-
-  <div class="status-grid">
-    <div class="status-card"><span>Central</span><b id="central">Verificando...</b><small id="centralMeta"></small></div>
-    <div class="status-card"><span>Hezilex</span><b id="page">Verificando...</b><small id="pageMeta"></small></div>
-    <div class="status-card"><span>Conta</span><b id="demo">—</b><small id="demoMeta"></small></div>
-    <div class="status-card"><span>Calibração</span><b id="calState">0/8</b><small id="calMeta">verificando...</small></div>
-  </div>
-
-  <div class="actions">
-    <button id="arm" class="btn primary">Armar conta DEMO</button>
-    <button id="stop" class="btn danger">Parar</button>
-  </div>
-  <div id="notice" class="notice"></div>
+  <div id="toast" class="toast"></div>
 
   <section class="panel">
-    <div class="panel-head"><strong>Calibração da Hezilex</strong><small>Cada item mostra se a marcação ainda está funcionando.</small></div>
-    <div class="cal-grid">
-      <button class="cal-btn missing" data-cal="demoBadge"><i class="cal-dot"></i><span class="cal-copy"><b>Conta DEMO</b><small>Pendente</small></span></button>
-      <button class="cal-btn missing" data-cal="balance"><i class="cal-dot"></i><span class="cal-copy"><b>Saldo</b><small>Pendente</small></span></button>
-      <button class="cal-btn missing" data-cal="expiryDisplay"><i class="cal-dot"></i><span class="cal-copy"><b>Expiração 5 min</b><small>Pendente</small></span></button>
-      <button class="cal-btn missing" data-cal="buyButton"><i class="cal-dot"></i><span class="cal-copy"><b>Comprar</b><small>Pendente</small></span></button>
-      <button class="cal-btn missing" data-cal="sellButton"><i class="cal-dot"></i><span class="cal-copy"><b>Vender</b><small>Pendente</small></span></button>
-      <button class="cal-btn missing" data-cal="assetButton"><i class="cal-dot"></i><span class="cal-copy"><b>Seletor de ativo</b><small>Pendente</small></span></button>
-      <button class="cal-btn missing" data-cal="assetDisplay"><i class="cal-dot"></i><span class="cal-copy"><b>Ativo atual</b><small>Pendente</small></span></button>
-      <button class="cal-btn missing" data-cal="assetSearch"><i class="cal-dot"></i><span class="cal-copy"><b>Busca de ativo</b><small>Pendente</small></span></button>
+    <div class="panel-body">
+      <div class="section-head"><div><h2>Status do sistema</h2><p>Você deve conseguir entender tudo daqui.</p></div><button id="refreshBtn" class="btn ghost icon-btn" title="Atualizar">↻</button></div>
+      <div class="status-list">
+        <div class="status-row"><div class="status-icon">C</div><div class="status-copy"><b>Central MoedaVerde</b><small id="centralMeta">Verificando conexão</small></div><span id="centralState" class="state warn">—</span></div>
+        <div class="status-row"><div class="status-icon">H</div><div class="status-copy"><b>Hezilex</b><small id="hezilexMeta">Procurando Traderoom</small></div><span id="hezilexState" class="state warn">—</span></div>
+        <div class="status-row"><div class="status-icon">D</div><div class="status-copy"><b>Conta e expiração</b><small id="demoMeta">Proteção da execução</small></div><span id="demoState" class="state warn">—</span></div>
+        <div class="status-row"><div class="status-icon">8</div><div class="status-copy"><b>Calibração</b><small id="calMeta">Checando os 8 pontos</small></div><span id="calState" class="state warn">0/8</span></div>
+      </div>
+      <div class="hero-actions">
+        <button id="arm" class="btn primary">Armar execução DEMO</button>
+        <button id="stop" class="btn danger">Parar</button>
+      </div>
+      <div id="armHelp" class="help">A execução só é liberada quando <strong>Central + Hezilex + DEMO + calibração</strong> estiverem OK.</div>
+      <button id="openHezilex" class="btn ghost" style="width:100%;margin-top:8px">Abrir Hezilex</button>
     </div>
-    <div class="legend"><span><i class="l-ok"></i>OK</span><span><i class="l-warn"></i>Não calibrado</span><span><i class="l-bad"></i>Recalibrar</span></div>
   </section>
 
   <section class="panel" id="pairPanel">
-    <div class="panel-head"><strong>Vincular ao MoedaVerde</strong><small>Você faz isso uma única vez.</small></div>
-    <div id="pairForm" class="pair">
-      <div class="pair-intro">Os códigos são gerados por esta extensão. Você não precisa procurar em outro lugar.</div>
-      <div class="steps">
-        <div class="step"><i>1</i><span>No site MoedaVerde, abra <b>Conexão</b>.</span></div>
-        <div class="step"><i>2</i><span>Copie o <b>ID da instalação</b> e o <b>código de pareamento</b> abaixo.</span></div>
-        <div class="step"><i>3</i><span>Cole os dois no site e clique em <b>Vincular extensão</b>.</span></div>
+    <div class="panel-body">
+      <div class="section-head"><div><h2>Conectar ao site</h2><p id="pairSubtitle">Faça isso somente uma vez.</p></div><span id="pairBadge" class="tiny-badge">1 VEZ</span></div>
+      <div id="pairInstructions" class="pair-instructions"><b>Onde pego o código?</b> Aqui mesmo. A extensão gera os dois valores abaixo automaticamente. Copie e cole no <b>site → Conexão → Vincular extensão</b>.</div>
+      <div class="pair-fields" id="pairFields">
+        <div class="field"><label>ID da instalação</label><div class="input-row"><input id="installId" readonly><button id="copyId" class="btn ghost copy">Copiar</button></div></div>
+        <div class="field"><label>Código de pareamento</label><div class="input-row"><input id="bridgeToken" type="password" readonly><button id="copyToken" class="btn ghost copy">Copiar</button></div></div>
+        <button id="copyBoth" class="btn ghost">Copiar ID + código</button>
       </div>
-      <div class="field"><label>ID DA INSTALAÇÃO</label><div class="field-row"><input id="installId" readonly><button id="copyId" class="copy">Copiar</button></div></div>
-      <div class="field"><label>CÓDIGO DE PAREAMENTO</label><div class="field-row"><input id="bridgeToken" type="password" readonly><button id="copyToken" class="copy">Copiar</button></div></div>
     </div>
-    <div id="linkedBox" class="linked"><strong>✓ Extensão vinculada à sua central</strong><p>Os códigos ficam ocultos porque você não precisa usá-los novamente.</p></div>
+    <div id="pairReady" class="pair-ready">✓ Vinculada à sua central. Você não precisa mexer nesses códigos novamente.</div>
   </section>
 
-  <details class="advanced">
-    <summary>Opções avançadas</summary>
-    <div class="advanced-body"><button id="sync" class="sync-btn">Sincronizar agora</button></div>
-  </details>
+  <section class="panel">
+    <div class="panel-body">
+      <div class="section-head"><div><h2>Calibração Hezilex</h2><p>Clique em um item para recalibrar aquele ponto.</p></div><span id="calBadge" class="tiny-badge">0/8</span></div>
+      <div class="legend"><span><i class="g"></i> calibrado</span><span><i class="y"></i> falta calibrar</span><span><i class="r"></i> calibração quebrada</span></div>
+      <div class="cal-grid">
+        <button class="cal-btn pending" data-cal="demoBadge"><span class="cal-name">Conta DEMO</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+        <button class="cal-btn pending" data-cal="balance"><span class="cal-name">Saldo</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+        <button class="cal-btn pending" data-cal="expiryDisplay"><span class="cal-name">Expiração 5 min</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+        <button class="cal-btn pending" data-cal="buyButton"><span class="cal-name">Comprar</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+        <button class="cal-btn pending" data-cal="sellButton"><span class="cal-name">Vender</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+        <button class="cal-btn pending" data-cal="assetButton"><span class="cal-name">Seletor de ativo</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+        <button class="cal-btn pending" data-cal="assetDisplay"><span class="cal-name">Ativo atual</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+        <button class="cal-btn pending" data-cal="assetSearch"><span class="cal-name">Busca de ativo</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
+      </div>
+      <div class="cal-actions"><button id="validateCal" class="btn ghost">Validar calibração</button><button id="syncCloud" class="btn ghost">Sincronizar nuvem</button></div>
+    </div>
+  </section>
 
-  <div class="footer">MoedaVerde · execução automática restrita à conta DEMO</div>
+  <div class="footer">MoedaVerde · cloud-first · execução automática somente em DEMO</div>
 </div>
 <script src="./popup.js"></script>
-</body></html>
+</body>
+</html>
