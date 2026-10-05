@@ -53,7 +53,7 @@ async function refreshState(){
 
     if(installation){
       const st=await sb.from("mv_extension_status")
-        .select("running,is_demo,expiry_minutes,current_symbol,balance,updated_at")
+        .select("running,is_demo,expiry_minutes,current_symbol,balance,metadata,updated_at")
         .eq("install_id",installation.install_id)
         .maybeSingle();
       status=st.data||null;
@@ -61,7 +61,8 @@ async function refreshState(){
       status=null;
     }
 
-    fillSymbols(set.data?.symbols||[]);
+    const platformAvailable=Array.isArray(status?.metadata?.availableSymbols)?status.metadata.availableSymbols:[];
+    fillSymbols(platformAvailable.length?platformAvailable:(set.data?.symbols||[]));
     render();
   }catch(e){
     console.warn("agent controls refresh",e);
