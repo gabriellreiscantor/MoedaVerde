@@ -308,12 +308,13 @@ function drawCandles(canvas,c){
   [0,.33,.66,1].forEach(fr=>{const idx=Math.min(c.length-1,Math.floor((c.length-1)*fr)),v=c[idx],xx=left+(idx+.5)*step;x.fillText(new Date(v.ts).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}),Math.max(left,Math.min(w-right-34,xx-16)),h-13)});
 }
 async function startCentral(send=true){
-  if(localStorage.getItem("mv_running")==="1")return;
+  const already=localStorage.getItem("mv_running")==="1";
+  if(already&&send)return;
   localStorage.setItem("mv_running","1");
-  pushActivity("central","Central iniciada","Scanner ligado; preparando primeira análise.","ok");
+  if(!already)pushActivity("central","Central iniciada","Scanner ligado; preparando primeira análise.","ok");
   if(send)await sendCommand("START_DEMO");
-  schedule(350);
-  toast("Central ativa","O scanner está rodando e a execução DEMO foi armada.","success");
+  if(!S.timer)schedule(already?1000:350);
+  if(send)toast("Central ativa","O scanner está rodando e a execução DEMO foi armada.","success");
   render();
 }
 async function stopCentral(){
