@@ -84,6 +84,20 @@ class Agent:
                 self.armed = False
             elif kind == "SCAN_NOW":
                 await self.adapter.health()
+            elif kind == "SWITCH_ASSET":
+                symbol = str(cmd.get("symbol") or "").strip()
+                if not symbol:
+                    raise RuntimeError("Ativo não informado.")
+                health = await self.adapter.health()
+                if not health.demo_confirmed:
+                    raise RuntimeError("Conta DEMO não confirmada.")
+                if health.expiry_minutes != 5:
+                    raise RuntimeError("Expiração 5 min não confirmada.")
+                if not await self.adapter.select_asset(symbol):
+                    raise RuntimeError(f"Não consegui selecionar {symbol}.")
+                health2 = await self.adapter.health()
+                if not health2.demo_confirmed or health2.expiry_minutes != 5:
+                    raise RuntimeError("Proteção DEMO/5m falhou após trocar o ativo.")
             elif kind == "PREPARE_DEMO_TRADE":
                 if not self.armed:
                     raise RuntimeError("Agent DEMO não está armado.")
