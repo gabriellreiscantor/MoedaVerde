@@ -5,7 +5,7 @@ import { fetchCandles, analyze } from "./engine.js";
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null};
-const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
+const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
 
 boot();
 async function boot(){
@@ -153,10 +153,15 @@ async function healthRefresh(forceChart=false){
     renderHealth();
   }catch(e){console.warn("health refresh",e)}
 }
+function localClientLabel(status=S.status){
+  const client=String(status?.metadata?.client_type||"extension").toLowerCase();
+  return client==="agent"?"AGENT":"EXTENSÃO";
+}
 function renderHealth(){
   const st=S.status,extAge=st?.updated_at?Date.now()-new Date(st.updated_at).getTime():Infinity;
   const extOnline=extAge<90000;
-  $("bridgePill").textContent=extOnline?"EXTENSÃO ONLINE":"EXTENSÃO OFFLINE";
+  const clientLabel=localClientLabel(st);
+  $("bridgePill").textContent=clientLabel+" "+(extOnline?"ONLINE":"OFFLINE");
   $("bridgePill").className="pill "+(extOnline?"ok":"warn");
   const marketAge=S.lastMarketAt?Date.now()-S.lastMarketAt:Infinity;
   const fresh=marketAge<180000;
@@ -171,9 +176,10 @@ function cacheSettings(v){try{localStorage.setItem("mv_settings_cache",JSON.stri
 function render(){
   S.settings=S.settings||defaults();
   const st=S.status,online=st&&Date.now()-new Date(st.updated_at).getTime()<90000;
-  $("bridgePill").textContent=online?"EXTENSÃO ONLINE":"EXTENSÃO OFFLINE";$("bridgePill").className="pill "+(online?"ok":"warn");
-  $("bridgeState").textContent=online?"Conectada":"Offline";$("demoState").textContent=st?.is_demo?"DEMO ✓":"DEMO ?";$("currentSymbol").textContent=st?.current_symbol||"—";$("expiry").textContent=st?.expiry_minutes?st.expiry_minutes+" min":"5 min";
-  $("balance").textContent=money(st?.balance);$("balanceMeta").textContent=online?"sincronizado pela extensão":"aguardando extensão";
+  const clientLabel=localClientLabel(st);
+  $("bridgePill").textContent=clientLabel+" "+(online?"ONLINE":"OFFLINE");$("bridgePill").className="pill "+(online?"ok":"warn");
+  $("bridgeState").textContent=online?(clientLabel==="AGENT"?"Agent conectado":"Extensão conectada"):"Offline";$("demoState").textContent=st?.is_demo?"DEMO ✓":"DEMO ?";$("currentSymbol").textContent=st?.current_symbol||"—";$("expiry").textContent=st?.expiry_minutes?st.expiry_minutes+" min":"5 min";
+  $("balance").textContent=money(st?.balance);$("balanceMeta").textContent=online?(clientLabel==="AGENT"?"sincronizado pelo Agent":"sincronizado pela extensão"):"aguardando ponte local";
   const today=todayTrades(),pnl=today.reduce((a,x)=>a+Number(x.pnl||0),0);
   $("dailyPnl").textContent=money(pnl);$("dailyPnl").className=pnl>0?"buy":pnl<0?"sell":"";$("dailyTrades").textContent=today.length+" trades";
   $("dailyTarget").textContent=money(S.settings.daily_target);$("targetPct").textContent=Math.max(0,Math.min(100,Math.round(pnl/Number(S.settings.daily_target||1)*100)))+"% da meta";
