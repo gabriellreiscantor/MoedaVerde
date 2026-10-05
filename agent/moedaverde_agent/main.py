@@ -133,7 +133,7 @@ class Agent:
         except Exception as exc:
             await self.cloud.telemetry("agent_assets", "discover", False, str(exc), {})
 
-    async def run(self) -> None:
+    async def run(self, status_callback=None) -> None:
         print(f"MoedaVerde Agent v{__version__}")
         print(self.cloud.pairing_info())
         print("Execução automática: SOMENTE DEMO")
@@ -162,6 +162,17 @@ class Agent:
                     self.adapter.set_selectors(calibration.get("selectors") or {})
 
                 state = "VINCULADO" if data.get("claimed") else "AGUARDANDO VÍNCULO"
+                if status_callback:
+                    try:
+                        status_callback({
+                            "claimed": bool(data.get("claimed")),
+                            "health": health.to_dict(),
+                            "operational_count": health.operational_count,
+                            "armed": self.armed,
+                            "available_symbols": list(self.available),
+                        })
+                    except Exception:
+                        pass
                 print(
                     f"\r[{state}] "
                     f"Hezilex={'OK' if health.connected else 'OFF'} | "
@@ -180,6 +191,11 @@ class Agent:
             except KeyboardInterrupt:
                 raise
             except Exception as exc:
+                if status_callback:
+                    try:
+                        status_callback({"error": str(exc), "claimed": self.cloud.claimed})
+                    except Exception:
+                        pass
                 print(f"\n[ERRO] {exc}")
                 await self.cloud.telemetry("agent_loop", "sync", False, str(exc), {})
 
