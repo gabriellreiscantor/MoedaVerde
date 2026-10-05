@@ -207,10 +207,10 @@ async function saveSettings(e){
 }
 async function claimExtension(e){
   e.preventDefault();$("claimMsg").textContent="Vinculando...";
-  const body={action:"claim",install_id:$("installId").value.trim(),bridge_token:$("bridgeToken").value.trim(),label:"Hezilex Chrome"};
+  const body={action:"claim",install_id:$("installId").value.trim(),bridge_token:$("bridgeToken").value.trim(),label:"MoedaVerde Local"};
   const r=await fetch(CONFIG.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.publishableKey,"Authorization":"Bearer "+S.session.access_token},body:JSON.stringify(body)});
-  const j=await r.json();$("claimMsg").textContent=r.ok?"Extensão vinculada.":(j.error||"Falha ao vincular");if(r.ok){
-    toast("Extensão vinculada","Esta passou a ser a única Hezilex ativa. As instalações anteriores ficaram inativas.");
+  const j=await r.json();$("claimMsg").textContent=r.ok?"Ponte local vinculada.":(j.error||"Falha ao vincular");if(r.ok){
+    toast("Ponte local vinculada","Agent ou extensão agora é a única conexão Hezilex ativa.");
     $("installId").value="";$("bridgeToken").value="";
     await refresh();
     go("connection");
