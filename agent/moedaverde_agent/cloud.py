@@ -120,6 +120,26 @@ class CloudBridge:
     async def complete(self, command_id: str, ok: bool, error: str | None = None) -> None:
         await self.call("complete", command_id=command_id, ok=ok, error=error)
 
+    async def demo_open(
+        self,
+        *,
+        command_id: str,
+        symbol: str,
+        direction: str,
+        before_balance: float,
+        opened_at: str,
+        expiry_seconds: int,
+    ) -> None:
+        await self.call(
+            "demo_open",
+            command_id=command_id,
+            symbol=symbol,
+            direction=direction,
+            before_balance=before_balance,
+            opened_at=opened_at,
+            expiry_seconds=expiry_seconds,
+        )
+
     def cached_calibration(self) -> dict[str, Any] | None:
         value = self.state.get("calibration")
         return value if isinstance(value, dict) else None
