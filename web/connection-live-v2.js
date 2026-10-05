@@ -124,8 +124,7 @@ async function handleRemove(e){
   btn.textContent="Revogando…";
 
   try{
-    const {data:{session}}=await sb.auth.getSession();
-    if(!session?.access_token)throw new Error("Sua sessão expirou. Entre novamente.");
+    const accessToken=await freshAccessToken();
 
     const response=await fetch(CONFIG.bridgeUrl,{
       method:"POST",
@@ -134,7 +133,7 @@ async function handleRemove(e){
       headers:{
         "Content-Type":"application/json",
         "apikey":CONFIG.publishableKey,
-        "Authorization":"Bearer "+session.access_token
+        "Authorization":"Bearer "+accessToken
       },
       body:JSON.stringify({action:"revoke",install_id:id})
     });
@@ -183,6 +182,18 @@ function ageText(ms){
   if(s<60)return"há "+s+"s";
   const m=Math.floor(s/60);if(m<60)return"há "+m+" min";
   return"há "+Math.floor(m/60)+"h";
+}
+async function freshAccessToken(){
+  let {data:{session},error}=await sb.auth.getSession();
+  if(error)throw error;
+  if(!session)throw new Error("Sua sessão expirou. Entre novamente.");
+  const expiresAt=Number(session.expires_at||0)*1000;
+  if(expiresAt&&expiresAt<Date.now()+60000){
+    const refreshed=await sb.auth.refreshSession();
+    if(refreshed.error||!refreshed.data?.session)throw refreshed.error||new Error("Não foi possível renovar sua sessão.");
+    session=refreshed.data.session;
+  }
+  return session.access_token;
 }
 function esc(v){return String(v??"").replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]))}
 function escAttr(v){return esc(v)}
