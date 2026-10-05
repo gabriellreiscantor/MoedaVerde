@@ -1,79 +1,71 @@
-# MoedaVerde Agent
+# MoedaVerde
 
-MVP do cliente local do MoedaVerde para Windows. Ele substitui o papel operacional da extensão Chrome.
+Aplicativo local do MoedaVerde para Windows. O Site/Supabase é o cérebro; o MoedaVerde no Windows é a ponte operacional com a Hezilex via Playwright/CDP.
 
-Arquitetura:
+## Aplicativo único
 
-~~~
-Site / Supabase (cérebro)
-        ↓ comandos + estado
-MoedaVerde Agent
-        ↓ Playwright / CDP
-Hezilex (DEMO)
-~~~
+A partir da v0.2.0, o fluxo principal não depende dos arquivos BAT.
 
-## O que já faz
+Abra somente:
 
-- gera ID + código de pareamento local;
-- usa o mesmo bridge cloud do MoedaVerde;
-- sincroniza estado a cada poucos segundos;
-- conecta a um Chrome separado pelo Chrome DevTools Protocol;
-- encontra a Traderoom Hezilex;
-- lê conta DEMO, expiração 5 min, saldo e ativo;
-- verifica Comprar / Vender / seletor / busca;
-- descobre ativos configurados;
-- troca ativo;
-- recebe comandos do cérebro;
-- executa somente DEMO;
-- envia diagnóstico/telemetria para o Supabase.
+```
+MoedaVerde.exe
+```
 
-## Instalação no Windows
+A interface reúne as quatro funções que antes estavam separadas:
 
-Requer Python 3.11+.
+1. **Abrir Hezilex** — encontra Brave, Chrome ou Edge; prioriza Brave; abre o perfil dedicado em `%LOCALAPPDATA%\\MoedaVerde\\BrowserProfile` com CDP na porta 9222.
+2. **Vincular** — cria/preserva `install_id` e código de pareamento em `%APPDATA%\\MoedaVerde\\agent.json`, permite copiar ID/código e acompanha se a instalação já foi vinculada.
+3. **Testar 8/8** — roda o diagnóstico completo, mostra o resultado na interface e permite copiar/salvar o diagnóstico.
+4. **Iniciar Agent** — mantém o sync contínuo com Supabase e recebe comandos do cérebro.
 
-~~~
-cd agent
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-~~~
+O botão **INICIAR MOEDAVERDE** abre a Hezilex dedicada e inicia o Agent.
 
-Depois rode start_chrome_debug.bat e faça login na Hezilex nessa janela.
+## Estado operacional confirmado
 
-Criar identidade:
+O Agent reconhece:
 
-~~~
-python run_agent.py init
-~~~
-
-Cole o ID e o código no site em Conexão.
-
-Diagnóstico:
-
-~~~
-python run_agent.py doctor
-~~~
-
-Rodar:
-
-~~~
-python run_agent.py run
-~~~
+- conexão CDP com Brave/Chrome/Edge;
+- Hezilex Traderoom;
+- Conta DEMO;
+- expiração de 5 minutos;
+- saldo;
+- ativo atual;
+- Comprar;
+- Vender;
+- seletor de ativo;
+- busca de ativo;
+- calibração cloud;
+- sync contínuo com Supabase.
 
 ## Segurança
 
-- execução automática limitada a conta DEMO;
-- se DEMO não for reconhecida, a ordem é bloqueada;
-- se a expiração não for reconhecida como 5 minutos, a ordem é bloqueada;
-- o Agent nunca recebe chave administrativa do Supabase;
-- o token de pareamento fica no PC;
-- no servidor é armazenado apenas o hash.
+- execução automática é limitada a Conta DEMO;
+- antes de qualquer Comprar/Vender, Conta DEMO precisa estar confirmada;
+- a expiração precisa estar confirmada em 5 minutos;
+- conta real permanece bloqueada para automação;
+- o código de pareamento fica localmente no PC;
+- o servidor armazena apenas o hash do código;
+- o aplicativo não recebe service_role nem chave administrativa do Supabase.
 
-## Próximas etapas
+## Desenvolvimento
 
-1. app de bandeja do Windows;
-2. instalador EXE;
-3. screenshots de erro para diagnóstico cloud;
-4. adapter M5;
-5. fallback visual/mouse para plataformas sem DOM ou API confiável;
-6. health-check do Agent no site.
+O modo CLI continua disponível apenas para manutenção:
+
+```
+python run_agent.py init
+python run_agent.py doctor
+python run_agent.py run
+```
+
+Entrada da interface:
+
+```
+python run_gui.py
+```
+
+Build Windows:
+
+```
+pyinstaller --noconfirm --clean --onefile --windowed --name MoedaVerde --paths agent --collect-all playwright agent/run_gui.py
+```
