@@ -64,6 +64,7 @@ class Agent:
             "cloud": cloud_info,
             "health": health.to_dict(),
             "raw_core": raw_core,
+            "expiry_debug": await self.adapter.debug_expiry_candidates() if health.connected else {},
             "asset_probe": asset_probe,
             "operational_count": health.operational_count if asset_probe.get("ok") else min(7, health.operational_count),
         }
