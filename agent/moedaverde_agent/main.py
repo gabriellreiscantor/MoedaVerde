@@ -18,6 +18,9 @@ class Agent:
         self.browser = BrowserSession(cfg.cdp_url)
         self.adapter = HezilexAdapter(self.browser)
         self.cloud = CloudBridge(cfg)
+        cached = self.cloud.cached_calibration()
+        if cached:
+            self.adapter.set_selectors(cached.get("selectors") or {})
         self.armed = False
         self.available: list[str] = []
         self.open_trade: dict | None = None
@@ -28,6 +31,26 @@ class Agent:
 
     async def doctor(self) -> dict:
         health = await self.adapter.health()
+        cloud_info = {"claimed": False, "calibration_revision": None}
+        try:
+            await self.cloud.register()
+            data = await self.cloud.sync(
+                health,
+                armed=False,
+                available_symbols=[],
+                open_trade=None,
+            )
+            calibration = data.get("calibration") or self.cloud.cached_calibration()
+            if calibration:
+                self.adapter.set_selectors(calibration.get("selectors") or {})
+                health = await self.adapter.health()
+            cloud_info = {
+                "claimed": bool(data.get("claimed")),
+                "calibration_revision": (calibration or {}).get("revision") if calibration else None,
+            }
+        except Exception as exc:
+            cloud_info = {"claimed": False, "calibration_revision": None, "error": str(exc)}
+
         asset_probe = await self.adapter.probe_asset_controls() if health.connected else {
             "ok": False,
             "button": False,
@@ -37,6 +60,7 @@ class Agent:
         return {
             "agent_version": __version__,
             "cdp_url": self.cfg.cdp_url,
+            "cloud": cloud_info,
             "health": health.to_dict(),
             "asset_probe": asset_probe,
             "operational_count": health.operational_count if asset_probe.get("ok") else min(7, health.operational_count),
@@ -129,6 +153,10 @@ class Agent:
                     available_symbols=self.available,
                     open_trade=self.open_trade,
                 )
+
+                calibration = data.get("calibration")
+                if calibration:
+                    self.adapter.set_selectors(calibration.get("selectors") or {})
 
                 state = "VINCULADO" if data.get("claimed") else "AGUARDANDO VÍNCULO"
                 print(
