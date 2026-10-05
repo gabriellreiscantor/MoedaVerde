@@ -89,7 +89,7 @@ label{display:grid;gap:6px;color:#9badA2;font-size:11px}.form-card form{margin-t
   .shell{display:block}.sidebar{position:sticky;top:0;height:auto;display:block;padding:9px 10px;border-right:0;border-bottom:1px solid var(--line)}.brand,.sidebar-card,.aside-foot,.sidebar-label{display:none}nav{display:flex;overflow:auto;gap:5px}.nav{min-width:max-content;justify-content:flex-start;padding:9px 10px}.nav>span:last-child{display:inline}.nav-icon{width:auto;font-size:14px}.nav.active{box-shadow:inset 0 -2px 0 var(--green)}main{padding:18px 14px 38px}.topbar{align-items:flex-start;flex-direction:column}.metrics{grid-template-columns:1fr}.settings{grid-template-columns:1fr}.settings .full{grid-column:auto}.auth-card{padding:28px 22px;border-radius:22px}.toast-root{right:15px;bottom:15px}.metric{min-height:115px}
 }
 .metric,.card{contain:layout paint}
-.chart-shell{contain:strict}
+.chart-shell{contain:layout paint}
 .page:not(.active){content-visibility:hidden}
 @media (prefers-reduced-motion:reduce){
   *,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
