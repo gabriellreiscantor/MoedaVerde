@@ -15,13 +15,13 @@ button,input{font:inherit}.wrap{padding:18px}.top{display:flex;align-items:cente
 .pair-ready{display:none;padding:11px 14px;background:rgba(88,239,145,.055);border-top:1px solid rgba(88,239,145,.09);color:#78d99a;font-size:9.5px}.pair-ready.show{display:block}
 .pair-fields{display:grid;gap:8px}.field{display:grid;gap:5px}.field label{color:#71857a;font-size:9px}.input-row{display:grid;grid-template-columns:1fr auto;gap:6px}input{width:100%;min-width:0;border:1px solid var(--line);background:#060b08;color:#cfd9d3;border-radius:9px;padding:9px;font:9px ui-monospace,SFMono-Regular,Consolas,monospace;outline:none}.copy{padding:8px 10px;font-size:9px}.pair-instructions{padding:10px 11px;border:1px solid rgba(239,201,103,.13);background:rgba(239,201,103,.045);border-radius:10px;color:#9d906a;font-size:9px;line-height:1.5;margin-bottom:10px}.pair-instructions b{color:#e6cb7c}
 .cal-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}.cal-btn{position:relative;text-align:left;padding:10px 10px 9px;border-radius:11px;border:1px solid var(--line);background:#0d1511;color:#dfe8e2;cursor:pointer}.cal-btn:hover{transform:translateY(-1px)}.cal-btn .cal-name{display:block;font-weight:750;font-size:9.5px}.cal-btn .cal-status{display:flex;align-items:center;gap:5px;margin-top:4px;font-size:8px;color:#6e8176}.cal-btn .dot{width:6px;height:6px;border-radius:50%;background:#73837a}.cal-btn.pending{border-color:rgba(239,201,103,.19);background:rgba(239,201,103,.045)}.cal-btn.pending .dot{background:var(--amber)}.cal-btn.pending .cal-status{color:#c0a75f}.cal-btn.ready{border-color:rgba(88,239,145,.2);background:rgba(88,239,145,.055)}.cal-btn.ready .dot{background:var(--green);box-shadow:0 0 8px rgba(88,239,145,.6)}.cal-btn.ready .cal-status{color:#75d89a}.cal-btn.broken{border-color:rgba(255,114,130,.22);background:rgba(255,114,130,.055)}.cal-btn.broken .dot{background:var(--red)}.cal-btn.broken .cal-status{color:#e68a95}.legend{display:flex;gap:11px;flex-wrap:wrap;margin:8px 0 11px;color:#65786d;font-size:8px}.legend span{display:flex;align-items:center;gap:5px}.legend i{width:6px;height:6px;border-radius:50%;display:inline-block}.legend .g{background:var(--green)}.legend .y{background:var(--amber)}.legend .r{background:var(--red)}
-.cal-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}.footer{text-align:center;color:#4d5f55;font-size:8px;padding-top:2px}.toast{display:none;margin-bottom:10px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:#0c1510;color:#9eafa5;font-size:9px}.toast.show{display:block}.toast.ok{border-color:rgba(88,239,145,.17);color:#79dd9b}.toast.bad{border-color:rgba(255,114,130,.17);color:#e88d98}
+.cal-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}.testbox{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:10px;background:rgba(255,255,255,.018)}.testtop{display:flex;justify-content:space-between;gap:10px;align-items:center}.testtop b{font-size:9.5px}.testtop span{font-size:8px;color:#6e8176}.progress{height:5px;border-radius:999px;background:#101913;overflow:hidden;margin:8px 0}.progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--green2),var(--green));transition:width .2s ease}.teststeps{display:grid;gap:5px}.teststep{display:flex;justify-content:space-between;gap:10px;font-size:8.5px;color:#66786d}.teststep.ok{color:#77d89a}.teststep.bad{color:#e88994}.testnote{font-size:8px;color:#607168;margin-top:8px;line-height:1.45}.footer{text-align:center;color:#4d5f55;font-size:8px;padding-top:2px}.toast{display:none;margin-bottom:10px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:#0c1510;color:#9eafa5;font-size:9px}.toast.show{display:block}.toast.ok{border-color:rgba(88,239,145,.17);color:#79dd9b}.toast.bad{border-color:rgba(255,114,130,.17);color:#e88d98}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="top">
-    <div class="brand"><img src="icons/icon48.png" alt=""><div><h1>MoedaVerde <span class="version">v0.6.0</span></h1><p>Extensão local · Hezilex · execução DEMO</p></div></div>
+    <div class="brand"><img src="icons/icon48.png" alt=""><div><h1>MoedaVerde <span class="version">v0.6.1</span></h1><p>Extensão local · Hezilex · execução DEMO</p></div></div>
     <span id="mainPill" class="pill warn">VERIFICANDO</span>
   </div>
 
@@ -72,7 +72,13 @@ button,input{font:inherit}.wrap{padding:18px}.top{display:flex;align-items:cente
         <button class="cal-btn pending" data-cal="assetDisplay"><span class="cal-name">Ativo atual</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
         <button class="cal-btn pending" data-cal="assetSearch"><span class="cal-name">Busca de ativo</span><span class="cal-status"><i class="dot"></i><b>Pendente</b></span></button>
       </div>
-      <div class="cal-actions"><button id="validateCal" class="btn ghost">Validar calibração</button><button id="syncCloud" class="btn ghost">Sincronizar nuvem</button></div>
+      <div class="cal-actions"><button id="validateCal" class="btn primary">Testar calibração</button><button id="syncCloud" class="btn ghost">Sincronizar nuvem</button></div>
+      <div id="testBox" class="testbox">
+        <div class="testtop"><b>Teste funcional</b><span id="testSummary">Aguardando teste</span></div>
+        <div class="progress"><i id="testProgress"></i></div>
+        <div id="testSteps" class="teststeps"><div class="teststep"><span>Nenhum teste executado ainda.</span><span>—</span></div></div>
+        <div class="testnote">O teste interage com a Hezilex de verdade: lê conta/saldo/expiração, abre o seletor e testa a busca. Comprar e Vender são localizados e destacados, mas nenhuma ordem é enviada durante a validação.</div>
+      </div>
     </div>
   </section>
 
