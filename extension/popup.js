@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id);
 const CAL_KEYS=["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetButton","assetDisplay","assetSearch"];
+const OPTIONAL_CAL_KEYS=["expiryMinus","expiryPlus","stakeDisplay"];
 let timer,last={};
 
 init();
@@ -62,6 +63,7 @@ async function refresh(manual=false){
   $("demoMeta").textContent=demoOk?"Conta DEMO e expiração protegidas":p.demoConfirmed?"Defina expiração em 5 minutos":"Conta DEMO ainda não confirmada";
 
   renderCalibration(p.selectorStates||{},d.selectorKeys||[],pageStatus?.ok);
+  renderOptionalCalibration(p.optionalSelectorStates||{},d.selectorKeys||[]);
 
   const configured=Number(p.calibratedTotal||d.selectorCount||0);
   const states=p.selectorStates||{};
@@ -102,8 +104,8 @@ async function refresh(manual=false){
 }
 function renderCalibration(states,keys,pageOnline){
   let configured=0,broken=0;
-  document.querySelectorAll("[data-cal]").forEach(btn=>{
-    const key=btn.dataset.cal;
+  CAL_KEYS.forEach(key=>{
+    const btn=document.querySelector('[data-cal="'+key+'"]');if(!btn)return;
     let st=states[key]?.status;
     if(!st)st=keys.includes(key)?(pageOnline?"ready":"ready"):"pending";
     if(st!=="pending")configured++;
@@ -114,7 +116,19 @@ function renderCalibration(states,keys,pageOnline){
   });
   $("calBadge").textContent=configured+"/8";
   setState("calState",broken?broken+" quebrado"+(broken>1?"s":""):configured===8?"8/8":"Faltam "+(8-configured),broken?"bad":configured===8?"ok":"warn");
-  $("calMeta").textContent=broken?"Alguns elementos mudaram na página":configured===8?"Todos os pontos estão salvos":"Clique nos itens amarelos para calibrar";
+  $("calMeta").textContent=broken?"Alguns elementos mudaram na página":configured===8?"Todos os pontos principais estão salvos":"Clique nos itens amarelos para calibrar";
+}
+function renderOptionalCalibration(states,keys){
+  let configured=0;
+  OPTIONAL_CAL_KEYS.forEach(key=>{
+    const btn=document.querySelector('[data-cal="'+key+'"]');if(!btn)return;
+    let st=states[key]?.status||((keys||[]).includes(key)?"ready":"pending");
+    if(st!=="pending")configured++;
+    btn.classList.remove("ready","pending","broken");btn.classList.add(st);
+    const label=st==="ready"?"Calibrado":st==="broken"?"Quebrado":"Opcional";
+    btn.querySelector(".cal-status b").textContent=label;
+  });
+  if($("advancedBadge"))$("advancedBadge").textContent=configured+"/3";
 }
 async function page(message){return await chrome.runtime.sendMessage({type:"MV_PAGE_ACTION",message}).catch(()=>({ok:false,error:"Extensão sem resposta."}))}
 async function pageAction(message,success){
