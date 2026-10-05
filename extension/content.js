@@ -1,9 +1,9 @@
 (()=>{
-if(globalThis.__MOEDAVERDE_CONTENT_V065__)return;
-globalThis.__MOEDAVERDE_CONTENT_V065__=true;
+if(globalThis.__MOEDAVERDE_CONTENT_V066__)return;
+globalThis.__MOEDAVERDE_CONTENT_V066__=true;
 
 const KEY="mvSelectors";
-const CONTENT_VERSION="0.6.5";
+const CONTENT_VERSION="0.6.6";
 const CAL_KEYS=["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetButton","assetDisplay","assetSearch"];
 const OPTIONAL_CAL_KEYS=["expiryMinus","expiryPlus","stakeDisplay"];
 const ALL_CAL_KEYS=[...CAL_KEYS,...OPTIONAL_CAL_KEYS];
@@ -179,8 +179,10 @@ function validFor(kind,el,symbols=[]){
   if(kind==="assetSearch")return el instanceof HTMLInputElement&&visible(el);
   if(kind==="expiryMinus"||kind==="expiryPlus")return !!(el.closest("button")||el.tagName==="BUTTON")&&visible(el);
   if(kind==="stakeDisplay")return visible(el)&&parseMoney(text(el))!==null;
-  if(kind==="buyButton")return !!(el.closest("button")||el.tagName==="BUTTON")&&visible(el)&&/comprar|buy/i.test(text(el.closest("button")||el)||"comprar");
-  if(kind==="sellButton")return !!(el.closest("button")||el.tagName==="BUTTON")&&visible(el)&&/vender|sell/i.test(text(el.closest("button")||el)||"vender");
+  if(kind==="buyButton"||kind==="sellButton"){
+    const btn=el.closest("button")||(el.tagName==="BUTTON"?el:null);
+    return !!btn&&visible(btn)&&!btn.disabled;
+  }
   if(kind==="demoBadge")return visible(el)&&demoFrom(el);
   if(kind==="expiryDisplay")return visible(el)&&expiry5(el);
   if(kind==="balance")return visible(el)&&parseMoney(text(el))!==null;

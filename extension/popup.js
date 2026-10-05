@@ -43,11 +43,13 @@ async function refresh(manual=false){
   const [info,pageStatus,testStore]=await Promise.all([
     chrome.runtime.sendMessage({type:"GET_MV_BRIDGE_INFO"}).catch(()=>null),
     page({type:"GET_STATUS"}),
-    chrome.storage.local.get(["mvCalibrationTest","mvDemoOperationTest"]).catch(()=>({}))
+    chrome.storage.local.get(["mvCalibrationTest","mvDemoOperationTest","mvCalibrationValidation","mvSelectors"]).catch(()=>({}))
   ]);
   if(manual)done($("refreshBtn"),"↻");
   const d=info?.data||{},h=d.health||{},p=pageStatus?.diagnostics||{};
-  last={d,h,p,pageStatus};renderTest(testStore?.mvCalibrationTest||null);renderDemoTest(testStore?.mvDemoOperationTest||null);
+  last={d,h,p,pageStatus};
+  renderTest(testStore?.mvCalibrationTest||null);
+  renderDemoTest(testStore?.mvDemoOperationTest||null);
 
   $("installId").value=d.installId||"";
   $("bridgeToken").value=d.bridgeToken||"";
@@ -65,11 +67,18 @@ async function refresh(manual=false){
   setState("demoState",demoOk?"DEMO · 5m":p.demoConfirmed?"Ajustar 5m":"Verificar",demoOk?"ok":"warn");
   $("demoMeta").textContent=demoOk?"Conta DEMO e expiração protegidas":p.demoConfirmed?"Defina expiração em 5 minutos":"Conta DEMO ainda não confirmada";
 
-  renderCalibration(p.selectorStates||{},d.selectorKeys||[],pageStatus?.ok);
-  renderOptionalCalibration(p.optionalSelectorStates||{},d.selectorKeys||[]);
+  const mergedStates=mergeCalibrationStates({
+    pageStates:p.selectorStates||{},
+    storedStates:testStore?.mvCalibrationValidation?.states||{},
+    test:testStore?.mvCalibrationTest||null
+  });
+  const localKeys=Object.keys(testStore?.mvSelectors||{});
+  const mergedKeys=[...new Set([...(d.selectorKeys||[]),...localKeys])];
+  renderCalibration(mergedStates,mergedKeys,pageStatus?.ok);
+  renderOptionalCalibration(p.optionalSelectorStates||{},mergedKeys);
 
   const configured=Number(p.calibratedTotal||d.selectorCount||0);
-  const states=p.selectorStates||{};
+  const states=mergedStates;
   const broken=Object.values(states).filter(x=>x?.status==="broken").length;
   const readyToArm=!!(h.claimed&&pageStatus?.ok&&p.demoConfirmed&&p.expiry5m&&configured===8&&!broken);
   $("arm").disabled=!readyToArm||!!pageStatus?.running;
@@ -105,6 +114,27 @@ async function refresh(manual=false){
   $("pairPanel").classList.toggle("needs-link",!paired);
   $("syncCloud").textContent=paired?"Sincronizar nuvem":"Verificar conexão";
 }
+function mergeCalibrationStates({pageStates={},storedStates={},test=null}){
+  const out={};
+  const passed=new Map((test?.steps||[]).map(x=>[x.key,x]));
+  const recentTest=!!test&&!test.running&&test.finishedAt&&Date.now()-Number(test.finishedAt)<30*60*1000;
+  for(const key of CAL_KEYS){
+    const tested=passed.get(key);
+    if(recentTest&&tested){
+      out[key]={status:tested.ok?"ready":"broken",configured:true,found:!!tested.ok,source:"test"};
+      continue;
+    }
+    if(storedStates?.[key]){
+      out[key]={...storedStates[key],source:"stored"};
+      continue;
+    }
+    if(pageStates?.[key]){
+      out[key]={...pageStates[key],source:"page"};
+      continue;
+    }
+  }
+  return out;
+}
 function renderCalibration(states,keys,pageOnline){
   let configured=0,broken=0;
   CAL_KEYS.forEach(key=>{
@@ -119,7 +149,7 @@ function renderCalibration(states,keys,pageOnline){
   });
   $("calBadge").textContent=configured+"/8";
   setState("calState",broken?broken+" quebrado"+(broken>1?"s":""):configured===8?"8/8":"Faltam "+(8-configured),broken?"bad":configured===8?"ok":"warn");
-  $("calMeta").textContent=broken?"Alguns elementos mudaram na página":configured===8?"Todos os pontos principais estão salvos":"Clique nos itens amarelos para calibrar";
+  $("calMeta").textContent=broken?"Alguns elementos não estão operacionais":configured===8?"8/8 elementos operacionais":"Os amarelos ainda não foram validados";
 }
 function renderOptionalCalibration(states,keys){
   let configured=0;
@@ -145,7 +175,7 @@ async function pageAction(message,success){
 async function startCalibration(kind){
   const r=await page({type:"CALIBRATE",kind});
   if(!r?.ok){show(r?.error||"Abra a Hezilex antes de calibrar.","bad");return}
-  show("Modo calibração ativo. Clique UMA VEZ no elemento dentro da Hezilex; a confirmação aparecerá na própria página.","ok");
+  show("Recalibração manual ativa. Clique UMA VEZ no elemento dentro da Hezilex; a confirmação aparecerá na própria página.","ok");
   setTimeout(()=>window.close(),420);
 }
 async function copyValue(id,msg){const v=$(id).value;if(!v)return;await navigator.clipboard.writeText(v);show(msg,"ok")}
