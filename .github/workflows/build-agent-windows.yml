@@ -1,4 +1,4 @@
-name: Build MoedaVerde Agent Windows
+name: Build MoedaVerde Windows
 
 on:
   workflow_dispatch:
@@ -28,25 +28,13 @@ jobs:
           pip install -r agent/requirements.txt
           pip install pyinstaller
 
-      - name: Build Agent EXE
+      - name: Build unified desktop app
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --name MoedaVerdeAgent --paths agent --collect-all playwright agent/run_agent.py
-
-      - name: Build package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path package | Out-Null
-          Copy-Item dist/MoedaVerdeAgent.exe package/MoedaVerdeAgent.exe
-          Copy-Item agent/start_chrome_debug.bat package/1_ABRIR_HEZILEX.bat
-          Copy-Item agent/VINCULAR.bat package/2_VINCULAR.bat
-          Copy-Item agent/TESTAR.bat package/3_TESTAR.bat
-          Copy-Item agent/INICIAR_AGENT.bat package/4_INICIAR_AGENT.bat
-          Copy-Item agent/README.md package/README.md
-          Compress-Archive -Path package/* -DestinationPath MoedaVerdeAgent-Windows.zip -Force
+          pyinstaller --noconfirm --clean --onefile --windowed --name MoedaVerde --paths agent --collect-all playwright agent/run_gui.py
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MoedaVerdeAgent-Windows
-          path: MoedaVerdeAgent-Windows.zip
+          name: MoedaVerde-Windows
+          path: dist/MoedaVerde.exe
           if-no-files-found: error
