@@ -28,11 +28,18 @@ class Agent:
 
     async def doctor(self) -> dict:
         health = await self.adapter.health()
+        asset_probe = await self.adapter.probe_asset_controls() if health.connected else {
+            "ok": False,
+            "button": False,
+            "search": False,
+            "message": "Hezilex não conectada.",
+        }
         return {
             "agent_version": __version__,
             "cdp_url": self.cfg.cdp_url,
             "health": health.to_dict(),
-            "operational_count": health.operational_count,
+            "asset_probe": asset_probe,
+            "operational_count": health.operational_count if asset_probe.get("ok") else min(7, health.operational_count),
         }
 
     async def process_command(self, cmd: dict) -> None:
@@ -112,7 +119,7 @@ class Agent:
             try:
                 health = await self.adapter.health()
                 now = asyncio.get_running_loop().time()
-                if now - last_assets_refresh > 300:
+                if now - last_assets_refresh > 300 and self.cloud.settings:
                     await self.refresh_available()
                     last_assets_refresh = now
 
