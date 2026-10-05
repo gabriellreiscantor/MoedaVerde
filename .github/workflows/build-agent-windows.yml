@@ -32,6 +32,12 @@ jobs:
           pip install -r agent/requirements.txt
           pip install pyinstaller pillow
 
+      - name: Validate Python imports
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "agent"
+          python -c "import moedaverde_agent; import moedaverde_agent.main; import moedaverde_agent.cloud; import moedaverde_agent.config; import moedaverde_agent.browser; import moedaverde_agent.adapters.hezilex; import run_gui; print('PYTHON IMPORTS OK')"
+
       - name: Prepare Windows icon
         shell: pwsh
         run: |
@@ -40,18 +46,29 @@ jobs:
       - name: Build unified desktop app
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name MoedaVerde --icon agent/moedaverde.ico --paths agent --collect-all playwright --collect-submodules moedaverde_agent --hidden-import moedaverde_agent.gui --hidden-import moedaverde_agent.main --hidden-import moedaverde_agent.cloud --hidden-import moedaverde_agent.config --hidden-import moedaverde_agent.browser --hidden-import moedaverde_agent.models --hidden-import moedaverde_agent.adapters.hezilex agent/run_gui.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name MoedaVerde --icon agent/moedaverde.ico --paths agent --collect-all playwright --collect-submodules moedaverde_agent --hidden-import moedaverde_agent.main --hidden-import moedaverde_agent.cloud --hidden-import moedaverde_agent.config --hidden-import moedaverde_agent.browser --hidden-import moedaverde_agent.models --hidden-import moedaverde_agent.adapters.hezilex agent/run_gui.py
 
-      - name: Smoke test desktop executable
+      - name: Real GUI self-test
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath ".\dist\MoedaVerde.exe" -PassThru
-          Start-Sleep -Seconds 6
-          if ($p.HasExited) {
-            throw "MoedaVerde.exe encerrou durante o smoke test. ExitCode=$($p.ExitCode)"
+          $marker = Join-Path $env:RUNNER_TEMP "moedaverde-gui-smoke.txt"
+          Remove-Item $marker -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath ".\dist\MoedaVerde.exe" -ArgumentList "--self-test", $marker -PassThru
+          if (-not $p.WaitForExit(15000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "MoedaVerde.exe nao concluiu o self-test em 15 segundos."
           }
-          Stop-Process -Id $p.Id -Force
-          Write-Host "Smoke test OK: aplicativo permaneceu aberto."
+          if ($p.ExitCode -ne 0) {
+            throw "MoedaVerde.exe falhou no self-test. ExitCode=$($p.ExitCode)"
+          }
+          if (-not (Test-Path $marker)) {
+            throw "MoedaVerde.exe nao confirmou o carregamento da GUI."
+          }
+          $result = (Get-Content $marker -Raw).Trim()
+          if ($result -ne "GUI CARREGOU OK") {
+            throw "Resposta invalida do self-test: $result"
+          }
+          Write-Host "SELF-TEST OK: GUI CARREGOU OK"
 
       - uses: actions/upload-artifact@v4
         with:
