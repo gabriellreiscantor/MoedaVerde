@@ -195,6 +195,19 @@ function renderPage(page){
   else if(page==="connection")renderInstallations();
   else if(page==="settings")fillSettings();
 }
+async function freshUserAccessToken(){
+  let {data:{session},error}=await sb.auth.getSession();
+  if(error)throw error;
+  if(!session)throw new Error("Sua sessão expirou. Entre novamente.");
+  const expiresAt=Number(session.expires_at||0)*1000;
+  if(expiresAt&&expiresAt<Date.now()+60000){
+    const refreshed=await sb.auth.refreshSession();
+    if(refreshed.error||!refreshed.data?.session)throw refreshed.error||new Error("Não foi possível renovar sua sessão.");
+    session=refreshed.data.session;
+  }
+  S.session=session;
+  return session.access_token;
+}
 function fillSettings(){
   const x=S.settings||defaults();["daily_target","daily_stop","min_probability","min_margin","max_consecutive_losses","max_trades_per_day","scan_interval_seconds","assets_per_round"].forEach(k=>$(k).value=x[k]??"");
   $("symbols").value=(x.symbols||[]).join("\n");$("tdKey").value=localStorage.getItem("mv_td_key")||"";
@@ -207,14 +220,34 @@ async function saveSettings(e){
 }
 async function claimExtension(e){
   e.preventDefault();$("claimMsg").textContent="Vinculando...";
-  const body={action:"claim",install_id:$("installId").value.trim(),bridge_token:$("bridgeToken").value.trim(),label:"MoedaVerde Local"};
-  const r=await fetch(CONFIG.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.publishableKey,"Authorization":"Bearer "+S.session.access_token},body:JSON.stringify(body)});
-  const j=await r.json();$("claimMsg").textContent=r.ok?"Ponte local vinculada.":(j.error||"Falha ao vincular");if(r.ok){
+  try{
+    const accessToken=await freshUserAccessToken();
+    const body={action:"claim",install_id:$("installId").value.trim(),bridge_token:$("bridgeToken").value.trim(),label:"MoedaVerde Local"};
+    const r=await fetch(CONFIG.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.publishableKey,"Authorization":"Bearer "+accessToken},body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok&&j.error==="invalid_user_token"){
+      const refreshed=await sb.auth.refreshSession();
+      if(refreshed.error||!refreshed.data?.session)throw refreshed.error||new Error("Sua sessão expirou. Entre novamente.");
+      S.session=refreshed.data.session;
+      const retry=await fetch(CONFIG.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json","apikey":CONFIG.publishableKey,"Authorization":"Bearer "+S.session.access_token},body:JSON.stringify(body)});
+      const retryJson=await retry.json().catch(()=>({}));
+      $("claimMsg").textContent=retry.ok?"Ponte local vinculada.":(retryJson.error||"Falha ao vincular");
+      if(!retry.ok)throw new Error(retryJson.error||"Falha ao vincular");
+    }else if(!r.ok){
+      $("claimMsg").textContent=j.error||"Falha ao vincular";
+      throw new Error(j.error||"Falha ao vincular");
+    }else{
+      $("claimMsg").textContent="Ponte local vinculada.";
+    }
     toast("Ponte local vinculada","Agent ou extensão agora é a única conexão Hezilex ativa.");
     $("installId").value="";$("bridgeToken").value="";
     await refresh();
     go("connection");
-  }else{toast("Falha ao vincular",j.error||"Verifique o ID e o código de pareamento.","error")}
+  }catch(err){
+    const msg=String(err?.message||err);
+    $("claimMsg").textContent=msg;
+    toast("Falha ao vincular",msg,"error");
+  }
 }
 function renderInstallations(){
   const el=$("installations"),rows=S.installations||[];
