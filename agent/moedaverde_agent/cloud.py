@@ -140,6 +140,14 @@ class CloudBridge:
             expiry_seconds=expiry_seconds,
         )
 
+    async def update_manifest(self, current_version: str, channel: str = "stable") -> dict[str, Any]:
+        return await self.call(
+            "update_manifest",
+            current_version=current_version,
+            channel=channel,
+            update_platform="windows-x64",
+        )
+
     def cached_calibration(self) -> dict[str, Any] | None:
         value = self.state.get("calibration")
         return value if isinstance(value, dict) else None
