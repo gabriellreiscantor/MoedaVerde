@@ -5,15 +5,16 @@ Central privada de pesquisa e automação DEMO para mercados de curto prazo.
 ## Arquitetura
 
 - `web/` — dashboard web, login, saldo, metas, oportunidades, aprendizado, diário e configurações.
-- `extension/` — ponte Chrome para a Traderoom Hezilex em conta DEMO: calibração da página, execução DEMO e telemetria.
+- `agent/` — cliente local Windows recomendado: conecta ao Chrome via CDP/Playwright, executa health-check e ações somente DEMO sem depender da extensão.
+- `extension/` — ponte Chrome legada/alternativa para a Traderoom Hezilex em conta DEMO.
 - `supabase/` — documentação do backend Supabase já provisionado.
 - `docs/` — arquitetura e operação.
 
 ## Estado atual
 
-O backend Supabase já possui autenticação, RLS, memória do laboratório, status da extensão, comandos DEMO e Edge Function `mv-extension-bridge`.
+O backend Supabase já possui autenticação, RLS, memória do laboratório, status da ponte local, comandos DEMO e Edge Function `mv-extension-bridge`. O Agent reutiliza o mesmo protocolo de pareamento e comandos.
 
-O **site** usa a Twelve Data como feed de mercado, roda o motor central (Champion/Challengers), registra snapshots/previsões/resultados no Supabase e envia ordens DEMO pelo bridge. A extensão fica responsável por identificar a Hezilex, calibrar controles, trocar ativo e executar cliques DEMO. As configurações centrais são salvas no Supabase e sincronizadas de volta para a extensão pareada.
+O **site** usa a Twelve Data como feed de mercado, roda o motor central (Champion/Challengers), registra snapshots/previsões/resultados no Supabase e envia ordens DEMO pelo bridge. O Agent local é o caminho recomendado para identificar a Hezilex, testar controles, trocar ativo e executar cliques DEMO; a extensão continua disponível como alternativa. As configurações centrais são salvas no Supabase e sincronizadas de volta para a extensão pareada.
 
 ## Segurança
 
