@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#050907">
 <title>MoedaVerde</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="icon" type="image/png" sizes="32x32" href="./assets/icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="./assets/icons/favicon-16.png">
 <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
 <link rel="preload" as="image" href="./assets/icons/moedaverde-128.png" type="image/png">
+<link rel="preconnect" href="https://esm.sh" crossorigin>
+<link rel="modulepreload" href="./config.js">
+<link rel="modulepreload" href="./engine.js">
+<link rel="modulepreload" href="https://esm.sh/@supabase/supabase-js@2.95.0?bundle" crossorigin>
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -21,7 +22,7 @@
 <div id="auth" class="auth">
   <form id="authForm" class="auth-card">
     <div class="auth-glow"></div>
-    <div class="logo auth-logo"><img src="./assets/icons/moedaverde-128.png" alt="MoedaVerde" width="72" height="72" fetchpriority="high" decoding="sync"></div>
+    <div class="logo auth-logo"><img src="./assets/icons/moedaverde-128.png" alt="MoedaVerde" width="72" height="72" fetchpriority="high" decoding="async"></div>
     <div class="eyebrow">PRIVATE MARKET LAB</div>
     <h1>MoedaVerde</h1>
     <p>Pesquisa, aprendizado e execução DEMO em uma central única.</p>
