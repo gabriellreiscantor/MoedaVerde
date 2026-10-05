@@ -27,8 +27,8 @@ class BrowserSession:
         raise RuntimeError("Abra a Traderoom da Hezilex no Chrome iniciado pelo MoedaVerde.")
 
     async def close(self) -> None:
-        if self._browser:
-            await self._browser.close()
+        # Important: this Agent attaches to the user's Chrome via CDP.
+        # Do not call browser.close(), because that would close the real Chrome window.
         if self._pw:
             await self._pw.stop()
         self._browser = None
