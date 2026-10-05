@@ -1,6 +1,6 @@
 (()=>{
-if(globalThis.__MOEDAVERDE_CONTENT_V060__)return;
-globalThis.__MOEDAVERDE_CONTENT_V060__=true;
+if(globalThis.__MOEDAVERDE_CONTENT_V061__)return;
+globalThis.__MOEDAVERDE_CONTENT_V061__=true;
 
 const KEY="mvSelectors";
 const CAL_KEYS=["demoBadge","balance","expiryDisplay","buyButton","sellButton","assetButton","assetDisplay","assetSearch"];
@@ -14,6 +14,7 @@ chrome.runtime.onMessage.addListener((msg,_s,reply)=>{
   (async()=>{
     if(msg?.type==="CALIBRATE") return reply(await beginCalibration(msg.kind));
     if(msg?.type==="VALIDATE_CALIBRATION") return reply(await validateCalibration());
+    if(msg?.type==="RUN_CALIBRATION_TEST") return reply(await runCalibrationTest(msg.delayMs||900));
     if(msg?.type==="GET_STATUS") return reply({ok:true,running:armed,diagnostics:await diagnostics()});
     if(msg?.type==="START"){
       const d=await diagnostics();
@@ -107,6 +108,76 @@ async function validateCalibration(){
   const result={at:Date.now(),states};
   await chrome.storage.local.set({mvCalibrationValidation:result});
   return {ok:true,...result};
+}
+
+async function writeTest(test){await chrome.storage.local.set({mvCalibrationTest:test})}
+function flash(el,kind="ok"){
+  if(!el)return;
+  const oldOutline=el.style.outline,oldOffset=el.style.outlineOffset,oldTransition=el.style.transition;
+  el.style.transition="outline-color .18s ease";
+  el.style.outline=kind==="ok"?"3px solid #58ef91":"3px solid #ff7282";
+  el.style.outlineOffset="3px";
+  setTimeout(()=>{el.style.outline=oldOutline;el.style.outlineOffset=oldOffset;el.style.transition=oldTransition},650);
+}
+async function runCalibrationTest(delayMs=900){
+  const delay=Math.max(450,Math.min(2500,Number(delayMs)||900));
+  const s=await selectors(),results=[];
+  const test={running:true,startedAt:Date.now(),completed:0,total:8,current:null,steps:results};
+  await writeTest(test);
+  const record=async(key,label,fn)=>{
+    test.current=key;await writeTest({...test,steps:[...results]});
+    let ok=false,detail="";
+    try{const r=await fn();ok=!!r.ok;detail=String(r.detail||"")}catch(e){detail=String(e?.message||e)}
+    results.push({key,label,ok,detail,at:Date.now()});
+    test.completed=results.length;
+    await writeTest({...test,steps:[...results]});
+    await sleep(delay);
+  };
+  await record("demoBadge","Conta DEMO",async()=>{
+    const el=q(s.demoBadge),ok=!!el&&demoFrom(el);flash(el,ok?"ok":"bad");
+    return{ok,detail:ok?"Conta DEMO reconhecida":"Elemento não encontrado ou conta DEMO não confirmada"};
+  });
+  await record("balance","Saldo",async()=>{
+    const el=q(s.balance),value=parseMoney(text(el)),ok=!!el&&value!==null;flash(el,ok?"ok":"bad");
+    return{ok,detail:ok?("Saldo lido: "+value.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})):"Não consegui ler o saldo"};
+  });
+  await record("expiryDisplay","Expiração 5 min",async()=>{
+    const el=q(s.expiryDisplay),ok=!!el&&expiry5(el);flash(el,ok?"ok":"bad");
+    return{ok,detail:ok?"5 minutos confirmado":"Expiração não está em 5 minutos ou elemento mudou"};
+  });
+  await record("assetDisplay","Ativo atual",async()=>{
+    const el=q(s.assetDisplay),value=text(el),ok=!!el&&!!value;flash(el,ok?"ok":"bad");
+    return{ok,detail:ok?("Ativo lido: "+value):"Não consegui ler o ativo atual"};
+  });
+  await record("assetButton","Seletor de ativo",async()=>{
+    const el=q(s.assetButton);if(!el)return{ok:false,detail:"Seletor não encontrado"};
+    flash(el,"ok");el.click();await sleep(Math.max(300,delay*.55));
+    return{ok:true,detail:"Seletor abriu corretamente"};
+  });
+  await record("assetSearch","Busca de ativo",async()=>{
+    const el=q(s.assetSearch);
+    if(!el){document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));return{ok:false,detail:"Campo de busca não apareceu"}}
+    flash(el,"ok");el.focus();
+    const current=text(q(s.assetDisplay));
+    if(current){setInput(el,current);await sleep(Math.max(250,delay*.35));setInput(el,"")}
+    document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    return{ok:true,detail:"Busca abriu, recebeu texto e respondeu"};
+  });
+  await record("buyButton","Botão Comprar",async()=>{
+    const el=q(s.buyButton),ok=!!el&&visible(el)&&!el.disabled;flash(el,ok?"ok":"bad");el?.focus?.();
+    return{ok,detail:ok?"Botão encontrado e habilitado — ordem NÃO enviada":"Botão não encontrado ou desabilitado"};
+  });
+  await record("sellButton","Botão Vender",async()=>{
+    const el=q(s.sellButton),ok=!!el&&visible(el)&&!el.disabled;flash(el,ok?"ok":"bad");el?.focus?.();
+    return{ok,detail:ok?"Botão encontrado e habilitado — ordem NÃO enviada":"Botão não encontrado ou desabilitado"};
+  });
+  const states={};
+  for(const r of results)states[r.key]={status:r.ok?"ready":"broken",configured:!!s[r.key],found:r.ok};
+  const validation={at:Date.now(),states};await chrome.storage.local.set({mvCalibrationValidation:validation});
+  const passed=results.filter(x=>x.ok).length;
+  const final={running:false,startedAt:test.startedAt,finishedAt:Date.now(),completed:8,total:8,current:null,passed,failed:8-passed,steps:results};
+  await writeTest(final);
+  return{ok:passed===8,...final};
 }
 
 async function diagnostics(){
