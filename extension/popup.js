@@ -14,13 +14,8 @@ function bind(){
   $("arm").onclick=()=>pageAction({type:"START"},"Execução DEMO armada.");
   $("stop").onclick=()=>pageAction({type:"STOP"},"Execução DEMO parada.");
   $("openHezilex").onclick=async()=>{await chrome.runtime.sendMessage({type:"MV_OPEN_HEZILEX"}).catch(()=>null);window.close()};
-  $("validateCal").onclick=async()=>{
-    busy($("validateCal"),"Validando…");
-    const r=await page({type:"VALIDATE_CALIBRATION"});
-    done($("validateCal"),"Validar calibração");
-    if(r?.ok)show("Calibração validada.","ok");else show(r?.error||"Não consegui validar a calibração.","bad");
-    await refresh();
-  };
+  $("validateCal").onclick=runFunctionalTest;
+  chrome.storage.onChanged.addListener((changes,area)=>{if(area==="local"&&changes.mvCalibrationTest)renderTest(changes.mvCalibrationTest.newValue)});
   $("copyId").onclick=()=>copyValue("installId","ID copiado.");
   $("copyToken").onclick=()=>copyValue("bridgeToken","Código copiado.");
   $("copyBoth").onclick=copyBoth;
@@ -28,13 +23,14 @@ function bind(){
 }
 async function refresh(manual=false){
   if(manual)busy($("refreshBtn"),"…");
-  const [info,pageStatus]=await Promise.all([
+  const [info,pageStatus,testStore]=await Promise.all([
     chrome.runtime.sendMessage({type:"GET_MV_BRIDGE_INFO"}).catch(()=>null),
-    page({type:"GET_STATUS"})
+    page({type:"GET_STATUS"}),
+    chrome.storage.local.get(["mvCalibrationTest"]).catch(()=>({}))
   ]);
   if(manual)done($("refreshBtn"),"↻");
   const d=info?.data||{},h=d.health||{},p=pageStatus?.diagnostics||{};
-  last={d,h,p,pageStatus};
+  last={d,h,p,pageStatus};renderTest(testStore?.mvCalibrationTest||null);
 
   $("installId").value=d.installId||"";
   $("bridgeToken").value=d.bridgeToken||"";
@@ -128,3 +124,39 @@ function setState(id,text,type){const el=$(id);el.textContent=text;el.className=
 function show(text,type="ok"){const el=$("toast");el.textContent=text;el.className="toast show "+type;clearTimeout(show.t);show.t=setTimeout(()=>el.className="toast",3500)}
 function busy(btn,text){btn.dataset.old=btn.textContent;btn.textContent=text;btn.disabled=true}
 function done(btn,fallback){btn.textContent=btn.dataset.old||fallback;btn.disabled=false}
+
+async function runFunctionalTest(){
+  if(!last.pageStatus?.ok){show("Abra a Hezilex para testar.","bad");return}
+  busy($("validateCal"),"Testando…");
+  const start={running:true,startedAt:Date.now(),completed:0,total:8,steps:[]};
+  renderTest(start);
+  const r=await page({type:"RUN_CALIBRATION_TEST",delayMs:850});
+  done($("validateCal"),"Testar calibração");
+  if(r?.ok)show("8/8 testes passaram.","ok");
+  else show((r?.failed??"Alguns")+" teste(s) falharam. Veja abaixo.","bad");
+  await refresh();
+}
+function renderTest(t){
+  const box=$("testBox");if(!box)return;
+  if(!t){
+    $("testSummary").textContent="Aguardando teste";
+    $("testProgress").style.width="0%";
+    $("testSteps").innerHTML='<div class="teststep"><span>Nenhum teste executado ainda.</span><span>—</span></div>';
+    return;
+  }
+  const completed=Number(t.completed||0),total=Number(t.total||8),pct=Math.round(completed/total*100);
+  $("testProgress").style.width=pct+"%";
+  if(t.running)$("testSummary").textContent="Testando "+completed+"/"+total;
+  else $("testSummary").textContent=(t.passed??0)+"/"+total+" passaram";
+  const labels={demoBadge:"Conta DEMO",balance:"Saldo",expiryDisplay:"Expiração 5 min",assetDisplay:"Ativo atual",assetButton:"Seletor de ativo",assetSearch:"Busca de ativo",buyButton:"Comprar",sellButton:"Vender"};
+  const doneMap=new Map((t.steps||[]).map(x=>[x.key,x]));
+  const current=t.current;
+  $("testSteps").innerHTML=["demoBadge","balance","expiryDisplay","assetDisplay","assetButton","assetSearch","buyButton","sellButton"].map(k=>{
+    const r=doneMap.get(k),running=current===k&&!r;
+    const cls=r?(r.ok?"ok":"bad"):"";
+    const state=r?(r.ok?"PASSOU":"FALHOU"):running?"TESTANDO":"—";
+    const title=r?.detail?(' title="'+escapeAttr(r.detail)+'"'):"";
+    return '<div class="teststep '+cls+'"'+title+'><span>'+labels[k]+'</span><span>'+state+'</span></div>';
+  }).join("");
+}
+function escapeAttr(v){return String(v??"").replace(/[&<>"]/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]))}
