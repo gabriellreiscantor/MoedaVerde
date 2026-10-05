@@ -4,9 +4,9 @@ import { fetchCandles, analyze } from "./engine.js";
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261005-1848";
+const APP_BUILD="20261005-1918";
 
 boot();
 async function boot(){
@@ -27,6 +27,11 @@ function bind(){
   $("installations").onclick=handleInstallationAction;
   $("start").onclick=()=>startCentral();$("stop").onclick=()=>stopCentral();$("scan").onclick=()=>scan(true);
   $("armAgent").onclick=()=>armAgent();$("disarmAgent").onclick=()=>disarmAgent();$("switchAgentAsset").onclick=()=>switchAgentAsset();
+  if($("testBuyDemo"))$("testBuyDemo").onclick=()=>manualDemoTrade("BUY");
+  if($("testSellDemo"))$("testSellDemo").onclick=()=>manualDemoTrade("SELL");
+  if($("startOperate"))$("startOperate").onclick=()=>startOperating();
+  if($("stopOperate"))$("stopOperate").onclick=()=>stopOperating();
+  if($("unlockDemoAuto"))$("unlockDemoAuto").onclick=()=>toggleDemoAuto();
   $("refreshOpps").onclick=()=>refresh(true);$("refreshJournal").onclick=()=>refresh(true);$("chartSymbol").onchange=()=>drawChart(true);
   document.querySelectorAll("[data-tf]").forEach(b=>b.onclick=()=>{S.chartTf=Number(b.dataset.tf)||5;document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("active",x===b));$("chartTfLabel").textContent=S.chartTf===5?"Visualização agregada: 5 minutos":"Visualização: 1 minuto";drawChart(true)});
 }
@@ -55,10 +60,16 @@ function go(page){
   renderPage(page);
 }
 async function bootstrap(){
+  sessionStorage.removeItem("mv_demo_auto_session");
+  S.operateConfirmUntil=0;
   S.settings=readCachedSettings();
   render();
   ensureProfile().catch(()=>{});
   await refresh(false);
+  if(S.settings?.operating_mode==="DEMO_AUTO"){
+    S.settings.operating_mode="SIMULATION";
+    sb.from("mv_settings").update({operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id).then(()=>{});
+  }
   startAutoRefresh();
   if(localStorage.getItem("mv_running")==="1")startCentral(false);
 }
@@ -78,7 +89,7 @@ async function refresh(force=false){
   // Critical data first: paint the dashboard without waiting for history tables.
   const [set,ins]=await Promise.all([
     sb.from("mv_settings")
-      .select("daily_target,daily_stop,max_consecutive_losses,max_trades_per_day,min_probability,min_margin,scan_interval_seconds,assets_per_round,symbols,updated_at")
+      .select("daily_target,daily_stop,max_consecutive_losses,max_trades_per_day,min_probability,min_margin,scan_interval_seconds,assets_per_round,symbols,operating_enabled,operating_mode,updated_at")
       .eq("user_id",uid).maybeSingle(),
     sb.from("mv_installations")
       .select("install_id,label,platform,active,claimed_at,last_seen_at")
@@ -100,7 +111,7 @@ async function refresh(force=false){
   render();
 
   // Secondary/history data loads after the useful UI is already visible.
-  const [mods,preds,outs,trades,cals]=await Promise.all([
+  const [mods,preds,outs,trades,cals,decisions]=await Promise.all([
     sb.from("mv_model_registry")
       .select("model_key,name,family,slot,version,enabled,promoted_at")
       .eq("enabled",true).order("slot",{ascending:true}),
@@ -111,11 +122,14 @@ async function refresh(force=false){
       .select("prediction_client_event_id,model_key,is_correct,resolved_at")
       .order("resolved_at",{ascending:false}).limit(force?350:240),
     sb.from("lab_demo_actions")
-      .select("opened_at,symbol,direction,result,pnl")
+      .select("client_event_id,opened_at,expires_at,settled_at,symbol,direction,stake,before_balance,after_balance,result,pnl,metadata")
       .order("opened_at",{ascending:false}).limit(force?100:70),
     sb.from("mv_platform_calibrations")
       .select("platform_key,page_key,profile_key,revision,metadata,verified_at,updated_at")
-      .eq("active",true).order("updated_at",{ascending:false})
+      .eq("active",true).order("updated_at",{ascending:false}),
+    sb.from("mv_trade_decisions")
+      .select("id,client_event_id,mode,symbol,direction,probability,margin,model_key,regime,reference_price,eligible,decision,block_reason,executed_command_id,risk_state,metadata,created_at")
+      .order("created_at",{ascending:false}).limit(force?100:50)
   ]);
 
   S.models=mods.data||[];
@@ -123,6 +137,7 @@ async function refresh(force=false){
   S.outcomes=outs.data||[];
   S.trades=trades.data||[];
   S.calibrations=cals.data||[];
+  S.decisions=decisions.data||[];
   render();
 }
 function startAutoRefresh(){
@@ -143,6 +158,9 @@ function startAutoRefresh(){
         }
       })
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_commands"},()=>healthRefresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"mv_installations"},()=>refresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"lab_demo_actions"},()=>refresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"mv_trade_decisions"},()=>refresh(false))
       .subscribe();
   }catch(e){console.warn("realtime",e)}
 }
@@ -209,12 +227,13 @@ function renderHealth(){
   $("bridgePill").className="pill "+(extOnline?"ok":"warn");
   const marketAge=S.lastMarketAt?Date.now()-S.lastMarketAt:Infinity;
   const fresh=marketAge<180000;
-  $("marketPill").textContent=!S.lastMarketAt?"MERCADO SEM DADOS":fresh?"MERCADO REAL · ATUAL":"MERCADO DESATUALIZADO";
-  $("marketPill").className="pill "+(fresh?"ok":"warn");
+  const scannerRunning=localStorage.getItem("mv_running")==="1";
+  $("marketPill").textContent=!scannerRunning?"MERCADO · SCANNER PARADO":!S.lastMarketAt?"MERCADO · AGUARDANDO DADOS":fresh?"MERCADO REAL · ATUAL":"MERCADO DESATUALIZADO";
+  $("marketPill").className="pill "+(fresh?"ok":scannerRunning?"warn":"");
   $("autoPill").textContent="AUTO · AO VIVO";
   $("autoPill").className="pill ok";
 }
-function defaults(){return{daily_target:100,daily_stop:60,max_consecutive_losses:3,max_trades_per_day:12,min_probability:.62,min_margin:12,scan_interval_seconds:65,assets_per_round:2,symbols:["BTC/USD","ETH/USD","EUR/USD","GBP/USD","USD/JPY","EUR/JPY","XAU/USD","XAG/USD"]}}
+function defaults(){return{daily_target:100,daily_stop:60,max_consecutive_losses:3,max_trades_per_day:12,min_probability:.62,min_margin:12,scan_interval_seconds:65,assets_per_round:2,operating_enabled:false,operating_mode:"SIMULATION",symbols:["BTC/USD","ETH/USD","EUR/USD","GBP/USD","USD/JPY","EUR/JPY","XAU/USD","XAG/USD"]}}
 function readCachedSettings(){try{return{...defaults(),...JSON.parse(localStorage.getItem("mv_settings_cache")||"{}")}}catch{return defaults()}}
 function cacheSettings(v){try{localStorage.setItem("mv_settings_cache",JSON.stringify(v||{}))}catch{}}
 function render(){
@@ -233,11 +252,12 @@ function render(){
   renderControlState();
   renderActivity();
   renderReadiness();
+  renderOperatingMode();
   renderHealth();
 }
 function renderPage(page){
   if(page==="dashboard"){
-    renderPredictions();renderModels();fillChartSymbols();renderControlState();renderActivity();renderReadiness();
+    renderPredictions();renderModels();fillChartSymbols();renderControlState();renderActivity();renderReadiness();renderOperatingMode();
     requestAnimationFrame(()=>drawChart(false));
   }else if(page==="opportunities")renderPredictions();
   else if(page==="models")renderModels();
@@ -349,7 +369,12 @@ function renderModels(){
 }
 function modelStats(){const o={};for(const x of S.outcomes){const k=x.model_key;o[k]??={n:0,w:0,acc:0};o[k].n++;if(x.is_correct)o[k].w++}for(const x of Object.values(o))x.acc=(x.w+8)/(x.n+16);return o}
 function renderJournal(){
-  const rows=S.trades.slice(0,60);$("journalTable").innerHTML=table(rows,["Hora","Ativo","Direção","Resultado","P/L"],r=>[new Date(r.opened_at).toLocaleString("pt-BR"),r.symbol,dir(r.direction),r.result||"—",money(r.pnl)]);
+  const rows=S.trades.slice(0,60);
+  $("journalTable").innerHTML=table(rows,["Abertura","Ativo","Direção","Stake","Resultado","P/L","Saldo"],r=>{
+    const result=r.result||"ABERTA";
+    const balance=r.after_balance!=null?(money(r.before_balance)+" → "+money(r.after_balance)):(r.before_balance!=null?money(r.before_balance)+" → aguardando":"—");
+    return [new Date(r.opened_at).toLocaleString("pt-BR"),r.symbol,dir(r.direction),r.stake!=null?money(r.stake):"—",result,money(r.pnl),balance];
+  });
 }
 function fillChartSymbols(){
   const el=$("chartSymbol"),agentEl=$("agentAssetSymbol"),cur=el?.value||"",agentCur=agentEl?.value||"";
@@ -447,7 +472,8 @@ async function stopCentral(){
   toast("Central pausada","Nenhuma nova análise automática será iniciada.","warn");render();
 }
 async function armAgent(){
-  if(!S.installation){toast("Agent não disponível","Vincule uma ponte local primeiro.","error");return}
+  await ensureActiveInstallation();await healthRefresh(false);
+  if(!S.installation){toast("Agent não disponível","O vínculo ainda não carregou. Aguarde um instante.","error");return}
   if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5){
     toast("Proteção ativa","Para armar, a Hezilex precisa estar em Conta DEMO e 5 minutos.","error");return;
   }
@@ -458,7 +484,8 @@ async function armAgent(){
   setTimeout(()=>healthRefresh(true),1200);
 }
 async function disarmAgent(){
-  if(!S.installation){toast("Agent não disponível","Vincule uma ponte local primeiro.","error");return}
+  await ensureActiveInstallation();
+  if(!S.installation){toast("Agent não disponível","O vínculo ainda não carregou. Aguarde um instante.","error");return}
   const {error}=await sendCommand("STOP_DEMO");
   if(error){toast("Não foi possível desarmar",error.message||String(error),"error");return}
   pushActivity("central","Desarme solicitado","Comando STOP_DEMO enviado ao Agent.","warn");
@@ -466,13 +493,17 @@ async function disarmAgent(){
   setTimeout(()=>healthRefresh(true),1200);
 }
 async function switchAgentAsset(){
-  if(!S.installation){toast("Agent não disponível","Vincule uma ponte local primeiro.","error");return}
+  await ensureActiveInstallation();await healthRefresh(false);
+  if(!S.installation){toast("Agent não disponível","O vínculo ainda não carregou. Aguarde um instante.","error");return}
   if(S.status?.running){toast("Desarme primeiro","A troca de ativo de teste só é liberada com o Agent PARADO.","error");return}
   if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5){
     toast("Proteção ativa","Para trocar o ativo, a Hezilex precisa estar em Conta DEMO e 5 minutos.","error");return;
   }
   const symbol=$("agentAssetSymbol")?.value||"";
   if(!symbol){toast("Escolha um ativo","Selecione um ativo para o teste.","error");return}
+  if(symbolMatchesPlatform(symbol,S.status?.current_symbol)){
+    toast("Ativo já selecionado",symbol+" já está aberto na Hezilex.","success");return;
+  }
   const {error}=await sendCommand("SWITCH_ASSET",{symbol});
   if(error){toast("Não foi possível trocar",error.message||String(error),"error");return}
   pushActivity("central","Troca de ativo solicitada","SWITCH_ASSET → "+symbol+". Nenhuma ordem de trade será enviada.","ok");
@@ -494,7 +525,7 @@ async function scan(manual=false){
     const n=Math.max(1,Math.min(+S.settings.assets_per_round||2,universe.length)),batch=[];for(let i=0;i<n;i++)batch.push(universe[(S.cursor+i)%universe.length]);S.cursor=(S.cursor+n)%universe.length;
     S.lastScanBatch=[...batch];S.lastScanAt=Date.now();pushActivity("scan","Analisando mercado",batch.join(" · "),"ok");renderActivity();
     const analyses=[];for(const symbol of batch){try{const candles=await fetchCandles(api,symbol);const a=analyze(symbol,candles);if(!a.stale){await persistAnalysis(a);await resolveExpired(a);analyses.push(a);pushActivity("market",symbol+" analisado",formatPrice(a.price)+" · "+a.regime,"ok")}else pushActivity("market",symbol+" ignorado","Dados antigos para análise.","warn")}catch(e){console.warn(symbol,e);pushActivity("market",symbol+" falhou",String(e?.message||e),"bad")}}
-    await refresh();S.ranking=rank(analyses);renderPredictions();if(S.ranking[0])await maybeDemo(S.ranking[0]);if(manual)await sendCommand("SCAN_NOW");
+    await refresh();S.ranking=rank(analyses);renderPredictions();if(S.ranking[0])await processOperatingDecision(S.ranking[0]);if(manual)await sendCommand("SCAN_NOW");
   }catch(e){pushActivity("error","Falha no scanner",e.message||String(e),"bad");toast("Não foi possível analisar",e.message||String(e),"error")}finally{S.engineBusy=false;if(localStorage.getItem("mv_running")==="1")schedule((+S.settings.scan_interval_seconds||65)*1000);render()}
 }
 async function persistAnalysis(a){
@@ -516,19 +547,254 @@ function rank(analyses){
   const stats=modelStats(),champion=(S.models.find(x=>x.slot==="champion")||{model_key:"trend_momentum"}).model_key;
   return analyses.map(a=>{const m=a.models.find(x=>x.key===champion)||a.best,h=stats[m.key],w=Math.min(.65,(h?.n||0)/150),prob=m.confidence*(1-w)+(h?.acc??.5)*w;return{symbol:a.symbol,direction:m.direction,prob,margin:m.margin,regime:a.regime,model:m.key,price:a.price,candles:a.candles}}).sort((a,b)=>(b.prob-.5)*100+b.margin/200-((a.prob-.5)*100+a.margin/200));
 }
-async function maybeDemo(o){
-  if(o.prob<Number(S.settings.min_probability)||o.margin<Number(S.settings.min_margin))return;
-  if(!S.status?.running)return;
-  if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5)return;
-  const t=todayTrades(),pnl=t.reduce((a,x)=>a+Number(x.pnl||0),0),losses=consecutiveLosses(t);
-  if(pnl>=Number(S.settings.daily_target)||pnl<=-Math.abs(Number(S.settings.daily_stop))||t.length>=Number(S.settings.max_trades_per_day)||losses>=Number(S.settings.max_consecutive_losses))return;
-  const {data:open}=await sb.from("mv_commands").select("id,created_at").eq("install_id",S.installation.install_id).in("status",["PENDING","ACKNOWLEDGED"]).order("created_at",{ascending:false}).limit(1);
-  if(open?.length&&Date.now()-new Date(open[0].created_at).getTime()<360000)return;
-  await sendCommand("PREPARE_DEMO_TRADE",{symbol:o.symbol,direction:o.direction,expiry_seconds:300,confidence_score:o.prob,payload:{source:"moedaverde_web",model:o.model,regime:o.regime,reference_price:o.price}});
+function agentOnline(){
+  return !!S.status?.updated_at && Date.now()-new Date(S.status.updated_at).getTime()<30000;
+}
+function effectiveOperatingMode(){
+  return sessionStorage.getItem("mv_demo_auto_session")==="1"?"DEMO_AUTO":"SIMULATION";
+}
+function openTradeInfo(){
+  const fromStatus=S.status?.metadata?.openTrade;
+  if(fromStatus?.id)return fromStatus;
+  const row=S.trades.find(x=>!x.settled_at&&!x.result);
+  return row?{id:row.client_event_id,symbol:row.symbol,direction:row.direction,openedAt:row.opened_at,expiresAt:row.expires_at}:null;
+}
+function operatingRiskState(){
+  const t=todayTrades(),pnl=t.reduce((a,x)=>a+Number(x.pnl||0),0),losses=consecutiveLosses(t),open=openTradeInfo();
+  return {
+    pnl:Number(pnl.toFixed(4)),
+    trades:t.length,
+    consecutive_losses:losses,
+    daily_target:Number(S.settings.daily_target||0),
+    daily_stop:Number(S.settings.daily_stop||0),
+    max_trades:Number(S.settings.max_trades_per_day||0),
+    max_losses:Number(S.settings.max_consecutive_losses||0),
+    open_trade:open||null
+  };
+}
+function evaluateOpportunity(o){
+  const risk=operatingRiskState(),reasons=[];
+  if(!o)reasons.push("SEM_OPORTUNIDADE");
+  if(o&&o.prob<Number(S.settings.min_probability))reasons.push("PROBABILIDADE_BAIXA");
+  if(o&&o.margin<Number(S.settings.min_margin))reasons.push("MARGEM_BAIXA");
+  if(risk.pnl>=Number(S.settings.daily_target))reasons.push("META_DIARIA_ATINGIDA");
+  if(risk.pnl<=-Math.abs(Number(S.settings.daily_stop)))reasons.push("STOP_DIARIO_ATINGIDO");
+  if(risk.trades>=Number(S.settings.max_trades_per_day))reasons.push("LIMITE_DE_TRADES");
+  if(risk.consecutive_losses>=Number(S.settings.max_consecutive_losses))reasons.push("LIMITE_DE_LOSSES");
+  if(risk.open_trade)reasons.push("OPERACAO_ABERTA");
+  const eligible=reasons.length===0;
+  return {eligible,reasons,risk};
+}
+async function persistDecision(o,evaluation,mode){
+  if(!S.installation||!S.session)return null;
+  const decision=evaluation.eligible?(mode==="DEMO_AUTO"?"EXECUTE_DEMO":"WOULD_TRADE"):"BLOCKED";
+  const row={
+    client_event_id:crypto.randomUUID(),
+    user_id:S.session.user.id,
+    install_id:S.installation.install_id,
+    mode,
+    symbol:o.symbol,
+    direction:o.direction,
+    probability:o.prob,
+    margin:o.margin,
+    model_key:o.model,
+    regime:o.regime,
+    reference_price:o.price,
+    eligible:evaluation.eligible,
+    decision,
+    block_reason:evaluation.reasons.join(",")||null,
+    risk_state:evaluation.risk,
+    metadata:{source:"moedaverde_operate_v1",threshold_probability:Number(S.settings.min_probability),threshold_margin:Number(S.settings.min_margin)}
+  };
+  const {data,error}=await sb.from("mv_trade_decisions").insert(row).select("id,client_event_id,decision").single();
+  if(error){console.warn("decision persist",error);return null}
+  S.decisions.unshift({...row,...data,created_at:new Date().toISOString()});
+  S.decisions=S.decisions.slice(0,100);
+  renderOperatingMode();
+  return {...row,...data};
+}
+async function processOperatingDecision(o){
+  if(!S.settings?.operating_enabled)return;
+  const mode=effectiveOperatingMode();
+  const evaluation=evaluateOpportunity(o);
+  const decision=await persistDecision(o,evaluation,mode);
+  if(!evaluation.eligible){
+    pushActivity("decision","Modo operar bloqueou",o.symbol+" · "+evaluation.reasons.join(" · "),"warn");
+    return;
+  }
+  if(mode==="SIMULATION"){
+    pushActivity("decision","SIMULAÇÃO: eu operaria",o.symbol+" · "+o.direction+" · "+pct(o.prob)+" · "+o.model,"ok");
+    return;
+  }
+
+  if(!agentOnline()){
+    await markDecisionExecution(decision?.id,"EXECUTION_FAILED","AGENT_OFFLINE",null);
+    pushActivity("decision","DEMO AUTO bloqueado","Agent offline ou sync antigo.","bad");
+    return;
+  }
+  if(!S.status?.running){
+    await markDecisionExecution(decision?.id,"EXECUTION_FAILED","AGENT_NAO_ARMADO",null);
+    pushActivity("decision","DEMO AUTO bloqueado","Agent não está ARMADO.","warn");
+    return;
+  }
+  if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5){
+    await markDecisionExecution(decision?.id,"EXECUTION_FAILED","PROTECAO_DEMO_5M",null);
+    pushActivity("decision","DEMO AUTO bloqueado","Conta DEMO + 5 min não confirmada.","bad");
+    return;
+  }
+
+  const cmd=await sendCommand("PREPARE_DEMO_TRADE",{
+    symbol:o.symbol,
+    direction:o.direction,
+    expiry_seconds:300,
+    confidence_score:o.prob,
+    payload:{source:"moedaverde_operate",model:o.model,regime:o.regime,reference_price:o.price,decision_event_id:decision?.client_event_id||null}
+  });
+  if(cmd?.error){
+    await markDecisionExecution(decision?.id,"EXECUTION_FAILED",cmd.error.message||String(cmd.error),null);
+    pushActivity("decision","Falha ao executar DEMO",cmd.error.message||String(cmd.error),"bad");
+    return;
+  }
+  const commandId=cmd?.data?.id||null;
+  await markDecisionExecution(decision?.id,"EXECUTED_DEMO",null,commandId);
+  pushActivity("decision","DEMO enviada",o.symbol+" · "+o.direction+" · "+pct(o.prob),"ok");
+}
+async function markDecisionExecution(id,decision,reason,commandId){
+  if(!id)return;
+  const patch={decision,block_reason:reason||null};
+  if(commandId)patch.executed_command_id=commandId;
+  await sb.from("mv_trade_decisions").update(patch).eq("id",id).eq("user_id",S.session.user.id);
+  const local=S.decisions.find(x=>x.id===id);if(local)Object.assign(local,patch);
+  renderOperatingMode();
+}
+async function ensureActiveInstallation(){
+  if(S.installation)return S.installation;
+  if(!S.session)return null;
+  const {data}=await sb.from("mv_installations")
+    .select("install_id,label,platform,active,claimed_at,last_seen_at")
+    .eq("user_id",S.session.user.id)
+    .order("active",{ascending:false})
+    .order("claimed_at",{ascending:false})
+    .limit(20);
+  S.installations=(data||[]).filter(x=>x.platform!=="cloud");
+  S.installation=S.installations.find(x=>x.active&&x.platform==="hezilex")||S.installations.find(x=>x.active)||null;
+  if(S.installation){
+    const {data:st}=await sb.from("mv_extension_status").select("running,is_demo,expiry_minutes,current_symbol,balance,metadata,updated_at").eq("install_id",S.installation.install_id).maybeSingle();
+    if(st)S.status=st;
+  }
+  return S.installation;
 }
 async function sendCommand(type,extra={}){
-  if(!S.installation)return;return sb.from("mv_commands").insert({user_id:S.session.user.id,install_id:S.installation.install_id,command_type:type,...extra});
+  const install=await ensureActiveInstallation();
+  if(!install)return {data:null,error:new Error("Agent não vinculado.")};
+  return sb.from("mv_commands")
+    .insert({user_id:S.session.user.id,install_id:install.install_id,command_type:type,...extra})
+    .select("id,status,created_at")
+    .single();
 }
+async function hasOpenDemoTrade(){
+  if(openTradeInfo())return true;
+  if(!S.installation)return false;
+  const {data}=await sb.from("lab_demo_actions")
+    .select("id")
+    .eq("install_id",S.installation.install_id)
+    .is("settled_at",null)
+    .limit(1);
+  return !!data?.length;
+}
+async function manualDemoTrade(direction){
+  await ensureActiveInstallation();
+  if(!S.installation){toast("Agent não disponível","Aguarde o vínculo carregar.","error");return}
+  await healthRefresh(false);
+  if(!S.status?.running){toast("Arme o Agent","O teste manual só é liberado com o Agent ARMADO.","error");return}
+  if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5){toast("Proteção ativa","Conta DEMO + 5 minutos precisam estar confirmados.","error");return}
+  if(await hasOpenDemoTrade()){toast("Operação em andamento","Aguarde a operação DEMO atual encerrar.","warn");return}
+  const symbol=$("agentAssetSymbol")?.value||"";
+  if(!symbol){toast("Escolha um ativo","Selecione o ativo antes do teste.","error");return}
+  const label=direction==="BUY"?"COMPRA":"VENDA";
+  if(!window.confirm("Executar exatamente 1 "+label+" DEMO em "+symbol+" com 5 minutos?\n\nIsso não ativa o modo operar."))return;
+  const {error}=await sendCommand("PREPARE_DEMO_TRADE",{symbol,direction,expiry_seconds:300,payload:{source:"manual_shell_test",manual:true,test_only:true}});
+  if(error){toast("Falha no teste DEMO",error.message||String(error),"error");return}
+  toast("1 operação DEMO enviada",symbol+" · "+label+" · 5 min","success");
+  pushActivity("decision","Teste DEMO enviado",symbol+" · "+label,"ok");
+}
+async function startOperating(){
+  await ensureActiveInstallation();
+  if(!S.installation){toast("Agent não vinculado","Aguarde o Agent aparecer como conectado.","error");return}
+  const {error}=await sb.from("mv_settings").update({operating_enabled:true,operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id);
+  if(error){toast("Não foi possível ativar",error.message,"error");return}
+  S.settings.operating_enabled=true;S.settings.operating_mode="SIMULATION";
+  sessionStorage.removeItem("mv_demo_auto_session");
+  if(localStorage.getItem("mv_running")!=="1")await startCentral(false);
+  pushActivity("decision","Modo Operar ativado","SIMULAÇÃO: decisões reais, nenhuma ordem enviada.","ok");
+  toast("Modo Operar · SIMULAÇÃO","O cérebro decide e registra o que faria, sem clicar Comprar/Vender.","success");
+  renderOperatingMode();renderControlState();
+}
+async function stopOperating(){
+  sessionStorage.removeItem("mv_demo_auto_session");S.operateConfirmUntil=0;
+  const {error}=await sb.from("mv_settings").update({operating_enabled:false,operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id);
+  if(error){toast("Não foi possível pausar",error.message,"error");return}
+  S.settings.operating_enabled=false;S.settings.operating_mode="SIMULATION";
+  pushActivity("decision","Modo Operar pausado","Scanner pode continuar, mas nenhuma decisão operacional será executada.","warn");
+  toast("Modo Operar pausado","Nenhuma operação automática DEMO será enviada.","warn");
+  renderOperatingMode();renderControlState();
+}
+async function toggleDemoAuto(){
+  if(sessionStorage.getItem("mv_demo_auto_session")==="1"){
+    sessionStorage.removeItem("mv_demo_auto_session");S.operateConfirmUntil=0;
+    await sb.from("mv_settings").update({operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id);
+    S.settings.operating_mode="SIMULATION";
+    toast("DEMO automático bloqueado","O Modo Operar voltou para SIMULAÇÃO.","warn");
+    renderOperatingMode();return;
+  }
+  if(!S.settings?.operating_enabled){toast("Ative o Modo Operar","Primeiro ative a simulação.","error");return}
+  await healthRefresh(false);
+  if(!agentOnline()||!S.status?.running||!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5){
+    toast("Proteção ativa","Para liberar DEMO automático: Agent ONLINE + ARMADO + Conta DEMO + 5 min.","error");return;
+  }
+  if(Date.now()>S.operateConfirmUntil){
+    S.operateConfirmUntil=Date.now()+7000;
+    toast("Confirmação necessária","Clique novamente em “CONFIRMAR DEMO AUTO” em até 7 segundos.","warn");
+    renderOperatingMode();return;
+  }
+  sessionStorage.setItem("mv_demo_auto_session","1");S.operateConfirmUntil=0;
+  await sb.from("mv_settings").update({operating_mode:"DEMO_AUTO",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id);
+  S.settings.operating_mode="DEMO_AUTO";
+  toast("DEMO automático liberado nesta sessão","As proteções de risco, conta DEMO, 5 min e operação única continuam obrigatórias.","success");
+  renderOperatingMode();
+}
+function renderOperatingMode(){
+  const pill=$("operateModePill");if(!pill)return;
+  const enabled=!!S.settings?.operating_enabled,mode=effectiveOperatingMode(),demoAuto=mode==="DEMO_AUTO";
+  pill.textContent=enabled?(demoAuto?"DEMO AUTO · ATIVO":"SIMULAÇÃO · ATIVA"):"PARADO";
+  pill.className="pill "+(enabled?"ok":"");
+  if($("startOperate"))$("startOperate").disabled=enabled;
+  if($("stopOperate"))$("stopOperate").disabled=!enabled;
+  const unlock=$("unlockDemoAuto");
+  if(unlock){
+    if(demoAuto)unlock.textContent="Voltar para SIMULAÇÃO";
+    else if(Date.now()<S.operateConfirmUntil)unlock.textContent="CONFIRMAR DEMO AUTO";
+    else unlock.textContent="Desbloquear DEMO automático";
+    unlock.disabled=!enabled;
+  }
+  if($("operateState"))$("operateState").textContent=enabled?"ATIVO":"PARADO";
+  if($("executeModeState"))$("executeModeState").textContent=demoAuto?"DEMO AUTOMÁTICO":"SIMULAÇÃO";
+  const open=openTradeInfo();
+  if($("openTradeState"))$("openTradeState").textContent=open?(String(open.symbol||"operação")+" · "+String(open.direction||"")):"nenhuma";
+  const d=S.decisions?.[0];
+  if($("lastDecisionAt"))$("lastDecisionAt").textContent=d?.created_at?humanAge(Date.now()-new Date(d.created_at).getTime()):"—";
+  const box=$("operateDecision");
+  if(!box)return;
+  if(!d){box.innerHTML='<div class="operate-empty"><b>Nenhuma decisão ainda</b><small>Ative o Modo Operar. O próximo scan registrará o que o cérebro faria.</small></div>';return}
+  const yes=d.decision==="WOULD_TRADE"||d.decision==="EXECUTE_DEMO"||d.decision==="EXECUTED_DEMO";
+  const label=d.decision==="EXECUTED_DEMO"?"DEMO EXECUTADA":d.decision==="EXECUTION_FAILED"?"EXECUÇÃO BLOQUEADA":yes?"EU OPERARIA":"NÃO OPERARIA";
+  const reason=d.block_reason?String(d.block_reason).replaceAll("_"," "):"Critérios atendidos";
+  box.innerHTML='<div class="operate-decision-top"><span class="operate-verdict '+(yes?"yes":"no")+'">'+esc(label)+'</span><span>'+esc(d.mode||"SIMULATION")+'</span></div>'+
+    '<strong>'+esc(d.symbol)+' · '+esc(d.direction)+'</strong>'+
+    '<div class="operate-decision-meta"><span>Prob. '+pct(Number(d.probability||0))+'</span><span>Margem '+esc(d.margin??"—")+'</span><span>'+esc(d.model_key||"—")+'</span><span>'+esc(d.regime||"—")+'</span></div>'+
+    '<small>'+esc(reason)+'</small>';
+}
+
 function pushActivity(type,title,detail,state="ok"){
   S.activity.unshift({type,title,detail,state,at:Date.now()});
   S.activity=S.activity.slice(0,8);
@@ -555,6 +821,10 @@ function renderControlState(){
   if($("disarmAgent"))$("disarmAgent").disabled=!armed;
   if($("agentExecutionState"))$("agentExecutionState").textContent=armed?"ARMADO":"PARADO";
   if($("switchAgentAsset"))$("switchAgentAsset").disabled=armed||!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5;
+  const manualReady=armed&&!!S.status?.is_demo&&Number(S.status?.expiry_minutes||0)===5&&!openTradeInfo();
+  if($("testBuyDemo"))$("testBuyDemo").disabled=!manualReady;
+  if($("testSellDemo"))$("testSellDemo").disabled=!manualReady;
+  renderOperatingMode();
   $("lastScan").textContent=S.lastScanAt?humanAge(Date.now()-S.lastScanAt):"ainda não";
   $("nextScan").textContent=running?(S.engineBusy?"agora":countdown((S.nextScanAt||Date.now())-Date.now())):"—";
   $("chartCountdown").textContent=running?(S.engineBusy?"analisando":countdown((S.nextScanAt||Date.now())-Date.now())):"central parada";
@@ -579,13 +849,15 @@ function renderReadiness(){
   const cal=Number(S.status?.metadata?.calibrated||0)===8;
   const demo=!!S.status?.is_demo&&Number(S.status?.expiry_minutes||0)===5;
   const api=!!localStorage.getItem("mv_td_key");
+  const scannerRunning=localStorage.getItem("mv_running")==="1";
+  const operate=!!S.settings?.operating_enabled;
   const items=[
-    ["Ponte local conectada",!!ext,ext?"online":"offline"],
+    ["Agent / ponte local",!!ext,ext?"online":"offline"],
     ["Conta DEMO + 5 min",demo,demo?"protegida":"verificar"],
     ["Calibração Hezilex",cal,cal?"8/8":"incompleta"],
     ["API de mercado",api,api?"configurada":"faltando"],
-    ["Dados de mercado",!!market,market?"atuais":"desatualizados"],
-    ["Motor cloud 24/7",false,"ainda não ativo"]
+    ["Scanner de mercado",scannerRunning,scannerRunning?"ativo":"pausado"],
+    ["Modo Operar",operate,operate?(effectiveOperatingMode()==="DEMO_AUTO"?"demo auto":"simulação"):"pausado"]
   ];
   el.innerHTML='<div class="ready-list">'+items.map(([name,ok,state],i)=>'<div class="ready-row '+(ok?"ok":i===5?"warn":"bad")+'"><i></i><span>'+esc(name)+'</span><b>'+esc(state)+'</b></div>').join("")+'</div>';
 }
@@ -596,6 +868,11 @@ function dir(v){const x=String(v||"").toUpperCase();return'<b class="'+(x==="BUY
 function pct(v){const n=Number(v);return Number.isFinite(n)?(n*100).toFixed(1)+"%":"—"}
 function money(v){const n=Number(v);return Number.isFinite(n)?n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):"R$ —"}
 function esc(v){return String(v??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]))}
+function symbolMatchesPlatform(symbol,current){
+  const a=compact(symbol),b=compact(current);
+  const aliases={"BTCUSD":["BTCUSD","BITCOIN","BTC"],"ETHUSD":["ETHUSD","ETHEREUM","ETH"]};
+  return a===b||(aliases[a]||[]).includes(b);
+}
 function compact(s){return String(s).replace(/[^A-Z0-9]/gi,"").toUpperCase()}
 
 function toast(title,message="",type="success"){
