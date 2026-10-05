@@ -43,24 +43,63 @@ function isoOrNull(value: unknown): string | null {
 function oppositeDirection(direction: string): string {
   return direction === "BUY" ? "SELL" : direction === "SELL" ? "BUY" : "FLAT";
 }
+function commandIdFromEventId(value: unknown): string {
+  const raw = String(value ?? "");
+  return raw.startsWith("agent-demo:") ? raw.slice("agent-demo:".length) : "";
+}
+async function currentOpenDemoTrade(supabase: any, installId: string, statusRow: Record<string, any>) {
+  const incoming = objectOrEmpty(objectOrEmpty(statusRow.metadata).openTrade);
+  const incomingId = String(incoming.id ?? "").trim();
+  if (incomingId) {
+    return {
+      commandId: incomingId,
+      symbol: String(incoming.symbol ?? "").trim(),
+      direction: String(incoming.direction ?? "").trim().toUpperCase(),
+      beforeBalance: finiteNumber(incoming.beforeBalance),
+      openedAt: isoOrNull(incoming.openedAt),
+      expirySeconds: Math.max(1, Math.min(3600, Math.round(finiteNumber(incoming.expirySeconds) ?? 300))),
+      source: "agent_status"
+    };
+  }
+
+  const { data: row } = await supabase
+    .from("lab_demo_actions")
+    .select("client_event_id,symbol,direction,before_balance,opened_at,expires_at,metadata")
+    .eq("install_id", installId)
+    .is("settled_at", null)
+    .order("opened_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!row) return null;
+  const openedAt = isoOrNull(row.opened_at);
+  const expiresAt = isoOrNull(row.expires_at);
+  if (!openedAt || !expiresAt) return null;
+  const expirySeconds = Math.max(1, Math.round((new Date(expiresAt).getTime() - new Date(openedAt).getTime()) / 1000));
+  return {
+    commandId: String(objectOrEmpty(row.metadata).command_id ?? commandIdFromEventId(row.client_event_id)).trim(),
+    symbol: String(row.symbol ?? "").trim(),
+    direction: String(row.direction ?? "").trim().toUpperCase(),
+    beforeBalance: finiteNumber(row.before_balance),
+    openedAt,
+    expirySeconds,
+    source: "server_recovery"
+  };
+}
 async function reconcileDemoTrade(
   supabase: any,
   installation: { install_id: string; user_id: string; platform: string; active: boolean },
   installId: string,
   statusRow: Record<string, any>
 ) {
-  const statusMetadata = objectOrEmpty(statusRow.metadata);
-  const trade = objectOrEmpty(statusMetadata.openTrade);
-  const commandId = String(trade.id ?? "").trim();
-  if (!commandId) return { settled: false, result: null, trade: null };
+  const trade = await currentOpenDemoTrade(supabase, installId, statusRow);
+  if (!trade?.commandId || !trade.openedAt) return { settled: false, result: null, trade: null };
 
+  const commandId = trade.commandId;
   const beforeBalance = finiteNumber(trade.beforeBalance);
   const currentBalance = finiteNumber(statusRow.balance);
-  const openedAt = isoOrNull(trade.openedAt);
-  const expirySecondsRaw = finiteNumber(trade.expirySeconds);
-  const expirySeconds = Math.max(1, Math.min(3600, Math.round(expirySecondsRaw ?? 300)));
-  if (!openedAt) return { settled: false, result: null, trade: null };
-
+  const openedAt = trade.openedAt;
+  const expirySeconds = trade.expirySeconds;
   const openedMs = new Date(openedAt).getTime();
   const expiresMs = openedMs + expirySeconds * 1000;
   const expiresAt = new Date(expiresMs).toISOString();
@@ -75,15 +114,15 @@ async function reconcileDemoTrade(
     .eq("install_id", installId)
     .maybeSingle();
 
-  const symbol = String(trade.symbol ?? command?.symbol ?? statusRow.current_symbol ?? "").trim().slice(0, 32);
-  const direction = String(trade.direction ?? command?.direction ?? "").trim().toUpperCase();
+  const symbol = String(trade.symbol || command?.symbol || statusRow.current_symbol || "").trim().slice(0, 32);
+  const direction = String(trade.direction || command?.direction || "").trim().toUpperCase();
   if (!symbol || !["BUY", "SELL"].includes(direction)) {
     return { settled: false, result: null, trade: null };
   }
 
   const { data: existing } = await supabase
     .from("lab_demo_actions")
-    .select("id,client_event_id,stake,before_balance,after_balance,pnl,result,settled_at,metadata")
+    .select("id,client_event_id,stake,before_balance,after_balance,pnl,result,opened_at,expires_at,settled_at,metadata")
     .eq("client_event_id", clientEventId)
     .maybeSingle();
 
@@ -97,12 +136,12 @@ async function reconcileDemoTrade(
 
   const baseMetadata = {
     ...objectOrEmpty(existing?.metadata),
-    source: "mv_bridge_settlement_v1",
+    source: "mv_bridge_settlement_v2",
     command_id: commandId,
     command_payload: objectOrEmpty(command?.payload),
     expiry_seconds: expirySeconds,
-    entry_balance_observed: currentBalance,
-    settlement_method: "demo_balance_reconciliation"
+    settlement_method: "demo_balance_reconciliation",
+    recovered_from: trade.source
   };
 
   if (!existing) {
@@ -124,18 +163,18 @@ async function reconcileDemoTrade(
     });
     if (openError) throw openError;
   } else if (existing.stake == null && inferredStake !== null && !existing.settled_at) {
-    await supabase
-      .from("lab_demo_actions")
-      .update({
-        stake: inferredStake,
-        metadata: { ...baseMetadata, status: "OPEN" }
-      })
+    await supabase.from("lab_demo_actions")
+      .update({ stake: inferredStake, metadata: { ...baseMetadata, status: "OPEN" } })
       .eq("id", existing.id);
   }
 
   const settlementGraceMs = 20000;
   if (nowMs < expiresMs + settlementGraceMs || beforeBalance === null || currentBalance === null) {
-    return { settled: false, result: null, trade: { commandId, symbol, direction, openedAt, expiresAt } };
+    return {
+      settled: false,
+      result: null,
+      trade: { commandId, symbol, direction, openedAt, expiresAt, beforeBalance }
+    };
   }
 
   const { data: latest } = await supabase
@@ -150,7 +189,11 @@ async function reconcileDemoTrade(
       .select("result,pnl,after_balance,settled_at")
       .eq("id", latest.id)
       .maybeSingle();
-    return { settled: true, result: done?.result ?? null, trade: { commandId, symbol, direction, openedAt, expiresAt } };
+    return {
+      settled: true,
+      result: done?.result ?? null,
+      trade: { commandId, symbol, direction, openedAt, expiresAt, beforeBalance, afterBalance: finiteNumber(done?.after_balance), pnl: finiteNumber(done?.pnl), settledAt: done?.settled_at }
+    };
   }
 
   const pnl = Number((currentBalance - beforeBalance).toFixed(4));
@@ -179,7 +222,7 @@ async function reconcileDemoTrade(
   const commandPayload = objectOrEmpty(command?.payload);
   const source = String(commandPayload.source ?? "");
   const modelKey = String(commandPayload.model ?? "").trim();
-  if (source === "moedaverde_web" && modelKey && command?.created_at) {
+  if (["moedaverde_web", "moedaverde_operate"].includes(source) && modelKey && command?.created_at) {
     const createdMs = new Date(command.created_at).getTime();
     if (Number.isFinite(createdMs)) {
       const lower = new Date(createdMs - 120000).toISOString();
@@ -198,11 +241,7 @@ async function reconcileDemoTrade(
         .maybeSingle();
 
       if (prediction?.client_event_id) {
-        const outcomeDirection = result === "WIN"
-          ? direction
-          : result === "LOSS"
-            ? oppositeDirection(direction)
-            : "FLAT";
+        const outcomeDirection = result === "WIN" ? direction : result === "LOSS" ? oppositeDirection(direction) : "FLAT";
         const outcomeEventId = `agent-outcome:${commandId}:${prediction.client_event_id}`;
         const { error: outcomeError } = await supabase.from("lab_prediction_outcomes").upsert({
           client_event_id: outcomeEventId,
@@ -244,7 +283,11 @@ async function reconcileDemoTrade(
     extension_version: String(statusRow.extension_version ?? "").slice(0, 40)
   });
 
-  return { settled: true, result, trade: { commandId, symbol, direction, openedAt, expiresAt, pnl, beforeBalance, afterBalance: currentBalance, settledAt } };
+  return {
+    settled: true,
+    result,
+    trade: { commandId, symbol, direction, openedAt, expiresAt, pnl, beforeBalance, afterBalance: currentBalance, settledAt }
+  };
 }
 
 Deno.serve(async (req) => {
@@ -333,6 +376,63 @@ Deno.serve(async (req) => {
     await supabase.from("mv_bridge_credentials")
       .update({ last_seen_at: new Date().toISOString() })
       .eq("install_id", installId);
+
+    if (action === "demo_open") {
+      const { data: installation } = await supabase
+        .from("mv_installations")
+        .select("install_id,user_id,platform,active")
+        .eq("install_id", installId)
+        .maybeSingle();
+      if (!installation || installation.active !== true) return json({ error: "installation_not_active" }, 409);
+
+      const { data: liveStatus } = await supabase
+        .from("mv_extension_status")
+        .select("is_demo,expiry_minutes,updated_at")
+        .eq("install_id", installId)
+        .maybeSingle();
+      if (!liveStatus?.is_demo || Number(liveStatus?.expiry_minutes) !== 5) {
+        return json({ error: "demo_5m_not_confirmed" }, 409);
+      }
+
+      const commandId = String(body?.command_id ?? "").trim();
+      const symbol = String(body?.symbol ?? "").trim().slice(0, 32);
+      const direction = String(body?.direction ?? "").trim().toUpperCase();
+      const beforeBalance = finiteNumber(body?.before_balance);
+      const openedAt = isoOrNull(body?.opened_at) ?? new Date().toISOString();
+      const expirySeconds = Math.max(1, Math.min(3600, Math.round(finiteNumber(body?.expiry_seconds) ?? 300)));
+      const expiresAt = new Date(new Date(openedAt).getTime() + expirySeconds * 1000).toISOString();
+      if (!commandId || !symbol || !["BUY", "SELL"].includes(direction) || beforeBalance === null) {
+        return json({ error: "invalid_demo_open_payload" }, 400);
+      }
+
+      const { data: command } = await supabase
+        .from("mv_commands")
+        .select("confidence_score,payload")
+        .eq("id", commandId)
+        .eq("install_id", installId)
+        .maybeSingle();
+
+      const { error: openError } = await supabase.from("lab_demo_actions").upsert({
+        client_event_id: `agent-demo:${commandId}`,
+        install_id: installId,
+        symbol,
+        direction,
+        confidence_score: finiteNumber(command?.confidence_score),
+        before_balance: beforeBalance,
+        opened_at: openedAt,
+        expires_at: expiresAt,
+        metadata: {
+          source: "mv_bridge_demo_open_v1",
+          status: "OPEN",
+          command_id: commandId,
+          command_payload: objectOrEmpty(command?.payload),
+          expiry_seconds: expirySeconds
+        }
+      }, { onConflict: "client_event_id" });
+      if (openError) throw openError;
+
+      return json({ ok: true, recorded: true, expires_at: expiresAt });
+    }
 
     if (action === "telemetry") {
       const { data: installation } = await supabase
@@ -557,7 +657,8 @@ Deno.serve(async (req) => {
         platform: platformKey,
         commands: commands ?? [],
         settings: centralSettings ?? null,
-        calibration: cloudCalibration ?? null
+        calibration: cloudCalibration ?? null,
+        settlement
       });
     }
 
