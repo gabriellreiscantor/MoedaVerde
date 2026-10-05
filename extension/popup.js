@@ -10,7 +10,18 @@ async function init(){
 }
 function bind(){
   $("refreshBtn").onclick=()=>refresh(true);
-  $("syncCloud").onclick=async()=>{busy($("syncCloud"),"Sincronizando…");const r=await chrome.runtime.sendMessage({type:"MV_BRIDGE_SYNC"}).catch(()=>null);done($("syncCloud"),"Sincronizar nuvem");show(r?.ok!==false?"Sincronização concluída.":"Não foi possível sincronizar.",r?.ok!==false?"ok":"bad");await refresh()};
+  $("syncCloud").onclick=async()=>{
+    busy($("syncCloud"),"Verificando…");
+    const r=await chrome.runtime.sendMessage({type:"MV_BRIDGE_SYNC"}).catch(()=>null);
+    done($("syncCloud"),"Sincronizar nuvem");
+    if(!r?.ok){show(r?.error||"Não foi possível falar com a nuvem.","bad")}
+    else if(r?.data?.claimed===false){
+      show("A extensão chegou à nuvem, mas ainda NÃO está vinculada ao seu site.","bad");
+      $("pairPanel").classList.add("needs-link");
+      $("pairPanel").scrollIntoView({behavior:"smooth",block:"center"});
+    }else show("Sincronização concluída e vínculo confirmado.","ok");
+    await refresh();
+  };
   $("arm").onclick=()=>pageAction({type:"START"},"Execução DEMO armada.");
   $("stop").onclick=()=>pageAction({type:"STOP"},"Execução DEMO parada.");
   $("openHezilex").onclick=async()=>{await chrome.runtime.sendMessage({type:"MV_OPEN_HEZILEX"}).catch(()=>null);window.close()};
@@ -80,7 +91,9 @@ async function refresh(manual=false){
   $("pairInstructions").style.display=paired?"none":"block";
   $("pairFields").style.display=paired?"none":"grid";
   $("pairSubtitle").textContent=paired?"Esta extensão já pertence à sua central.":"Faça isso somente uma vez.";
-  $("pairBadge").textContent=paired?"CONECTADA":"1 VEZ";
+  $("pairBadge").textContent=paired?"CONECTADA":"AÇÃO NECESSÁRIA";
+  $("pairPanel").classList.toggle("needs-link",!paired);
+  $("syncCloud").textContent=paired?"Sincronizar nuvem":"Verificar conexão";
 }
 function renderCalibration(states,keys,pageOnline){
   let configured=0,broken=0;
