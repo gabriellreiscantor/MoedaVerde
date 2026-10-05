@@ -69,7 +69,9 @@ function renderTop(active,status){
   if(!pill)return;
   const age=status?.updated_at?Date.now()-new Date(status.updated_at).getTime():Infinity;
   const online=!!active&&age<45000;
-  pill.textContent=online?"EXTENSÃO ONLINE":"EXTENSÃO OFFLINE";
+  const client=String(status?.metadata?.client_type||"extension").toLowerCase();
+  const label=client==="agent"?"AGENT":"EXTENSÃO";
+  pill.textContent=online?(label+" ONLINE"):(label+" OFFLINE");
   pill.className="pill "+(online?"ok":"warn");
 }
 
@@ -85,14 +87,16 @@ function renderInstallations(list,active,status){
     const isActive=!!active&&active.install_id===x.install_id&&x.active;
     const live=isActive&&status?.updated_at&&Date.now()-new Date(status.updated_at).getTime()<45000;
     const seen=x.last_seen_at?ageText(Date.now()-new Date(x.last_seen_at).getTime()):"sem sincronização";
-    const state=isActive?(live?"ATIVA · ONLINE":"ATIVA · AGUARDANDO SYNC"):"INATIVA";
+    const client=String(status?.metadata?.client_type||"extension").toLowerCase();
+    const clientLabel=isActive?(client==="agent"?"AGENT":"EXTENSÃO"):"";
+    const state=isActive?(live?(clientLabel+" · ONLINE"):(clientLabel+" · AGUARDANDO SYNC")):"INATIVA";
     return '<div class="install '+(isActive?"install-active":"install-inactive")+'">'+
       '<div class="install-head"><div><b>'+esc(x.label||"MoedaVerde")+'</b>'+
       '<span class="install-state '+(isActive&&live?"ok":"muted")+'">'+state+'</span></div>'+
       '<button class="install-remove" data-live-remove="'+escAttr(x.install_id)+'">'+
       (confirmId===x.install_id?"Confirmar remoção":"Remover")+'</button></div>'+
       '<small class="install-id">'+esc(x.install_id)+'</small>'+
-      '<small>'+(isActive?"Conexão principal":"Não usada pelo site")+' · '+esc(seen)+'</small>'+
+      '<small>'+(isActive?"Ponte principal do cérebro":"Não usada pelo site")+' · '+esc(seen)+'</small>'+
       (isActive&&status?'<small>'+(status.is_demo?"DEMO":"Conta não confirmada")+' · '+(status.expiry_minutes||"—")+' min · '+esc(status.current_symbol||"sem ativo")+'</small>':"")+
       '</div>';
   }).join("");
