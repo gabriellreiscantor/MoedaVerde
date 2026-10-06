@@ -192,3 +192,25 @@ label{display:grid;gap:6px;color:#9badA2;font-size:11px}.form-card form{margin-t
   .pro-metrics{grid-template-columns:1fr}
   .bank-stats,.brain-risk-grid,.quick-status{grid-template-columns:1fr}
 }
+
+
+/* Desktop download */
+.auth-foot-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.download-link,.sidebar-download{color:var(--green);text-decoration:none;font-weight:700;font-size:8.5px}
+.download-link:hover,.sidebar-download:hover{text-decoration:underline}
+.download-link.disabled,.sidebar-download.disabled,.release-download.disabled{opacity:.45;pointer-events:none}
+.sidebar-download{display:inline-flex;margin-top:10px;padding:8px 10px;border:1px solid rgba(88,239,145,.14);border-radius:9px;background:rgba(88,239,145,.045);text-decoration:none}
+.secondary-card{opacity:.88}
+.release-card{margin-bottom:12px;background:linear-gradient(145deg,rgba(13,25,18,.97),rgba(7,13,9,.95));border-color:rgba(88,239,145,.12)}
+.release-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.release-grid>div{padding:12px;border:1px solid rgba(255,255,255,.045);border-radius:12px;background:rgba(255,255,255,.016);min-width:0}
+.release-grid span{display:block;color:#61736a;font-size:8px;text-transform:uppercase;letter-spacing:.07em}
+.release-grid strong{display:block;margin-top:5px;color:#d9e4dd;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.release-actions{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:12px}
+.release-actions small{color:#61736a;font-size:8.5px;line-height:1.5;max-width:720px}
+.release-download{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;white-space:nowrap}
+@media(max-width:900px){
+  .release-grid{grid-template-columns:1fr 1fr}
+  .release-actions{align-items:stretch;flex-direction:column}
+}
+@media(max-width:620px){.release-grid{grid-template-columns:1fr}}
