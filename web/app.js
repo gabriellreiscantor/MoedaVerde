@@ -1,12 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
 import { CONFIG } from "./config.js";
-import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-0338";
+import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-1520";
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-1508";
+const APP_BUILD="20261006-1520";
 window.__mvModuleReady=true;
 queueMicrotask(()=>{
   const d=document.getElementById("frontendDiag");
@@ -1500,26 +1500,12 @@ function fillChartSymbols(){
 async function drawChart(force=false,healthOnly=false){
   if(!$("page-dashboard")?.classList.contains("active"))return;
   const symbol=$("chartSymbol")?.value;if(!symbol)return;
-  const api=localStorage.getItem("mv_td_key");
   const cached=S.chartCache.get(symbol);
   let raw=null,observedAt=null,source="SNAPSHOT SUPABASE",currentPrice=null,direct=false,fetchedAt=null,errorText="";
 
-  const shouldFetch=!!api&&(force||!cached||Date.now()-cached.at>55000);
-  if(shouldFetch){
-    try{
-      raw=await fetchCandles(api,symbol,220);
-      direct=true;source="TWELVE DATA · LIVE";fetchedAt=raw.meta?.fetchedAt||Date.now();
-      const q=candleQuality(raw);
-      observedAt=q.lastClosedTs||raw.at(-1)?.ts||null;
-      currentPrice=Number(raw.at(-1)?.c);
-      S.chartCache.set(symbol,{at:Date.now(),raw,observedAt,source,currentPrice,direct,fetchedAt});
-    }catch(e){
-      errorText=e?.code==="TD_RATE_LIMIT"?"Feed aguardando próxima janela da Twelve Data.":String(e?.message||e);
-      console.warn("market direct feed",e);
-    }
-  }
-
-  if(!raw&&cached&&Date.now()-cached.at<90000){
+  // The chart is visualization only. It never spends Twelve Data REST credits.
+  // Fresh market requests are owned exclusively by the scanner.
+  if(cached&&Date.now()-cached.at<6*60000){
     ({raw,observedAt,source,currentPrice,direct,fetchedAt}=cached);
   }
 
@@ -1548,16 +1534,14 @@ async function drawChart(force=false,healthOnly=false){
   $("chartPrice").textContent=Number.isFinite(currentPrice)?formatPrice(currentPrice):"—";
   $("chartSignal").textContent=pred?(pred.direction+" · "+pct(Number(pred.calibrated_probability||pred.confidence_score||0))):"—";
   $("chartSignal").className=pred?(pred.direction==="BUY"?"signal-buy":pred.direction==="SELL"?"signal-sell":""):"";
-  if($("chartSource"))$("chartSource").textContent=direct?"Twelve Data · direto":"Snapshot salvo";
+  if($("chartSource"))$("chartSource").textContent=direct?"Twelve Data · scanner":"Snapshot salvo";
   if($("chartClosedAt"))$("chartClosedAt").textContent=quality.lastClosedTs?new Date(quality.lastClosedTs).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
   if($("chartQuality")){$("chartQuality").textContent=quality.count?(quality.score+"%"):"—";$("chartQuality").className=quality.score>=90?"buy":quality.score>=70?"":"sell"}
   const aligned=symbolMatchesPlatform(symbol,S.status?.current_symbol);
   if($("chartSync"))$("chartSync").textContent=aligned?"Ativo alinhado com a Hezilex":"Feed e Hezilex em ativos diferentes";
   if($("chartDataWarning")){
     const gap=quality.missingBars?quality.missingBars+" candle(s) de 1m ausente(s).":"Sequência de 1m sem lacunas detectadas.";
-    const fallback=direct?"Feed consultado diretamente no provedor.":"Exibindo o último snapshot salvo no Supabase.";
-    const feedState=errorText?(" "+errorText):"";
-    $("chartDataWarning").textContent=gap+" "+fallback+feedState+" Não é espelhamento dos candles da Hezilex.";
+    $("chartDataWarning").textContent=gap+" O gráfico reutiliza snapshots do scanner para preservar a cota da Twelve Data. Não é espelhamento dos candles da Hezilex.";
   }
   renderHealth();
 }
@@ -1747,6 +1731,9 @@ async function scan(manual=false){
     for(const symbol of batch){
       try{
         const candles=await withTimeout(fetchCandles(api,symbol),12000,"Feed "+symbol);
+        const cq=candleQuality(candles);
+        const obs=cq.lastClosedTs||candles.at(-1)?.ts||null;
+        S.chartCache.set(symbol,{at:Date.now(),raw:candles,observedAt:obs,source:"TWELVE DATA · SCANNER",currentPrice:Number(candles.at(-1)?.c),direct:true,fetchedAt:candles.meta?.fetchedAt||Date.now()});
         const a=analyze(symbol,candles);
         if(!a.stale){
           const persisted=await withTimeout(persistAnalysis(a),12000,"Registro "+symbol);
@@ -1763,10 +1750,14 @@ async function scan(manual=false){
           pushActivity("market",symbol+" ignorado","Dados antigos para análise.","warn");
         }
       }catch(e){
-        const isLimit=e?.code==="TD_RATE_LIMIT";
-        const msg=isLimit
-          ?"feed aguardando nova janela"
-          :String(e?.message||e);
+        const isMinuteLimit=e?.code==="TD_RATE_LIMIT";
+        const isDailyLimit=e?.code==="TD_DAILY_LIMIT";
+        const isLimit=isMinuteLimit||isDailyLimit;
+        const msg=isDailyLimit
+          ?"cota diária Twelve Data esgotada"
+          :isMinuteLimit
+            ?"limite por minuto Twelve Data"
+            :String(e?.message||e);
         if(isLimit){
           rateLimited=true;
           maxRetryMs=Math.max(maxRetryMs,Number(e?.retryAfterMs||60000));

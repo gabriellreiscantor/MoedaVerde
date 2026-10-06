@@ -29,16 +29,29 @@ function reserveTdRequest(){
   try{localStorage.setItem(TD_BUDGET_KEY,JSON.stringify(times))}catch{}
   return{ok:true,retryMs:0,used:times.length};
 }
-function tdRateError(retryMs=60000){
-  const seconds=Math.max(1,Math.ceil(retryMs/1000));
-  const e=new Error("Feed Twelve Data aguardando nova janela de dados. Nova tentativa automática em até "+seconds+"s.");
-  e.code="TD_RATE_LIMIT";
-  e.retryAfterMs=retryMs;
+function msUntilNextUtcDay(){
+  const now=new Date();
+  const next=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1,0,0,2);
+  return Math.max(60000,next-Date.now());
+}
+function tdRateError(retryMs=60000,providerMessage=""){
+  const raw=String(providerMessage||"");
+  const s=raw.toLowerCase();
+  const daily=s.includes("daily")||s.includes("per day")||s.includes("current day")||s.includes("800");
+  const wait=daily?msUntilNextUtcDay():retryMs;
+  const seconds=Math.max(1,Math.ceil(wait/1000));
+  const e=new Error(daily
+    ?"Cota diária da Twelve Data atingida. O plano Basic volta à meia-noite UTC."
+    :"Limite por minuto da Twelve Data atingido. Nova tentativa automática em até "+seconds+"s.");
+  e.code=daily?"TD_DAILY_LIMIT":"TD_RATE_LIMIT";
+  e.retryAfterMs=wait;
+  e.providerMessage=raw;
+  e.limitScope=daily?"daily":"minute";
   return e;
 }
 function isTdRateLimit(message){
   const s=String(message||"").toLowerCase();
-  return s.includes("api credits")||s.includes("current minute")||s.includes("rate limit")||s.includes("too many requests");
+  return s.includes("api credits")||s.includes("current minute")||s.includes("rate limit")||s.includes("too many requests")||s.includes("daily limit")||s.includes("current day");
 }
 function cloneCachedCandles(entry){
   const now=Date.now();
@@ -90,7 +103,7 @@ export async function fetchCandles(apiKey,symbol,outputsize=220){
       if(isTdRateLimit(j?.message)){
         const fallback=cachedCandles(key,TD_SAFE_FALLBACK_MS);
         if(fallback)return fallback;
-        throw tdRateError(60000);
+        throw tdRateError(60000,j?.message||"");
       }
       throw new Error(j?.message||("Twelve Data "+r.status));
     }
