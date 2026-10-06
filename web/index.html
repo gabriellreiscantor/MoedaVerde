@@ -13,7 +13,7 @@
 <link rel="modulepreload" href="./config.js">
 <link rel="modulepreload" href="./engine.js">
 <link rel="modulepreload" href="https://esm.sh/@supabase/supabase-js@2.95.0?bundle" crossorigin>
-<link rel="stylesheet" href="./styles.css?v=20261006-0203">
+<link rel="stylesheet" href="./styles.css?v=20261006-0248">
 </head>
 <body>
 <div class="ambient ambient-a"></div>
@@ -293,58 +293,143 @@
     </section>
 
     <section id="page-opportunities" class="page">
-      <article class="card full-card"><div class="card-head"><div><div class="section-kicker">SIGNALS</div><h3>Oportunidades recentes</h3><small>Previsões e probabilidade calibrada por modelo.</small></div><button id="refreshOpps" class="btn secondary small-btn">Atualizar</button></div><div id="oppsTable"></div></article>
+      <div class="page-intro terminal-page-intro">
+        <div>
+          <div class="section-kicker">SIGNAL INTELLIGENCE</div>
+          <h2>Oportunidades</h2>
+          <p>Leitura priorizada pelo cérebro: força do sinal, direção, margem e contexto de mercado.</p>
+        </div>
+        <div id="oppsSummary" class="page-summary-strip"></div>
+      </div>
+      <div id="oppsHero" class="opps-hero"></div>
+      <article class="card full-card signal-board">
+        <div class="card-head"><div><div class="section-kicker">LIVE SIGNAL BOARD</div><h3>Radar de oportunidades</h3><small>Os sinais abaixo são análises do scanner; execução continua condicionada ao Modo Operar e às proteções DEMO.</small></div><button type="button" id="refreshOpps" class="btn secondary small-btn">Atualizar</button></div>
+        <div id="oppsTable"></div>
+      </article>
     </section>
 
     <section id="page-models" class="page">
-      <div class="grid2"><article class="card"><div class="section-kicker">MODEL ARENA</div><h3>Champion / Challengers</h3><div id="modelsTable"></div></article><article class="card"><div class="section-kicker">PERFORMANCE</div><h3>Resumo estatístico</h3><div id="modelStats"></div></article></div>
+      <div class="page-intro terminal-page-intro">
+        <div>
+          <div class="section-kicker">MODEL INTELLIGENCE</div>
+          <h2>Aprendizado</h2>
+          <p>Champion, Challengers e evidência acumulada. O foco aqui é qualidade de amostra, não promessa de resultado.</p>
+        </div>
+        <div id="modelPageSummary" class="page-summary-strip"></div>
+      </div>
+      <div id="modelHero" class="model-hero"></div>
+      <div class="learning-grid">
+        <article class="card model-arena-card">
+          <div class="card-head"><div><div class="section-kicker">MODEL ARENA</div><h3>Champion / Challengers</h3><small>Comparação dos modelos ativos e do volume de evidência disponível.</small></div></div>
+          <div id="modelsTable"></div>
+        </article>
+        <article class="card learning-stats-card">
+          <div class="card-head"><div><div class="section-kicker">LEARNING HEALTH</div><h3>Saúde do aprendizado</h3><small>Resumo agregado do laboratório.</small></div></div>
+          <div id="modelStats"></div>
+        </article>
+      </div>
     </section>
 
     <section id="page-journal" class="page">
-      <article class="card full-card"><div class="card-head"><div><div class="section-kicker">AUDIT LOG</div><h3>Operações DEMO</h3></div><button id="refreshJournal" class="btn secondary small-btn">Atualizar</button></div><div id="journalTable"></div></article>
+      <div class="page-intro terminal-page-intro">
+        <div>
+          <div class="section-kicker">DEMO AUDIT TRAIL</div>
+          <h2>Diário</h2>
+          <p>Histórico operacional da conta DEMO, com resultado, origem e evolução do saldo.</p>
+        </div>
+        <div id="journalSummary" class="page-summary-strip"></div>
+      </div>
+      <article class="card full-card journal-card">
+        <div class="card-head"><div><div class="section-kicker">OPERATIONS TIMELINE</div><h3>Operações DEMO</h3><small>Cada registro mostra o que foi executado e como a operação terminou.</small></div><button type="button" id="refreshJournal" class="btn secondary small-btn">Atualizar</button></div>
+        <div id="journalTable"></div>
+      </article>
     </section>
 
     <section id="page-connection" class="page">
-      <div class="grid2">
-        <article class="card form-card">
-          <div class="section-kicker">LOCAL CONNECTION</div>
-          <h3>Vincular ponte local</h3>
-          <p class="muted">Vínculo único entre esta conta e a ponte local do MoedaVerde (Agent ou extensão). Se você reinstalou ou abriu a extensão por outra pasta, ela pode ganhar um novo ID — use os códigos da versão que está aberta agora.</p>
-          <form id="claimForm">
+      <div class="page-intro terminal-page-intro">
+        <div>
+          <div class="section-kicker">LOCAL BRIDGE</div>
+          <h2>Conexão</h2>
+          <p>Estado do Agent local, proteção DEMO, expiração e calibração da Hezilex.</p>
+        </div>
+        <div id="connectionSummary" class="page-summary-strip"></div>
+      </div>
+      <div class="connection-grid">
+        <article class="card form-card connection-pair-card">
+          <div class="card-head"><div><div class="section-kicker">PAIR DEVICE</div><h3>Vincular ponte local</h3><small>Use os códigos exibidos pelo Agent que está aberto neste computador.</small></div></div>
+          <div class="connection-note"><i></i><span>O código de pareamento fica local e é usado apenas para vincular esta instalação.</span></div>
+          <form id="claimForm" class="connection-form">
             <label><span>ID da instalação</span><input id="installId" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
             <label><span>Código de pareamento</span><input id="bridgeToken" type="password" required placeholder="••••••••••••••••"></label>
             <button class="btn primary">Vincular ponte local</button>
           </form>
           <div id="claimMsg" class="msg"></div>
         </article>
-        <article class="card"><div class="section-kicker">EXTENSIONS</div><h3>Instalações</h3><p class="muted">Somente uma ponte Hezilex fica ativa. Agent e extensão usam o mesmo cérebro; conexões antigas podem ser removidas aqui.</p><div id="installations"></div></article>
+        <article class="card connection-devices-card">
+          <div class="card-head"><div><div class="section-kicker">ACTIVE DEVICES</div><h3>Instalações</h3><small>A ponte mais recente e ativa é usada pelo site. Vínculos antigos podem ser removidos.</small></div></div>
+          <div id="installations"></div>
+        </article>
       </div>
     </section>
 
     <section id="page-settings" class="page">
-      <article class="card full-card form-card">
-        <div class="card-head"><div><div class="section-kicker">SYSTEM PARAMETERS</div><h3>Risco e scanner</h3><small>Defina os limites do laboratório e o universo monitorado.</small></div></div>
-        <form id="settingsForm" class="settings">
-          <label class="full"><span>API Twelve Data</span><input id="tdKey" type="password" placeholder="Chave privada neste navegador"></label>
-          <label><span>Meta diária</span><input id="daily_target" type="number" min="1"></label>
-          <label><span>Stop diário</span><input id="daily_stop" type="number" min="1"></label>
-          <label><span>Probabilidade mínima</span><input id="min_probability" type="number" min=".5" max=".99" step=".01"></label>
-          <label><span>Margem mínima</span><input id="min_margin" type="number" min="0" step="1"></label>
-          <label><span>Loss seguidos</span><input id="max_consecutive_losses" type="number" min="1"></label>
-          <label><span>Trades/dia</span><input id="max_trades_per_day" type="number" min="1"></label>
-          <label><span>Scan (s)</span><input id="scan_interval_seconds" type="number" min="60"></label>
-          <label><span>Ativos/rodada</span><input id="assets_per_round" type="number" min="1" max="8"></label>
-          <label class="full"><span>Ativos monitorados</span><textarea id="symbols" rows="8"></textarea></label>
+      <div class="page-intro terminal-page-intro">
+        <div>
+          <div class="section-kicker">SYSTEM PARAMETERS</div>
+          <h2>Configurações</h2>
+          <p>Parâmetros do laboratório separados por função: feed, risco, decisão, scanner e universo monitorado.</p>
+        </div>
+        <div id="settingsOverview" class="page-summary-strip"></div>
+      </div>
+      <form id="settingsForm" class="settings-pro">
+        <section class="settings-panel settings-feed">
+          <div class="settings-panel-head"><span class="settings-index">01</span><div><h3>Feed de mercado</h3><p>Fonte usada pelo cérebro para construir os candles analíticos.</p></div></div>
+          <label class="settings-field full"><span>API Twelve Data</span><input id="tdKey" type="password" placeholder="Chave privada neste navegador"><small>Armazenada apenas neste navegador.</small></label>
+        </section>
+
+        <section class="settings-panel">
+          <div class="settings-panel-head"><span class="settings-index">02</span><div><h3>Proteção de risco</h3><p>Limites diários que bloqueiam novas entradas quando atingidos.</p></div></div>
+          <div class="settings-grid">
+            <label class="settings-field"><span>Meta diária</span><input id="daily_target" type="number" min="1"><small>Encerra novas entradas ao atingir a meta.</small></label>
+            <label class="settings-field"><span>Stop diário</span><input id="daily_stop" type="number" min="1"><small>Bloqueia novas entradas após a perda limite.</small></label>
+            <label class="settings-field"><span>Loss consecutivos</span><input id="max_consecutive_losses" type="number" min="1"><small>Máximo de perdas seguidas.</small></label>
+            <label class="settings-field"><span>Trades por dia</span><input id="max_trades_per_day" type="number" min="1"><small>Limite operacional diário.</small></label>
+          </div>
+        </section>
+
+        <section class="settings-panel">
+          <div class="settings-panel-head"><span class="settings-index">03</span><div><h3>Filtro do cérebro</h3><p>Exigência mínima para um sinal ser considerado elegível.</p></div></div>
+          <div class="settings-grid">
+            <label class="settings-field"><span>Probabilidade mínima</span><input id="min_probability" type="number" min=".5" max=".99" step=".01"><small>Ex.: 0,62 = 62%.</small></label>
+            <label class="settings-field"><span>Margem mínima</span><input id="min_margin" type="number" min="0" step="1"><small>Diferença mínima entre os lados do sinal.</small></label>
+          </div>
+        </section>
+
+        <section class="settings-panel">
+          <div class="settings-panel-head"><span class="settings-index">04</span><div><h3>Scanner</h3><p>Cadência e quantidade de ativos analisados por rodada.</p></div></div>
+          <div class="settings-grid">
+            <label class="settings-field"><span>Intervalo entre scans</span><input id="scan_interval_seconds" type="number" min="60"><small>Mínimo de 60 segundos.</small></label>
+            <label class="settings-field"><span>Ativos por rodada</span><input id="assets_per_round" type="number" min="1" max="8"><small>Entre 1 e 8 ativos.</small></label>
+          </div>
+        </section>
+
+        <section class="settings-panel settings-universe">
+          <div class="settings-panel-head"><span class="settings-index">05</span><div><h3>Universo monitorado</h3><p>Ativos que o scanner pode analisar e ranquear.</p></div></div>
+          <label class="settings-field full"><span>Ativos monitorados</span><textarea id="symbols" rows="8"></textarea><small>Um ativo por linha. Ex.: BTC/USD, ETH/USD, EUR/USD.</small></label>
+        </section>
+
+        <div class="settings-savebar">
+          <div><b>Alterações controladas</b><small>Salvar parâmetros não libera execução automática. O DEMO AUTO continua exigindo confirmação separada.</small></div>
           <button class="btn primary save-btn">Salvar configurações</button>
-        </form>
+        </div>
         <div id="settingsMsg" class="msg"></div>
-      </article>
+      </form>
     </section>
   </main>
 </div>
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261006-0203"></script>
+<script type="module" src="./app.js?v=20261006-0248"></script>
 </body>
 </html>

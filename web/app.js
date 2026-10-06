@@ -264,6 +264,7 @@ function renderLiveState(){
   renderControlState();
   renderActivity();
   renderReadiness();
+  if($("page-connection")?.classList.contains("active"))renderInstallations();
 }
 async function healthRefresh(forceChart=false){
   if(!S.session||document.hidden)return;
@@ -354,8 +355,18 @@ async function freshUserAccessToken(){
   return session.access_token;
 }
 function fillSettings(){
-  const x=S.settings||defaults();["daily_target","daily_stop","min_probability","min_margin","max_consecutive_losses","max_trades_per_day","scan_interval_seconds","assets_per_round"].forEach(k=>$(k).value=x[k]??"");
-  $("symbols").value=(x.symbols||[]).join("\n");$("tdKey").value=localStorage.getItem("mv_td_key")||"";
+  const x=S.settings||defaults();
+  ["daily_target","daily_stop","min_probability","min_margin","max_consecutive_losses","max_trades_per_day","scan_interval_seconds","assets_per_round"].forEach(k=>{if($(k))$(k).value=x[k]??""});
+  if($("symbols"))$("symbols").value=(x.symbols||[]).join("\n");
+  if($("tdKey"))$("tdKey").value=localStorage.getItem("mv_td_key")||"";
+  if($("settingsOverview")){
+    const api=!!localStorage.getItem("mv_td_key");
+    $("settingsOverview").innerHTML=
+      '<div><span>Feed</span><b class="'+(api?"buy":"sell")+'">'+(api?"CONFIGURADO":"SEM CHAVE")+'</b></div>'+
+      '<div><span>Ativos</span><b>'+((x.symbols||[]).length)+'</b></div>'+
+      '<div><span>Filtro mínimo</span><b>'+pct(Number(x.min_probability||0))+'</b></div>'+
+      '<div><span>Scan</span><b>'+Number(x.scan_interval_seconds||0)+'s</b></div>';
+  }
 }
 async function saveSettings(e){
   e.preventDefault();const uid=S.session.user.id;
@@ -396,22 +407,39 @@ async function claimExtension(e){
 }
 function renderInstallations(){
   const el=$("installations"),rows=S.installations||[];
-  if(!rows.length){el.innerHTML='<div class="empty">Nenhuma extensão vinculada.</div>';return}
   const cal=S.calibrations.find(x=>x.platform_key==="hezilex"&&x.page_key==="traderoom");
-  const count=cal?Number(cal.metadata?.selector_count||0):0;
-  const cloud=cal?`Calibração cloud r${cal.revision} · ${count}/8`:"Calibração cloud aguardando primeira sincronização";
+  const count=cal?Number(cal.metadata?.selector_count||S.status?.metadata?.calibrated||0):Number(S.status?.metadata?.calibrated||0);
+  const liveAge=S.status?.updated_at?Date.now()-new Date(S.status.updated_at).getTime():Infinity;
+  const online=liveAge<60000;
+  const demo=!!S.status?.is_demo;
+  const five=Number(S.status?.expiry_minutes||0)===5;
+
+  if($("connectionSummary")){
+    $("connectionSummary").innerHTML=
+      '<div><span>Agent</span><b class="'+(online?"buy":"sell")+'">'+(online?"ONLINE":"OFFLINE")+'</b></div>'+
+      '<div><span>Conta</span><b class="'+(demo?"buy":"sell")+'">'+(demo?"DEMO":"VERIFICAR")+'</b></div>'+
+      '<div><span>Expiração</span><b class="'+(five?"buy":"sell")+'">'+(five?"5 MIN":"—")+'</b></div>'+
+      '<div><span>Calibração</span><b class="'+(count===8?"buy":"")+'">'+count+'/8</b></div>';
+  }
+
+  if(!el)return;
+  if(!rows.length){el.innerHTML='<div class="empty">Nenhuma ponte local vinculada.</div>';return}
+
   el.innerHTML=rows.map(x=>{
     const active=!!x.active&&S.installation?.install_id===x.install_id;
     const last=x.last_seen_at?humanAge(Date.now()-new Date(x.last_seen_at).getTime()):"sem atividade recente";
-    return `<div class="install ${active?"install-active":"install-inactive"}">
-      <div class="install-head">
-        <div><b>${esc(x.label||"MoedaVerde")}</b><span class="install-state ${active?"ok":"muted"}">${active?"ATIVA":"INATIVA"}</span></div>
-        <button class="install-remove" data-remove-install="${esc(x.install_id)}">${S.removeConfirm===x.install_id?"Confirmar remoção":"Remover"}</button>
-      </div>
-      <small class="install-id">${esc(x.install_id)}</small>
-      <small>${active?"Sincronização principal do site":"Não é usada pelo site"} · ${esc(last)}</small>
-      <small>${esc(cloud)}</small>
-    </div>`;
+    const platform=String(x.platform||"hezilex").toUpperCase();
+    return '<div class="install install-pro '+(active?"install-active":"install-inactive")+'">'+
+      '<div class="install-pro-top">'+
+        '<div class="install-device-icon"><span></span></div>'+
+        '<div class="install-pro-title"><div><b>'+esc(x.label||"MoedaVerde Local")+'</b><span class="install-state '+(active?"ok":"muted")+'">'+(active?"PRINCIPAL":"INATIVA")+'</span></div><small>'+esc(platform)+' · '+esc(last)+'</small></div>'+
+        '<button type="button" class="install-remove" data-remove-install="'+esc(x.install_id)+'">'+(S.removeConfirm===x.install_id?"Confirmar remoção":"Remover")+'</button>'+
+      '</div>'+
+      '<div class="install-pro-meta">'+
+        '<div><span>ID</span><code>'+esc(x.install_id)+'</code></div>'+
+        '<div><span>Calibração cloud</span><b>'+(cal?("r"+cal.revision+" · "+count+"/8"):"aguardando")+'</b></div>'+
+      '</div>'+
+    '</div>';
   }).join("");
 }
 async function handleInstallationAction(e){
@@ -519,28 +547,206 @@ function signedPct(v){
   const n=Number(v);if(!Number.isFinite(n))return"—";
   return(n>0?"+":n<0?"-":"")+(Math.abs(n)*100).toFixed(2)+"%";
 }
+function opportunityRows(){
+  return S.ranking.length
+    ? S.ranking
+    : S.predictions.slice(0,30).map(p=>({
+        symbol:p.symbol,
+        direction:p.direction,
+        prob:Number(p.calibrated_probability||p.confidence_score||0),
+        margin:Math.round(Math.abs(Number(p.buy_score||50)-Number(p.sell_score||50))),
+        regime:p.regime,
+        model:p.model_key
+      }));
+}
+function signalQuality(r){
+  const prob=Number(r.prob||0),margin=Number(r.margin||0);
+  const minP=Number(S.settings?.min_probability||.62),minM=Number(S.settings?.min_margin||12);
+  const qualified=prob>=minP&&margin>=minM;
+  const strong=prob>=Math.max(minP,.68)&&margin>=Math.max(minM,18);
+  return {qualified,strong,label:strong?"FORTE":qualified?"QUALIFICADA":"OBSERVAÇÃO"};
+}
+function signalCard(r,index=0,compactMode=false){
+  const q=signalQuality(r),direction=String(r.direction||"—").toUpperCase();
+  const dClass=direction==="BUY"?"buy":direction==="SELL"?"sell":"hold";
+  const arrow=direction==="BUY"?"↗":direction==="SELL"?"↘":"→";
+  const prob=Math.max(0,Math.min(100,Number(r.prob||0)*100));
+  const model=String(r.model||"—").replaceAll("_"," ");
+  return '<div class="signal-card '+(compactMode?"compact":"")+'">'+
+    '<div class="signal-rank">'+String(index+1).padStart(2,"0")+'</div>'+
+    '<div class="signal-main">'+
+      '<div class="signal-title"><strong>'+esc(r.symbol||"—")+'</strong><span class="signal-direction '+dClass+'">'+arrow+' '+esc(direction)+'</span></div>'+
+      '<div class="signal-sub"><span>'+esc(r.regime||"—")+'</span><i></i><span>'+esc(model)+'</span></div>'+
+      '<div class="signal-prob"><div><span>Convicção</span><b>'+prob.toFixed(1)+'%</b></div><div class="signal-prob-track"><i style="width:'+prob.toFixed(1)+'%"></i></div></div>'+
+    '</div>'+
+    '<div class="signal-side"><span class="signal-grade '+(q.strong?"strong":q.qualified?"qualified":"watch")+'">'+q.label+'</span><small>Margem</small><b>'+esc(r.margin??"—")+'</b></div>'+
+  '</div>';
+}
 function renderPredictions(){
-  const rows=S.ranking.length?S.ranking:S.predictions.slice(0,20).map(p=>({symbol:p.symbol,direction:p.direction,prob:Number(p.calibrated_probability||p.confidence_score||0),margin:Math.round(Math.abs(Number(p.buy_score||50)-Number(p.sell_score||50))),regime:p.regime,model:p.model_key}));
-  const html=table(rows.slice(0,20),["Ativo","Direção","Prob.","Margem","Regime","Modelo"],r=>[r.symbol,dir(r.direction),pct(r.prob),r.margin??"—",r.regime||"—",r.model||"—"]);
-  $("oppsTable").innerHTML=html;$("topOpps").innerHTML=table(rows.slice(0,5),["Ativo","Sinal","Prob.","Regime"],r=>[r.symbol,dir(r.direction),pct(r.prob),r.regime||"—"]);
+  const rows=opportunityRows();
+
+  if($("topOpps")){
+    $("topOpps").innerHTML=rows.length
+      ? '<div class="dashboard-signal-list">'+rows.slice(0,5).map((r,i)=>signalCard(r,i,true)).join("")+'</div>'
+      : '<div class="empty">O scanner ainda não gerou oportunidades.</div>';
+  }
+
+  if($("oppsSummary")){
+    const qualified=rows.filter(r=>signalQuality(r).qualified).length;
+    const buys=rows.filter(r=>String(r.direction).toUpperCase()==="BUY").length;
+    const sells=rows.filter(r=>String(r.direction).toUpperCase()==="SELL").length;
+    const best=rows[0];
+    $("oppsSummary").innerHTML=
+      '<div><span>Sinais</span><b>'+rows.length+'</b></div>'+
+      '<div><span>Qualificados</span><b class="'+(qualified?"buy":"")+'">'+qualified+'</b></div>'+
+      '<div><span>BUY / SELL</span><b>'+buys+' / '+sells+'</b></div>'+
+      '<div><span>Melhor convicção</span><b>'+(best?pct(best.prob):"—")+'</b></div>';
+  }
+
+  if($("oppsHero")){
+    if(!rows.length){
+      $("oppsHero").innerHTML='';
+    }else{
+      const r=rows[0],q=signalQuality(r),direction=String(r.direction||"—").toUpperCase();
+      const dClass=direction==="BUY"?"buy":direction==="SELL"?"sell":"hold";
+      const arrow=direction==="BUY"?"↗":direction==="SELL"?"↘":"→";
+      const prob=Math.max(0,Math.min(100,Number(r.prob||0)*100));
+      $("oppsHero").innerHTML='<article class="opportunity-hero-card">'+
+        '<div class="opportunity-hero-kicker"><span><i></i> #1 NO RANKING ATUAL</span><b class="'+(q.qualified?"buy":"")+'">'+q.label+'</b></div>'+
+        '<div class="opportunity-hero-main"><div><small>Ativo selecionado pelo scanner</small><strong>'+esc(r.symbol||"—")+'</strong></div><span class="opportunity-hero-direction '+dClass+'">'+arrow+' '+esc(direction)+'</span></div>'+
+        '<div class="opportunity-hero-metrics">'+
+          '<div><span>Probabilidade</span><b>'+prob.toFixed(1)+'%</b></div>'+
+          '<div><span>Margem</span><b>'+esc(r.margin??"—")+'</b></div>'+
+          '<div><span>Regime</span><b>'+esc(r.regime||"—")+'</b></div>'+
+          '<div><span>Modelo</span><b>'+esc(String(r.model||"—").replaceAll("_"," "))+'</b></div>'+
+        '</div>'+
+        '<div class="opportunity-hero-bar"><i style="width:'+prob.toFixed(1)+'%"></i></div>'+
+      '</article>';
+    }
+  }
+
+  if($("oppsTable")){
+    $("oppsTable").innerHTML=rows.length
+      ? '<div class="signal-board-list">'+rows.slice(0,24).map((r,i)=>signalCard(r,i,false)).join("")+'</div>'
+      : '<div class="empty">Sem sinais ainda. O próximo scan vai preencher este radar.</div>';
+  }
 }
 function renderModels(){
   const stats=modelStats();
-  const rows=(S.models.length?S.models:[{model_key:"trend_momentum",name:"Trend Momentum",slot:"champion"},{model_key:"mean_reversion",name:"Mean Reversion",slot:"challenger"},{model_key:"breakout",name:"Breakout",slot:"challenger"},{model_key:"ensemble",name:"Ensemble",slot:"challenger"}]).map(m=>({...m,...(stats[m.model_key]||{})}));
-  $("modelsTable").innerHTML=table(rows,["Modelo","Slot","n","Acerto"],r=>[r.name||r.model_key,r.slot,r.n||0,r.n?pct(r.acc):"—"]);
-  $("modelSummary").innerHTML=rows.map(r=>`<div class="model"><div><b>${esc(r.name||r.model_key)}</b><small>${r.n||0} resultados</small></div><div><span class="tag">${esc(r.slot)}</span><div class="score">${r.n?pct(r.acc):"—"}</div></div></div>`).join("");
-  const total=Object.values(stats).reduce((a,x)=>a+x.n,0),wins=Object.values(stats).reduce((a,x)=>a+x.w,0);$("modelStats").innerHTML=`<p><strong>${total}</strong> resultados avaliados</p><p>Acerto agregado: <strong>${total?pct(wins/total):"—"}</strong></p><p class="muted">Acurácia histórica não é garantia de resultado futuro.</p>`;
+  const base=S.models.length?S.models:[
+    {model_key:"trend_momentum",name:"Trend Momentum",slot:"champion"},
+    {model_key:"mean_reversion",name:"Mean Reversion",slot:"challenger"},
+    {model_key:"breakout",name:"Breakout",slot:"challenger"},
+    {model_key:"ensemble",name:"Ensemble",slot:"challenger"}
+  ];
+  const rows=base.map(m=>({...m,...(stats[m.model_key]||{})}));
+  const champion=rows.find(r=>String(r.slot).toLowerCase()==="champion")||rows[0];
+  const total=Object.values(stats).reduce((a,x)=>a+x.n,0);
+  const wins=Object.values(stats).reduce((a,x)=>a+x.w,0);
+  const agg=total?wins/total:null;
+
+  if($("modelSummary")){
+    $("modelSummary").innerHTML=rows.map((r,i)=>{
+      const acc=r.n?r.acc:null;
+      return '<div class="model model-dashboard">'+
+        '<div><span class="model-dot '+(String(r.slot).toLowerCase()==="champion"?"champion":"")+'"></span><b>'+esc(r.name||r.model_key)+'</b><small>'+String(r.n||0)+' resultados</small></div>'+
+        '<div><span class="tag">'+esc(r.slot||"—")+'</span><div class="score">'+(acc!=null?pct(acc):"coletando")+'</div></div>'+
+      '</div>';
+    }).join("");
+  }
+
+  if($("modelPageSummary")){
+    $("modelPageSummary").innerHTML=
+      '<div><span>Modelos ativos</span><b>'+rows.length+'</b></div>'+
+      '<div><span>Resultados</span><b>'+total+'</b></div>'+
+      '<div><span>Acerto agregado</span><b>'+(agg==null?"—":pct(agg))+'</b></div>'+
+      '<div><span>Champion</span><b>'+esc(champion?.name||champion?.model_key||"—")+'</b></div>';
+  }
+
+  if($("modelHero")){
+    const n=Number(champion?.n||0),acc=n?Number(champion.acc||0):null;
+    const maturity=n>=100?"AMOSTRA FORTE":n>=30?"AMOSTRA EM FORMAÇÃO":"COLETANDO EVIDÊNCIA";
+    const maturityClass=n>=100?"strong":n>=30?"qualified":"watch";
+    $("modelHero").innerHTML='<article class="model-champion-card">'+
+      '<div class="model-champion-top"><span><i></i> CHAMPION ATUAL</span><b class="signal-grade '+maturityClass+'">'+maturity+'</b></div>'+
+      '<div class="model-champion-main"><div><small>Modelo líder do laboratório</small><strong>'+esc(champion?.name||champion?.model_key||"—")+'</strong></div><div class="model-champion-score"><span>Acerto suavizado</span><b>'+(acc==null?"—":pct(acc))+'</b></div></div>'+
+      '<div class="model-champion-meta"><span>'+n+' resultados observados</span><i></i><span>slot '+esc(champion?.slot||"—")+'</span><i></i><span>versão '+esc(champion?.version||"—")+'</span></div>'+
+    '</article>';
+  }
+
+  if($("modelsTable")){
+    $("modelsTable").innerHTML='<div class="model-card-list">'+rows.map((r,i)=>{
+      const n=Number(r.n||0),acc=n?Number(r.acc||0):null;
+      const sample=Math.min(100,n/100*100);
+      const champ=String(r.slot).toLowerCase()==="champion";
+      return '<div class="model-card '+(champ?"champion":"")+'">'+
+        '<div class="model-card-head"><div><span class="model-card-index">'+String(i+1).padStart(2,"0")+'</span><strong>'+esc(r.name||r.model_key)+'</strong></div><span class="tag">'+esc(r.slot||"—")+'</span></div>'+
+        '<div class="model-card-metrics"><div><span>Resultados</span><b>'+n+'</b></div><div><span>Acerto</span><b>'+(acc==null?"—":pct(acc))+'</b></div></div>'+
+        '<div class="model-sample"><div><span>Força da amostra</span><b>'+Math.round(sample)+'%</b></div><div class="model-sample-track"><i style="width:'+sample.toFixed(1)+'%"></i></div></div>'+
+      '</div>';
+    }).join("")+'</div>';
+  }
+
+  if($("modelStats")){
+    const withData=rows.filter(r=>Number(r.n||0)>0);
+    const leader=withData.slice().sort((a,b)=>Number(b.acc||0)-Number(a.acc||0))[0];
+    $("modelStats").innerHTML='<div class="learning-health">'+
+      '<div class="learning-kpi"><span>Evidência acumulada</span><strong>'+total+'</strong><small>resultados resolvidos no laboratório</small></div>'+
+      '<div class="learning-stat-grid">'+
+        '<div><span>Modelos com dados</span><b>'+withData.length+' / '+rows.length+'</b></div>'+
+        '<div><span>Melhor histórico</span><b>'+esc(leader?.name||leader?.model_key||"—")+'</b></div>'+
+        '<div><span>Acerto agregado</span><b>'+(agg==null?"—":pct(agg))+'</b></div>'+
+        '<div><span>Status</span><b>'+(total>=100?"amadurecendo":total?"coletando":"sem amostra")+'</b></div>'+
+      '</div>'+
+      '<div class="learning-disclaimer"><i></i><p>Acurácia histórica é evidência de laboratório, não garantia de resultado futuro.</p></div>'+
+    '</div>';
+  }
 }
 function modelStats(){const o={};for(const x of S.outcomes){const k=x.model_key;o[k]??={n:0,w:0,acc:0};o[k].n++;if(x.is_correct)o[k].w++}for(const x of Object.values(o))x.acc=(x.w+8)/(x.n+16);return o}
 function renderJournal(){
-  const rows=S.trades.slice(0,60);
-  $("journalTable").innerHTML=table(rows,["Abertura","Ativo","Direção","Stake","Resultado","P/L","Saldo","Origem"],r=>{
-    const result=r.result||"ABERTA";
-    const balance=r.after_balance!=null?(money(r.before_balance)+" → "+money(r.after_balance)):(r.before_balance!=null?money(r.before_balance)+" → aguardando":"—");
+  const rows=S.trades.slice(0,80);
+  const settled=rows.filter(r=>r.settled_at||r.result);
+  const wins=settled.filter(r=>String(r.result).toUpperCase()==="WIN"||Number(r.pnl)>0).length;
+  const losses=settled.filter(r=>String(r.result).toUpperCase()==="LOSS"||Number(r.pnl)<0).length;
+  const draws=Math.max(0,settled.length-wins-losses);
+  const pnl=settled.reduce((a,r)=>a+Number(r.pnl||0),0);
+
+  if($("journalSummary")){
+    $("journalSummary").innerHTML=
+      '<div><span>Operações</span><b>'+rows.length+'</b></div>'+
+      '<div><span>W / L / D</span><b>'+wins+' / '+losses+' / '+draws+'</b></div>'+
+      '<div><span>P/L acumulado</span><b class="'+(pnl>0?"buy":pnl<0?"sell":"")+'">'+moneySigned(pnl)+'</b></div>'+
+      '<div><span>Abertas</span><b>'+rows.filter(r=>!r.settled_at&&!r.result).length+'</b></div>';
+  }
+
+  if(!$("journalTable"))return;
+  if(!rows.length){
+    $("journalTable").innerHTML='<div class="empty">Nenhuma operação DEMO registrada ainda.</div>';
+    return;
+  }
+
+  $("journalTable").innerHTML='<div class="journal-timeline">'+rows.map(r=>{
+    const result=String(r.result||"ABERTA").toUpperCase();
+    const resultClass=result==="WIN"?"win":result==="LOSS"?"loss":result==="DRAW"?"draw":"open";
     const source=String(r.metadata?.command_payload?.source||r.metadata?.source||"DEMO");
     const origin=source.includes("manual")?"TESTE MANUAL":source.includes("operate")?"MODO OPERAR":"DEMO";
-    return [new Date(r.opened_at).toLocaleString("pt-BR"),r.symbol,dir(r.direction),r.stake!=null?money(r.stake):"—",result,moneySigned(r.pnl),balance,origin];
-  });
+    const pnlValue=Number(r.pnl);
+    const balance=r.after_balance!=null
+      ? money(r.before_balance)+" → "+money(r.after_balance)
+      : r.before_balance!=null?money(r.before_balance)+" → aguardando":"—";
+    return '<article class="journal-entry">'+
+      '<div class="journal-rail"><i class="'+resultClass+'"></i></div>'+
+      '<div class="journal-entry-body">'+
+        '<div class="journal-entry-head"><div><span>'+new Date(r.opened_at).toLocaleString("pt-BR")+'</span><strong>'+esc(r.symbol||"—")+' · '+esc(String(r.direction||"—").toUpperCase())+'</strong></div><span class="journal-result '+resultClass+'">'+esc(result)+'</span></div>'+
+        '<div class="journal-entry-grid">'+
+          '<div><span>Stake</span><b>'+(r.stake!=null?money(r.stake):"—")+'</b></div>'+
+          '<div><span>P/L</span><b class="'+(pnlValue>0?"buy":pnlValue<0?"sell":"")+'">'+moneySigned(r.pnl)+'</b></div>'+
+          '<div><span>Saldo</span><b>'+esc(balance)+'</b></div>'+
+          '<div><span>Origem</span><b>'+esc(origin)+'</b></div>'+
+        '</div>'+
+      '</div>'+
+    '</article>';
+  }).join("")+'</div>';
 }
 function fillChartSymbols(){
   const el=$("chartSymbol"),agentEl=$("agentAssetSymbol"),cur=el?.value||"",agentCur=agentEl?.value||"";
