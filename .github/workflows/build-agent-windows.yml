@@ -127,6 +127,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Falha ao publicar pacote no Supabase Storage." }
           }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: MoedaVerde-Windows
           path: dist/MoedaVerde.exe
