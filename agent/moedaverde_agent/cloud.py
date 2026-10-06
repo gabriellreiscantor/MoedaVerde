@@ -77,6 +77,7 @@ class CloudBridge:
         armed: bool,
         available_symbols: list[str],
         open_trade: dict | None = None,
+        kronos_status: dict | None = None,
     ) -> dict[str, Any]:
         data = await self.call(
             "sync",
@@ -106,6 +107,7 @@ class CloudBridge:
                     "calibrated": health.operational_count,
                     "availableSymbols": available_symbols,
                     "openTrade": open_trade,
+                    "kronos": kronos_status or {},
                 },
             },
         )
@@ -119,6 +121,13 @@ class CloudBridge:
 
     async def complete(self, command_id: str, ok: bool, error: str | None = None) -> None:
         await self.call("complete", command_id=command_id, ok=ok, error=error)
+
+    async def kronos_result(self, *, command_id: str, result: dict[str, Any]) -> None:
+        await self.call(
+            "kronos_result",
+            command_id=command_id,
+            result=result,
+        )
 
     async def demo_open(
         self,
