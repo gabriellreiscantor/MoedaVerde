@@ -675,6 +675,22 @@ Deno.serve(async (req) => {
       if (statusError) throw statusError;
 
       const settlement = await reconcileDemoTrade(supabase, installation, installId, statusRow);
+
+      let competition: any = null;
+      try {
+        const { data: competitionData, error: competitionError } = await supabase.rpc(
+          "mv_run_model_competition",
+          { p_user_id: installation.user_id }
+        );
+        if (competitionError) {
+          console.warn("mv_model_competition", competitionError.message);
+        } else {
+          competition = competitionData ?? null;
+        }
+      } catch (competitionError) {
+        console.warn("mv_model_competition", competitionError);
+      }
+
       if (settlement.settled) {
         const cleanedMetadata = {
           ...objectOrEmpty(statusRow.metadata),
@@ -714,7 +730,8 @@ Deno.serve(async (req) => {
         commands: commands ?? [],
         settings: centralSettings ?? null,
         calibration: cloudCalibration ?? null,
-        settlement
+        settlement,
+        competition
       });
     }
 
