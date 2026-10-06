@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from playwright.async_api import Locator, Page
 
@@ -482,6 +484,182 @@ class HezilexAdapter(PlatformAdapter):
             "candidate_count": len(candidates),
             "candidates": candidates,
             "regions": regions,
+        }
+
+    @staticmethod
+    def _safe_network_url(raw: str) -> str:
+        try:
+            parsed = urlsplit(str(raw or ""))
+            if not parsed.scheme or not parsed.netloc:
+                return str(raw or "")[:300]
+            return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"[:500]
+        except Exception:
+            return str(raw or "")[:300]
+
+    @staticmethod
+    def _safe_market_sample(raw: Any, limit: int = 900) -> str:
+        if raw is None:
+            return ""
+        if isinstance(raw, bytes):
+            text = raw.decode("utf-8", errors="ignore")
+        else:
+            text = str(raw)
+        text = " ".join(text.replace("\r", " ").replace("\n", " ").split())
+        text = re.sub(
+            r"(?i)((?:authorization|cookie|password|secret|token|jwt|session|email|user[_-]?id|account[_-]?id)[^:=]{0,16}[:=])[^,} ]+",
+            r"\\1[redacted]",
+            text,
+        )
+        text = re.sub(
+            r"eyJ[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}",
+            "[jwt-redacted]",
+            text,
+        )
+        return text[:limit]
+
+    @staticmethod
+    def _looks_like_market_payload(raw: str) -> bool:
+        text = str(raw or "").lower()
+        if not text:
+            return False
+        keywords = (
+            "candle", "candlestick", "ohlc", "quote", "tick", "price",
+            "open", "high", "low", "close", "bid", "ask", "symbol",
+            "instrument", "asset", "market", "chart", "series",
+        )
+        if any(word in text for word in keywords):
+            return True
+        return len(re.findall(r"-?\\d+(?:\\.\\d+)?", text)) >= 5
+
+    async def probe_market_transport(self, seconds: int = 15) -> dict[str, Any]:
+        """Observe network traffic passively; never clicks or submits an order."""
+        page = await self._page()
+        seconds = max(5, min(int(seconds or 15), 30))
+        current_symbol = await self._current_asset(page)
+
+        websocket_urls: dict[str, str] = {}
+        websocket_samples: list[dict[str, Any]] = []
+        http_candidates: list[dict[str, Any]] = []
+        resource_candidates: list[str] = []
+        counters = {"ws_created": 0, "ws_frames": 0, "responses": 0, "market_samples": 0}
+        pending: set[asyncio.Task] = set()
+
+        try:
+            resources = await page.evaluate(
+                """() => performance.getEntriesByType('resource')
+                  .map(x => String(x.name || ''))
+                  .filter(Boolean)
+                  .slice(-250)"""
+            )
+            for raw_url in resources or []:
+                safe = self._safe_network_url(raw_url)
+                low = safe.lower()
+                if any(k in low for k in ("socket", "quote", "price", "chart", "candle", "market", "trade", "tick")):
+                    if safe and safe not in resource_candidates:
+                        resource_candidates.append(safe)
+                if len(resource_candidates) >= 25:
+                    break
+        except Exception:
+            pass
+
+        session = await page.context.new_cdp_session(page)
+
+        def on_ws_created(params: dict[str, Any]) -> None:
+            counters["ws_created"] += 1
+            request_id = str(params.get("requestId") or "")
+            if request_id:
+                websocket_urls[request_id] = self._safe_network_url(params.get("url") or "")
+
+        def on_ws_frame(params: dict[str, Any]) -> None:
+            counters["ws_frames"] += 1
+            if len(websocket_samples) >= 20:
+                return
+            response = params.get("response") or {}
+            sample = self._safe_market_sample(response.get("payloadData"))
+            if not self._looks_like_market_payload(sample):
+                return
+            request_id = str(params.get("requestId") or "")
+            websocket_samples.append({
+                "url": websocket_urls.get(request_id) or "websocket:unknown",
+                "opcode": response.get("opcode"),
+                "sample": sample,
+            })
+            counters["market_samples"] += 1
+
+        async def collect_response(params: dict[str, Any]) -> None:
+            counters["responses"] += 1
+            if len(http_candidates) >= 20:
+                return
+            response = params.get("response") or {}
+            safe_url = self._safe_network_url(response.get("url") or "")
+            resource_type = str(params.get("type") or "")
+            mime = str(response.get("mimeType") or "")
+            low_url = safe_url.lower()
+            url_hint = any(
+                k in low_url
+                for k in ("quote", "price", "chart", "candle", "market", "trade", "tick", "history", "series")
+            )
+            if resource_type not in {"XHR", "Fetch"} and not url_hint:
+                return
+
+            item: dict[str, Any] = {
+                "url": safe_url,
+                "type": resource_type,
+                "mime": mime[:120],
+                "status": response.get("status"),
+            }
+            request_id = params.get("requestId")
+            if request_id and (url_hint or "json" in mime.lower()):
+                try:
+                    body = await session.send("Network.getResponseBody", {"requestId": request_id})
+                    if not body.get("base64Encoded"):
+                        sample = self._safe_market_sample(body.get("body"))
+                        if self._looks_like_market_payload(sample):
+                            item["sample"] = sample
+                            counters["market_samples"] += 1
+                except Exception:
+                    pass
+            if url_hint or item.get("sample"):
+                http_candidates.append(item)
+
+        def on_response(params: dict[str, Any]) -> None:
+            task = asyncio.create_task(collect_response(params))
+            pending.add(task)
+            task.add_done_callback(lambda done: pending.discard(done))
+
+        session.on("Network.webSocketCreated", on_ws_created)
+        session.on("Network.webSocketFrameReceived", on_ws_frame)
+        session.on("Network.responseReceived", on_response)
+
+        try:
+            await session.send(
+                "Network.enable",
+                {
+                    "maxTotalBufferSize": 5000000,
+                    "maxResourceBufferSize": 1000000,
+                    "maxPostDataSize": 0,
+                },
+            )
+            await asyncio.sleep(seconds)
+            if pending:
+                await asyncio.gather(*list(pending), return_exceptions=True)
+        finally:
+            try:
+                await session.detach()
+            except Exception:
+                pass
+
+        return {
+            "ok": True,
+            "passive": True,
+            "duration_seconds": seconds,
+            "page_url": self._safe_network_url(page.url),
+            "current_symbol": current_symbol,
+            "counters": counters,
+            "websocket_endpoints": list(dict.fromkeys(websocket_urls.values()))[:20],
+            "websocket_samples": websocket_samples[:20],
+            "http_candidates": http_candidates[:20],
+            "resource_candidates": resource_candidates[:25],
         }
 
     async def probe_asset_controls(self) -> dict[str, Any]:
