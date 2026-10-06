@@ -98,6 +98,34 @@ jobs:
           }
           Write-Host "UPDATER SELF-TEST OK"
 
+      - name: Publish stable updater package
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')
+        shell: pwsh
+        run: |
+          $version = python -c "import sys; sys.path.insert(0,'agent'); import moedaverde_agent; print(moedaverde_agent.__version__)"
+          $file = ".\\dist\\MoedaVerde.exe"
+          $sha = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+          $size = (Get-Item $file).Length
+          $objectPath = "stable/MoedaVerde-$version.exe"
+          $publicUrl = "https://orobapuvftxknyxtouks.supabase.co/storage/v1/object/public/mv-agent-releases/$objectPath"
+          $uploadUrl = "https://orobapuvftxknyxtouks.supabase.co/storage/v1/object/mv-agent-releases/$objectPath"
+          Write-Host "RELEASE_VERSION=$version"
+          Write-Host "RELEASE_SHA256=$sha"
+          Write-Host "RELEASE_SIZE=$size"
+          Write-Host "RELEASE_PUBLIC_URL=$publicUrl"
+
+          $exists = $false
+          try {
+            $head = Invoke-WebRequest -Uri $publicUrl -Method Head -UseBasicParsing -TimeoutSec 15
+            if ($head.StatusCode -eq 200) { $exists = $true }
+          } catch {}
+
+          if ($exists) {
+            Write-Host "Release package already exists; skipping upload."
+          } else {
+            curl.exe --fail-with-body --silent --show-error -X POST $uploadUrl -H "apikey: sb_publishable_Z6czo8zBCg5-Dw0lvD1Uvg_UHw5AM0r" -H "Authorization: Bearer sb_publishable_Z6czo8zBCg5-Dw0lvD1Uvg_UHw5AM0r" -H "Content-Type: application/vnd.microsoft.portable-executable" --data-binary "@$file"
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao publicar pacote no Supabase Storage." }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: MoedaVerde-Windows
