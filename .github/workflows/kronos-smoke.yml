@@ -34,6 +34,9 @@ jobs:
           git clone https://github.com/shiyu-coder/Kronos.git /tmp/Kronos
           git -C /tmp/Kronos checkout 67b630e67f6a18c9e9be918d9b4337c960db1e9a
 
+      - name: Compile Kronos service code
+        run: python -m py_compile services/kronos/smoke.py services/kronos/modal_app.py
+
       - name: Run real-candle Kronos smoke
         env:
           KRONOS_UPSTREAM_PATH: /tmp/Kronos

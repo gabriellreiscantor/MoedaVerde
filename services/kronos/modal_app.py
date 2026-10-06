@@ -19,13 +19,16 @@ image = (
     .apt_install("git")
     .pip_install(
         "torch==2.10.0",
+        index_url="https://download.pytorch.org/whl/cpu",
+    )
+    .pip_install(
         "numpy==2.1.3",
         "pandas==2.2.2",
         "einops==0.8.1",
         "huggingface_hub==0.33.1",
         "safetensors==0.6.2",
         "tqdm==4.67.1",
-        "fastapi",
+        "fastapi[standard]",
     )
     .run_commands(
         "git clone https://github.com/shiyu-coder/Kronos.git /opt/kronos",
@@ -47,7 +50,7 @@ def load_predictor():
     tokenizer = KronosTokenizer.from_pretrained("/models/kronos-tokenizer")
     model = Kronos.from_pretrained("/models/kronos-small")
     model.eval()
-    _predictor = KronosPredictor(model, tokenizer, device="cuda:0", max_context=512)
+    _predictor = KronosPredictor(model, tokenizer, device="cpu", max_context=512)
     return _predictor
 
 def infer(payload):
@@ -110,29 +113,44 @@ def infer(payload):
 
 @app.function(
     image=image,
-    gpu="T4",
+    cpu=2.0,
+    memory=4096,
     timeout=90,
     scaledown_window=300,
+    max_containers=4,
     secrets=[modal.Secret.from_name("moedaverde-kronos")],
 )
-@modal.fastapi_endpoint(method="POST")
-async def predict(request):
-    from fastapi import Request
+@modal.asgi_app()
+def web():
+    from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
 
-    if not isinstance(request, Request):
-        return JSONResponse({"error":"INVALID_REQUEST"}, status_code=400)
-    shared = os.environ.get("KRONOS_SHARED_SECRET", "")
-    auth = request.headers.get("authorization", "")
-    if not shared or not hmac.compare_digest(auth, "Bearer " + shared):
-        return JSONResponse({"error":"UNAUTHORIZED"}, status_code=401)
-    try:
-        payload = await request.json()
-        if payload.get("model_key") != "kronos_small_v1":
-            raise ValueError("invalid model")
-        if int(payload.get("timeframe_seconds", 0)) != 60 or int(payload.get("horizon_minutes", 0)) != 5:
-            raise ValueError("invalid horizon")
-        result = infer(payload)
-        return JSONResponse(result)
-    except Exception as exc:
-        return JSONResponse({"error":"INVALID_INPUT","detail":str(exc)[:200]}, status_code=400)
+    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @api.get("/health")
+    async def health():
+        return {
+            "ok": True,
+            "model_key": "kronos_small_v1",
+            "shadow_only": True,
+            "decision_weight": 0,
+            "device": "cpu",
+        }
+
+    @api.post("/predict")
+    async def predict(request: Request):
+        shared = os.environ.get("KRONOS_SHARED_SECRET", "")
+        auth = request.headers.get("authorization", "")
+        if not shared or not hmac.compare_digest(auth, "Bearer " + shared):
+            return JSONResponse({"error":"UNAUTHORIZED"}, status_code=401)
+        try:
+            payload = await request.json()
+            if payload.get("model_key") != "kronos_small_v1":
+                raise ValueError("invalid model")
+            if int(payload.get("timeframe_seconds", 0)) != 60 or int(payload.get("horizon_minutes", 0)) != 5:
+                raise ValueError("invalid horizon")
+            return infer(payload)
+        except Exception as exc:
+            return JSONResponse({"error":"INVALID_INPUT","detail":str(exc)[:200]}, status_code=400)
+
+    return api
