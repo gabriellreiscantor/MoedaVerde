@@ -171,7 +171,7 @@
 
           <div class="market-strip market-strip-pro">
             <div><span>Preço feed</span><strong id="chartPrice">—</strong></div>
-            <div><span>Sinal recente</span><strong id="chartSignal">—</strong></div>
+            <div><span>Decisão Champion</span><strong id="chartSignal">—</strong></div>
             <div><span>Fonte</span><strong id="chartSource">—</strong></div>
             <div><span>Último 1m fechado</span><strong id="chartClosedAt">—</strong></div>
             <div><span>Qualidade</span><strong id="chartQuality">—</strong></div>
@@ -299,6 +299,16 @@
         <article class="card"><div class="card-head"><div><div class="section-kicker">RANKING</div><h3>Melhores oportunidades</h3></div><button class="text-btn" data-go="opportunities">Ver todas <span>↗</span></button></div><div id="topOpps"></div></article>
         <article class="card"><div class="card-head"><div><div class="section-kicker">MODEL LAB</div><h3>Modelos</h3></div><button class="text-btn" data-go="models">Detalhes <span>↗</span></button></div><div id="modelSummary"></div></article>
       </div>
+
+      <article class="card full-card model-live-card">
+        <div class="card-head"><div><div class="section-kicker">MODEL WAR ROOM</div><h3>O que cada modelo está tramando agora</h3><small>Todos opinam. Só o Champion pode transformar a decisão em ordem DEMO.</small></div><span id="modelWarStatus" class="pill">AGUARDANDO</span></div>
+        <div id="modelLiveBoard"></div>
+      </article>
+
+      <article class="card full-card model-tape-card">
+        <div class="card-head"><div><div class="section-kicker">MODEL DECISION TAPE</div><h3>Últimas decisões dos modelos</h3><small>Previsão, qualificação, execução e resultado lado a lado para não misturar opinião com operação.</small></div></div>
+        <div id="modelDecisionTape"></div>
+      </article>
     </section>
 
     <section id="page-opportunities" class="page">
@@ -337,6 +347,15 @@
           <div id="modelStats"></div>
         </article>
       </div>
+
+      <article class="card full-card model-live-card">
+        <div class="card-head"><div><div class="section-kicker">LIVE MODEL INTENT</div><h3>Decisão atual de cada modelo</h3><small>O Champion tem o volante. Challengers e Shadow continuam sendo avaliados sem clicar na Hezilex.</small></div></div>
+        <div id="modelLiveBoardFull"></div>
+      </article>
+      <article class="card full-card model-tape-card">
+        <div class="card-head"><div><div class="section-kicker">AUDIT TRAIL</div><h3>Previsões e resultados recentes</h3><small>WIN/LOSS é resolvido após +5 minutos. Execução DEMO só aparece como SIM quando o Agent confirmou a ordem.</small></div></div>
+        <div id="modelDecisionTapeFull"></div>
+      </article>
       <article class="card full-card learning-symbol-card">
         <div class="card-head">
           <div>
@@ -539,6 +558,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261006-2310"></script>
+<script type="module" src="./app.js?v=20261006-2345"></script>
 </body>
 </html>
