@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-2310";
+const APP_BUILD="20261006-2330";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1858,11 +1858,17 @@ async function scan(manual=false){
         a.livePrice=currentPrice;
         if(!a.stale){
           const persisted=await withTimeout(persistAnalysis(a),12000,"Registro "+symbol);
-          runKronosShadow(a,persisted).catch(e=>{
-            console.warn("Kronos Shadow",e);
-            pushActivity("market","Kronos Shadow indisponível",String(e?.message||e).slice(0,180),"warn");
+          try{
+            const kronosResult=await runKronosModel(a,persisted);
+            if(kronosResult){
+              a.models=[...a.models.filter(m=>modelBaseKey(m.key)!=="kronos_small"),kronosResult];
+              a.best=a.models.reduce((best,m)=>!best||m.confidence>best.confidence?m:best,null);
+            }
+          }catch(e){
+            console.warn("Kronos",e);
+            pushActivity("market","Kronos indisponível",String(e?.message||e).slice(0,180),"warn");
             renderActivity();
-          });
+          }
           await withTimeout(resolveExpired(a),8000,"Resolução "+symbol);
           analyses.push(a);
           pushActivity("market",symbol+" analisado",formatPrice(a.price)+" · "+a.regime,"ok");
@@ -1972,42 +1978,54 @@ async function persistAnalysis(a){
   if(preds.error)throw preds.error;
   return{snapId,predAt,expires};
 }
-function kronosShadowModel(){
-  return S.models.find(m=>String(m.model_key)==="kronos_small_v1"&&String(m.slot).toLowerCase()==="shadow")||null;
+function kronosModel(){
+  return S.models.find(m=>String(m.model_key)==="kronos_small_v1"&&m.enabled!==false)||null;
 }
-function kronosShadowReady(model=kronosShadowModel()){
+function kronosModelReady(model=kronosModel()){
   const p=model?.params||{};
-  return !!model&&p.shadow_only===true&&Number(p.decision_weight||0)===0&&p.endpoint_ready===true;
+  return !!model&&p.endpoint_ready===true;
 }
-async function runKronosShadow(a,persisted){
-  const model=kronosShadowModel();
-  if(!kronosShadowReady(model)||!persisted?.snapId)return;
-  if(S.kronosShadowBusy.has(persisted.snapId))return;
+function kronosShadowModel(){
+  const m=kronosModel();
+  return m&&String(m.slot).toLowerCase()==="shadow"?m:null;
+}
+function kronosShadowReady(){
+  const m=kronosModel();
+  return !!m&&kronosModelReady(m)&&String(m.slot).toLowerCase()==="shadow";
+}
+async function runKronosModel(a,persisted){
+  const model=kronosModel();
+  if(!kronosModelReady(model)||!persisted?.snapId)return null;
+  if(S.kronosShadowBusy.has(persisted.snapId))return null;
   S.kronosShadowBusy.add(persisted.snapId);
   try{
+    const slot=String(model.slot||"shadow").toLowerCase();
+    const operational=slot==="champion";
     const maxContext=Math.max(40,Math.min(512,Number(model.params?.max_context||512)));
     const candles=(a.candles||[])
       .filter(x=>x.closed!==false)
       .slice(-Math.min(220,maxContext))
       .map(x=>({ts:Number(x.ts),open:Number(x.o),high:Number(x.h),low:Number(x.l),close:Number(x.c)}));
-    if(candles.length<40)return;
+    if(candles.length<40)return null;
     const {data,error}=await withTimeout(sb.functions.invoke("mv-kronos-shadow",{body:{
       model_key:"kronos_small_v1",
       symbol:a.symbol,
       timeframe_seconds:60,
       horizon_minutes:5,
       candles
-    }}),30000,"Kronos Shadow");
+    }}),30000,"Kronos");
     if(error)throw error;
     const p=data?.prediction||data;
     const buyProb=Math.max(0,Math.min(1,Number(p?.buy_probability)));
     if(!Number.isFinite(buyProb)||!["BUY","SELL"].includes(String(p?.direction||"").toUpperCase()))throw new Error("Resposta Kronos inválida.");
     const direction=String(p.direction).toUpperCase();
     const confidence=direction==="BUY"?buyProb:1-buyProb;
+    const margin=Math.round(Math.abs(buyProb-.5)*200);
     const meta={
-      source:"kronos_shadow",
-      shadow_only:true,
-      decision_weight:0,
+      source:"kronos",
+      slot,
+      shadow_only:slot==="shadow",
+      decision_weight:operational?1:0,
       model_id:p.model_id||model.params?.model_id||"NeoQuasar/Kronos-small",
       model_revision:p.model_revision||model.params?.model_revision||null,
       tokenizer_id:p.tokenizer_id||model.params?.tokenizer_id||"NeoQuasar/Kronos-Tokenizer-base",
@@ -2026,7 +2044,7 @@ async function runKronosShadow(a,persisted){
       snapshot_client_event_id:persisted.snapId,
       symbol:a.symbol,
       model_key:"kronos_small_v1",
-      model_slot:"shadow",
+      model_slot:slot,
       direction,
       confidence_score:confidence,
       buy_score:buyProb*100,
@@ -2040,12 +2058,23 @@ async function runKronosShadow(a,persisted){
     };
     const {error:insertError}=await sb.from("lab_predictions").insert(row);
     if(insertError)throw insertError;
-    pushActivity("market","Kronos Shadow",a.symbol+" · "+direction+" · "+pct(confidence)+" · peso operacional 0","ok");
+    pushActivity("market","Kronos "+slot.toUpperCase(),a.symbol+" · "+direction+" · "+pct(confidence)+(operational?" · pode decidir":" · aprendendo"),"ok");
     renderActivity();
+    return{
+      key:"kronos_small",
+      registryKey:"kronos_small_v1",
+      name:"Kronos Small",
+      direction,
+      confidence,
+      margin,
+      buyScore:Math.round(buyProb*100),
+      sellScore:Math.round((1-buyProb)*100)
+    };
   }finally{
     S.kronosShadowBusy.delete(persisted.snapId);
   }
 }
+
 async function resolveExpired(a){
   const now=new Date(),min=new Date(now.getTime()-12*60000).toISOString();
   const {data:preds}=await sb.from("lab_predictions").select("*").eq("symbol",a.symbol).lte("expires_at",now.toISOString()).gte("expires_at",min).order("expires_at",{ascending:false}).limit(20);
@@ -2535,7 +2564,12 @@ function renderControlState(){
   $("stop").classList.toggle("hidden",!running);
   $("startLabel").textContent="Iniciar aprendizado";
   if($("learningState"))$("learningState").textContent=running?"ATIVO":"PAUSADO";
-  if($("simpleKronosState"))$("simpleKronosState").textContent=kronosShadowReady()?"CONECTADO · SOMBRA":"AGUARDANDO";
+  if($("simpleKronosState")){
+    const km=kronosModel();
+    $("simpleKronosState").textContent=kronosModelReady(km)
+      ?"CONECTADO · "+String(km.slot||"shadow").toUpperCase()
+      :"AGUARDANDO";
+  }
   if($("simpleFeedState")){
     const fs=S.feedState||{kind:"unknown",message:"Aguardando"};
     $("simpleFeedState").textContent=fs.message||"Aguardando";
