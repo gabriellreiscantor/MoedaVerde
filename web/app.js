@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],release:null,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,releaseTimer:null,operateConfirmUntil:0};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261005-2219";
+const APP_BUILD="20261005-2224";
 
 boot();
 async function boot(){
@@ -148,9 +148,9 @@ function startAutoRefresh(){
   S.healthTimer=setInterval(()=>healthRefresh(false),3000);
   S.fullRefreshTimer=setInterval(()=>{if(!document.hidden)refresh(false)},30000);
   S.uiTimer=setInterval(()=>{renderControlState();renderActivity();renderReadiness();renderHealth()},1000);
-  S.versionTimer=setInterval(()=>checkForAppUpdate(),15000);
+  // Web auto-reload intentionally disabled. A partial CDN/deploy must never
+  // be allowed to reload the trading dashboard in a loop.
   S.releaseTimer=setInterval(()=>loadLatestRelease().catch(()=>{}),60000);
-  checkForAppUpdate();
   loadLatestRelease().catch(()=>{});
   try{
     S.liveChannel=sb.channel("mv-dashboard-live")
@@ -234,33 +234,9 @@ function renderRelease(){
 }
 
 async function checkForAppUpdate(){
-  try{
-    const r=await fetch("./version.json?t="+Date.now(),{cache:"no-store"});
-    if(!r.ok)return;
-    const j=await r.json();
-    const target=String(j?.build||"").trim();
-    if(!target||target===APP_BUILD){
-      sessionStorage.removeItem("mv_web_reload_target");
-      return;
-    }
-
-    const u=new URL(location.href);
-    const currentParam=u.searchParams.get("v");
-    const attempted=sessionStorage.getItem("mv_web_reload_target");
-
-    // Never enter a reload loop if Vercel temporarily serves files from
-    // different deployments. One automatic reload per target build is enough.
-    if(currentParam===target||attempted===target){
-      console.warn("MoedaVerde: build mismatch after reload; waiting for deploy convergence.",{app:APP_BUILD,target});
-      return;
-    }
-
-    sessionStorage.setItem("mv_web_reload_target",target);
-    u.searchParams.set("v",target);
-    location.replace(u.toString());
-  }catch(e){
-    console.warn("MoedaVerde: version check failed",e);
-  }
+  // Deliberately no automatic location.reload/location.replace.
+  // New web builds are picked up on the next normal navigation/reload.
+  return {build:APP_BUILD,autoReload:false};
 }
 function renderLiveState(){
   const st=S.status,online=st&&Date.now()-new Date(st.updated_at).getTime()<90000;
