@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261005-2038";
+const APP_BUILD="20261005-2228";
 
 boot();
 async function boot(){
@@ -146,8 +146,6 @@ function startAutoRefresh(){
   S.healthTimer=setInterval(()=>healthRefresh(false),3000);
   S.fullRefreshTimer=setInterval(()=>{if(!document.hidden)refresh(false)},30000);
   S.uiTimer=setInterval(()=>{renderControlState();renderActivity();renderReadiness();renderHealth()},1000);
-  S.versionTimer=setInterval(()=>checkForAppUpdate(),15000);
-  checkForAppUpdate();
   try{
     S.liveChannel=sb.channel("mv-dashboard-live")
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_extension_status"},payload=>{
@@ -176,16 +174,7 @@ function stopAutoRefresh(){
   S.healthTimer=null;S.fullRefreshTimer=null;S.uiTimer=null;S.versionTimer=null;S.liveChannel=null;
 }
 async function checkForAppUpdate(){
-  try{
-    const r=await fetch("./version.json?t="+Date.now(),{cache:"no-store"});
-    if(!r.ok)return;
-    const j=await r.json();
-    if(j?.build&&j.build!==APP_BUILD){
-      const u=new URL(location.href);
-      u.searchParams.set("v",j.build);
-      location.replace(u.toString());
-    }
-  }catch{}
+  return {build:APP_BUILD,autoReload:false};
 }
 function renderLiveState(){
   const st=S.status,online=st&&Date.now()-new Date(st.updated_at).getTime()<90000;
