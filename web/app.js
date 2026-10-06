@@ -907,16 +907,58 @@ async function manualDemoTrade(direction){
   pushActivity("decision","Teste DEMO enviado",symbol+" · "+label,"ok");
 }
 async function startOperating(){
-  await ensureActiveInstallation();
-  if(!S.installation){toast("Agent não vinculado","Aguarde o Agent aparecer como conectado.","error");return}
-  const {error}=await sb.from("mv_settings").update({operating_enabled:true,operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id);
-  if(error){toast("Não foi possível ativar",error.message,"error");return}
-  S.settings.operating_enabled=true;S.settings.operating_mode="SIMULATION";
-  sessionStorage.removeItem("mv_demo_auto_session");
-  if(localStorage.getItem("mv_running")!=="1")await startCentral(false);
-  pushActivity("decision","Modo Operar ativado","SIMULAÇÃO: decisões reais, nenhuma ordem enviada.","ok");
-  toast("Modo Operar · SIMULAÇÃO","O cérebro decide e registra o que faria, sem clicar Comprar/Vender.","success");
-  renderOperatingMode();renderControlState();
+  const btn=$("startOperate");
+  if(btn){btn.disabled=true;btn.textContent="ATIVANDO…";}
+  try{
+    if(!S.session?.user?.id)throw new Error("Sessão do site indisponível.");
+
+    // Simulation is intentionally independent from the local Agent.
+    // It only records what the brain WOULD do and never sends an order.
+    S.settings=S.settings||defaults();
+    S.settings.operating_enabled=true;
+    S.settings.operating_mode="SIMULATION";
+    sessionStorage.removeItem("mv_demo_auto_session");
+    renderOperatingMode();
+    renderControlState();
+
+    const now=new Date().toISOString();
+    const {data,error}=await sb.from("mv_settings")
+      .update({operating_enabled:true,operating_mode:"SIMULATION",updated_at:now})
+      .eq("user_id",S.session.user.id)
+      .select("operating_enabled,operating_mode")
+      .maybeSingle();
+
+    if(error)throw error;
+    if(!data){
+      const {error:upsertError}=await sb.from("mv_settings").upsert({
+        user_id:S.session.user.id,
+        operating_enabled:true,
+        operating_mode:"SIMULATION",
+        updated_at:now
+      },{onConflict:"user_id"});
+      if(upsertError)throw upsertError;
+    }
+
+    cacheSettings(S.settings);
+    if(localStorage.getItem("mv_running")!=="1")await startCentral(false);
+    pushActivity("decision","Modo Operar ativado","SIMULAÇÃO: decisões reais, nenhuma ordem enviada.","ok");
+    toast("SIMULAÇÃO ATIVA","O cérebro está estudando e registrando decisões. Nenhuma ordem será enviada.","success");
+
+    // Force the first simulated decision immediately instead of making the user wait.
+    setTimeout(()=>scan(true).catch(e=>console.warn("first simulation scan",e)),150);
+  }catch(e){
+    S.settings=S.settings||defaults();
+    S.settings.operating_enabled=false;
+    S.settings.operating_mode="SIMULATION";
+    renderOperatingMode();
+    renderControlState();
+    console.error("startOperating",e);
+    toast("Não foi possível ativar a simulação",String(e?.message||e),"error");
+  }finally{
+    if(btn){btn.textContent="Ativar SIMULAÇÃO";}
+    renderOperatingMode();
+    renderControlState();
+  }
 }
 async function stopOperating(){
   sessionStorage.removeItem("mv_demo_auto_session");S.operateConfirmUntil=0;

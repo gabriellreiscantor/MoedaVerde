@@ -208,27 +208,27 @@
           </div>
 
           <div class="system-actions">
-            <button id="start" class="btn primary"><span class="btn-dot"></span><span id="startLabel">Iniciar scanner</span></button>
-            <button id="scan" class="btn secondary">Analisar agora</button>
-            <button id="stop" class="btn danger">Pausar scanner</button>
+            <button type="button" id="start" class="btn primary"><span class="btn-dot"></span><span id="startLabel">Iniciar scanner</span></button>
+            <button type="button" id="scan" class="btn secondary">Analisar agora</button>
+            <button type="button" id="stop" class="btn danger">Pausar scanner</button>
           </div>
 
           <div class="agent-actions">
-            <button id="armAgent" class="btn secondary">Armar Agent DEMO</button>
-            <button id="disarmAgent" class="btn danger">Desarmar Agent</button>
+            <button type="button" id="armAgent" class="btn secondary">Armar Agent DEMO</button>
+            <button type="button" id="disarmAgent" class="btn danger">Desarmar Agent</button>
           </div>
 
           <div class="asset-control">
             <label><span>Ativo executável na Hezilex</span><select id="agentAssetSymbol" class="compact-select"></select></label>
-            <button id="switchAgentAsset" class="btn secondary">Sincronizar ativo</button>
+            <button type="button" id="switchAgentAsset" class="btn secondary">Sincronizar ativo</button>
           </div>
 
           <details class="advanced-controls">
             <summary>Controles técnicos de teste</summary>
             <small>Use apenas para diagnóstico manual. Não faz parte do Modo Operar.</small>
             <div class="buttons">
-              <button id="testBuyDemo" class="btn secondary">Testar 1 COMPRA DEMO</button>
-              <button id="testSellDemo" class="btn secondary">Testar 1 VENDA DEMO</button>
+              <button type="button" id="testBuyDemo" class="btn secondary">Testar 1 COMPRA DEMO</button>
+              <button type="button" id="testSellDemo" class="btn secondary">Testar 1 VENDA DEMO</button>
             </div>
           </details>
 
@@ -259,11 +259,11 @@
               <div><span>Gate de risco</span><b id="riskGate">AGUARDANDO</b></div>
             </div>
             <div class="buttons">
-              <button id="startOperate" class="btn primary">Ativar SIMULAÇÃO</button>
-              <button id="stopOperate" class="btn secondary">Pausar Modo Operar</button>
+              <button type="button" id="startOperate" class="btn primary">Ativar SIMULAÇÃO</button>
+              <button type="button" id="stopOperate" class="btn secondary">Pausar Modo Operar</button>
             </div>
             <div class="buttons">
-              <button id="unlockDemoAuto" class="btn danger">Desbloquear DEMO automático</button>
+              <button type="button" id="unlockDemoAuto" class="btn danger">Desbloquear DEMO automático</button>
             </div>
             <div class="status-list operate-status">
               <div><span>Modo Operar</span><b id="operateState">PARADO</b></div>
@@ -345,6 +345,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261005-2228"></script>
+<script type="module" src="./app.js?v=20261006-0134"></script>
 </body>
 </html>
