@@ -35,3 +35,14 @@ O navegador nunca recebe esse segredo. Ele chama `mv-kronos-shadow` no Supabase,
 - `KRONOS_INFERENCE_TOKEN`
 
 A chamada do site só é habilitada quando `mv_model_registry.params.endpoint_ready === true`. Até lá, a integração fica segura e dormente, enquanto o smoke test valida o modelo.
+
+
+## Deploy no Modal
+
+O workflow manual `.github/workflows/deploy-kronos-modal.yml` publica o serviço sem armazenar segredo do Kronos no código.
+
+Credenciais necessárias no GitHub Actions:
+- `MODAL_TOKEN_ID`
+- `MODAL_TOKEN_SECRET`
+
+O endpoint `/predict` aceita apenas um JWT válido do Supabase do MoedaVerde. A Edge Function `mv-kronos-shadow` busca a URL autorizada em `mv_model_registry.params.endpoint_url`, exige `endpoint_ready=true` e só aceita host HTTPS do Modal.

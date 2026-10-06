@@ -13,16 +13,36 @@ function json(status:number, body:unknown){
 function finite(n:unknown){
   return Number.isFinite(Number(n));
 }
+async function loadEndpointUrl(){
+  const supabaseUrl=Deno.env.get("SUPABASE_URL");
+  const serviceRole=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if(!supabaseUrl||!serviceRole)throw new Error("SUPABASE_RUNTIME_CONFIG_MISSING");
+  const url=supabaseUrl+"/rest/v1/mv_model_registry?model_key=eq.kronos_small_v1&select=params&limit=1";
+  const response=await fetch(url,{
+    headers:{
+      "apikey":serviceRole,
+      "Authorization":"Bearer "+serviceRole,
+      "Accept":"application/json"
+    }
+  });
+  if(!response.ok)throw new Error("KRONOS_REGISTRY_LOOKUP_FAILED");
+  const rows=await response.json();
+  const params=rows?.[0]?.params||{};
+  if(params.endpoint_ready!==true||typeof params.endpoint_url!=="string")throw new Error("KRONOS_NOT_READY");
+  const parsed=new URL(params.endpoint_url);
+  const host=parsed.hostname.toLowerCase();
+  if(parsed.protocol!=="https:"||(!host.endsWith(".modal.run")&&!host.endsWith(".modal.direct"))){
+    throw new Error("KRONOS_ENDPOINT_NOT_ALLOWED");
+  }
+  return params.endpoint_url.replace(/\/$/,"")+"/predict";
+}
 
 Deno.serve(async (req:Request) => {
   if(req.method==="OPTIONS") return new Response("ok",{headers:corsHeaders});
   if(req.method!=="POST") return json(405,{ok:false,error:"METHOD_NOT_ALLOWED"});
 
-  const inferenceUrl=Deno.env.get("KRONOS_INFERENCE_URL");
-  const inferenceToken=Deno.env.get("KRONOS_INFERENCE_TOKEN");
-  if(!inferenceUrl||!inferenceToken){
-    return json(503,{ok:false,error:"KRONOS_NOT_CONFIGURED"});
-  }
+  const auth=req.headers.get("Authorization")||"";
+  if(!auth.startsWith("Bearer "))return json(401,{ok:false,error:"UNAUTHORIZED"});
 
   let body:any;
   try{ body=await req.json(); }
@@ -47,13 +67,17 @@ Deno.serve(async (req:Request) => {
     candles.push({ts,open,high,low,close});
   }
 
+  let inferenceUrl:string;
+  try{ inferenceUrl=await loadEndpointUrl(); }
+  catch(e){ return json(503,{ok:false,error:String(e?.message||e)}); }
+
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),28000);
   try{
     const upstream=await fetch(inferenceUrl,{
       method:"POST",
       headers:{
-        "Authorization":"Bearer "+inferenceToken,
+        "Authorization":auth,
         "Content-Type":"application/json"
       },
       signal:controller.signal,

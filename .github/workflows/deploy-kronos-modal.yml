@@ -1,0 +1,48 @@
+name: Deploy Kronos to Modal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Modal
+        run: python -m pip install "modal>=1.5,<2"
+
+      - name: Verify Modal credentials
+        run: modal token info
+
+      - name: Compile service
+        run: python -m py_compile services/kronos/modal_app.py
+
+      - name: Deploy Kronos Shadow
+        run: modal deploy services/kronos/modal_app.py --name moedaverde-kronos-shadow --stream-logs
+
+      - name: Inspect deployed function
+        run: |
+          modal function info moedaverde-kronos-shadow/web --json | tee modal-function-info.json
+          modal app info moedaverde-kronos-shadow --json | tee modal-app-info.json
+
+      - name: Upload deployment metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: kronos-modal-deployment
+          path: |
+            modal-function-info.json
+            modal-app-info.json
+          if-no-files-found: error

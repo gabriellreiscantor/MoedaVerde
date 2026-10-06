@@ -1,4 +1,3 @@
-import hmac
 import os
 import sys
 import time
@@ -11,6 +10,8 @@ MODEL_ID = "NeoQuasar/Kronos-small"
 MODEL_REVISION = "901c26c1332695a2a8f243eb2f37243a37bea320"
 TOKENIZER_ID = "NeoQuasar/Kronos-Tokenizer-base"
 TOKENIZER_REVISION = "0e0117387f39004a9016484a186a908917e22426"
+SUPABASE_URL = "https://orobapuvftxknyxtouks.supabase.co"
+SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Z6czo8zBCg5-Dw0lvD1Uvg_UHw5AM0r"
 
 app = modal.App(APP_NAME)
 
@@ -29,6 +30,7 @@ image = (
         "safetensors==0.6.2",
         "tqdm==4.67.1",
         "fastapi[standard]",
+        "httpx==0.28.1",
     )
     .run_commands(
         "git clone https://github.com/shiyu-coder/Kronos.git /opt/kronos",
@@ -111,6 +113,20 @@ def infer(payload):
         "latency_ms": round((time.perf_counter() - started) * 1000),
     }
 
+async def verify_supabase_user(auth_header: str) -> bool:
+    if not auth_header.startswith("Bearer "):
+        return False
+    import httpx
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        response = await client.get(
+            SUPABASE_URL + "/auth/v1/user",
+            headers={
+                "Authorization": auth_header,
+                "apikey": SUPABASE_PUBLISHABLE_KEY,
+            },
+        )
+    return response.status_code == 200
+
 @app.function(
     image=image,
     cpu=2.0,
@@ -118,7 +134,6 @@ def infer(payload):
     timeout=90,
     scaledown_window=300,
     max_containers=4,
-    secrets=[modal.Secret.from_name("moedaverde-kronos")],
 )
 @modal.asgi_app()
 def web():
@@ -139,9 +154,8 @@ def web():
 
     @api.post("/predict")
     async def predict(request: Request):
-        shared = os.environ.get("KRONOS_SHARED_SECRET", "")
         auth = request.headers.get("authorization", "")
-        if not shared or not hmac.compare_digest(auth, "Bearer " + shared):
+        if not await verify_supabase_user(auth):
             return JSONResponse({"error":"UNAUTHORIZED"}, status_code=401)
         try:
             payload = await request.json()
