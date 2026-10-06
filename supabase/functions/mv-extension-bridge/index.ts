@@ -458,6 +458,98 @@ Deno.serve(async (req) => {
       return json({ ok: true, recorded: true, expires_at: expiresAt });
     }
 
+    if (action === "kronos_result") {
+      const { data: installation } = await supabase
+        .from("mv_installations")
+        .select("install_id,user_id,active")
+        .eq("install_id", installId)
+        .maybeSingle();
+      if (!installation || installation.active !== true) {
+        return json({ error: "installation_not_active" }, 409);
+      }
+
+      const commandId = String(body?.command_id ?? "").trim();
+      if (!commandId) return json({ error: "missing_command_id" }, 400);
+
+      const { data: command, error: commandError } = await supabase
+        .from("mv_commands")
+        .select("id,command_type,symbol,payload,created_at")
+        .eq("id", commandId)
+        .eq("install_id", installId)
+        .maybeSingle();
+      if (commandError) throw commandError;
+      if (!command || command.command_type !== "KRONOS_PREDICT") {
+        return json({ error: "invalid_kronos_command" }, 409);
+      }
+
+      const payload = objectOrEmpty(command.payload);
+      if (payload.source !== "kronos_shadow" || payload.shadow_only !== true) {
+        return json({ error: "kronos_shadow_only" }, 409);
+      }
+
+      const result = objectOrEmpty(body?.result);
+      const direction = String(result.direction ?? "").toUpperCase();
+      if (!["BUY", "SELL"].includes(direction)) return json({ error: "invalid_kronos_direction" }, 400);
+
+      const symbol = String(command.symbol ?? payload.symbol ?? "").trim().slice(0, 32);
+      const entryPrice = finiteNumber(payload.entry_price);
+      const rawConfidence = finiteNumber(result.confidence);
+      const confidence = rawConfidence === null ? 0.5 : Math.max(0.5, Math.min(0.85, rawConfidence));
+      const predictedAt = isoOrNull(payload.predicted_at) ?? isoOrNull(command.created_at) ?? new Date().toISOString();
+      const expiresAt = isoOrNull(payload.expires_at) ?? new Date(new Date(predictedAt).getTime() + 300000).toISOString();
+      const buyScore = direction === "BUY" ? confidence * 100 : (1 - confidence) * 100;
+      const sellScore = 100 - buyScore;
+      if (!symbol || entryPrice === null) return json({ error: "invalid_kronos_payload" }, 400);
+
+      const reasons = [{
+        type: "kronos_shadow",
+        shadow_only: true,
+        model_id: String(result.model_id ?? "NeoQuasar/Kronos-small").slice(0, 120),
+        model_revision: String(result.model_revision ?? "").slice(0, 80),
+        tokenizer_revision: String(result.tokenizer_revision ?? "").slice(0, 80),
+        vote_ratio: finiteNumber(result.vote_ratio),
+        sample_paths: finiteNumber(result.sample_paths),
+        final_close: finiteNumber(result.final_close),
+        final_return: finiteNumber(result.final_return),
+        path_min: finiteNumber(result.path_min),
+        path_max: finiteNumber(result.path_max),
+        forecast_closes: Array.isArray(result.forecast_closes)
+          ? result.forecast_closes.slice(0, 30).map((x: unknown) => finiteNumber(x)).filter((x: number | null) => x !== null)
+          : [],
+        horizon_minutes: finiteNumber(result.horizon_minutes) ?? 5,
+        context_bars: finiteNumber(result.context_bars)
+      }];
+
+      const { error: predictionError } = await supabase.from("lab_predictions").upsert({
+        client_event_id: `agent-kronos:${commandId}`,
+        install_id: installId,
+        snapshot_client_event_id: payload.snapshot_client_event_id ? String(payload.snapshot_client_event_id).slice(0, 160) : null,
+        symbol,
+        model_key: "kronos_small",
+        model_slot: "shadow",
+        direction,
+        confidence_score: confidence,
+        buy_score: buyScore,
+        sell_score: sellScore,
+        calibrated_probability: null,
+        regime: payload.regime ? String(payload.regime).slice(0, 80) : null,
+        reasons,
+        entry_price: entryPrice,
+        predicted_at: predictedAt,
+        expires_at: expiresAt
+      }, { onConflict: "client_event_id" });
+      if (predictionError) throw predictionError;
+
+      return json({
+        ok: true,
+        recorded: true,
+        model_key: "kronos_small",
+        shadow_only: true,
+        predicted_at: predictedAt,
+        expires_at: expiresAt
+      });
+    }
+
     if (action === "telemetry") {
       const { data: installation } = await supabase
         .from("mv_installations")
