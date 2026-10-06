@@ -40,14 +40,7 @@ jobs:
 
           echo "Probing Vercel..."
           if curl -fsS --max-time 12 "$SITE_VERSION_URL?github_watchdog=$(date +%s)" -o /tmp/version.json; then
-            if python3 - <<'PY'
-import json
-d=json.load(open('/tmp/version.json'))
-assert isinstance(d.get('build'), str) and d['build']
-assert d.get('auto_reload') is False
-print("build", d["build"])
-PY
-            then
+            if python3 -c 'import json; d=json.load(open("/tmp/version.json")); assert isinstance(d.get("build"), str) and d["build"]; assert d.get("auto_reload") is False; print("build", d["build"])'; then
               echo "- Vercel: OK" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "- Vercel: INVALID BUILD MANIFEST" >> "$GITHUB_STEP_SUMMARY"
@@ -60,13 +53,7 @@ PY
 
           echo "Probing Supabase REST..."
           if curl -fsS --max-time 12             -H "apikey: $SUPABASE_KEY"             -H "Authorization: Bearer $SUPABASE_KEY"             "$SUPABASE_URL/rest/v1/mv_agent_releases?select=version&active=eq.true&channel=eq.stable&platform=eq.windows-x64&limit=1"             -o /tmp/supabase.json; then
-            if python3 - <<'PY'
-import json
-d=json.load(open('/tmp/supabase.json'))
-assert isinstance(d, list) and len(d) >= 1 and d[0].get("version")
-print("stable", d[0]["version"])
-PY
-            then
+            if python3 -c 'import json; d=json.load(open("/tmp/supabase.json")); assert isinstance(d, list) and len(d) >= 1 and d[0].get("version"); print("stable", d[0]["version"])'; then
               echo "- Supabase REST + DB: OK" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "- Supabase REST + DB: INVALID RESPONSE" >> "$GITHUB_STEP_SUMMARY"
@@ -79,15 +66,7 @@ PY
 
           echo "Calling cloud watchdog..."
           if curl -fsS --max-time 15 "$WATCHDOG_URL&run=$(date +%s)" -o /tmp/watchdog.json; then
-            if python3 - <<'PY'
-import json
-d=json.load(open('/tmp/watchdog.json'))
-assert d.get("ok") is True
-assert d.get("site",{}).get("ok") is True
-assert d.get("supabase",{}).get("ok") is True
-print(json.dumps(d, indent=2))
-PY
-            then
+            if python3 -c 'import json; d=json.load(open("/tmp/watchdog.json")); assert d.get("ok") is True; assert d.get("site",{}).get("ok") is True; assert d.get("supabase",{}).get("ok") is True; print(json.dumps(d, indent=2))'; then
               echo "- Cross-provider watchdog: OK" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "- Cross-provider watchdog: REPORTED FAILURE" >> "$GITHUB_STEP_SUMMARY"
