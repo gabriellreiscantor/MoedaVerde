@@ -44,6 +44,42 @@ jobs:
           modal function info moedaverde-kronos-shadow/web --json | tee modal-function-info.json
           modal app info moedaverde-kronos-shadow --json | tee modal-app-info.json
 
+      - name: Verify published endpoint
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          with open("modal-function-info.json", "r", encoding="utf-8") as fh:
+              info = json.load(fh)
+
+          base = info["web_info"]["web_url"].rstrip("/")
+          with urllib.request.urlopen(base + "/health", timeout=60) as response:
+              health = json.load(response)
+
+          assert health.get("ok") is True
+          assert health.get("model_key") == "kronos_small_v1"
+          assert health.get("shadow_only") is True
+          assert health.get("decision_weight") == 0
+
+          req = urllib.request.Request(
+              base + "/predict",
+              data=b"{}",
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              urllib.request.urlopen(req, timeout=30)
+              raise AssertionError("unauthenticated predict unexpectedly succeeded")
+          except urllib.error.HTTPError as exc:
+              assert exc.code == 401, f"expected 401, got {exc.code}"
+
+          with open("modal-endpoint-url.txt", "w", encoding="utf-8") as fh:
+              fh.write(base + "\n")
+          print("health=OK auth_guard=OK endpoint=" + base)
+          PY
+
       - name: Upload deployment metadata
         uses: actions/upload-artifact@v4
         with:
@@ -51,4 +87,5 @@ jobs:
           path: |
             modal-function-info.json
             modal-app-info.json
+            modal-endpoint-url.txt
           if-no-files-found: error
