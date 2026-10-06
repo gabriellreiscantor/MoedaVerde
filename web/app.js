@@ -1346,8 +1346,10 @@ function learningStateHealth(summary=S.learningSummary){
   const state=summary?.learning_state||null;
   const latest=summary?.latest_resolved_at?new Date(summary.latest_resolved_at).getTime():0;
   const stateAt=state?.updated_at?new Date(state.updated_at).getTime():0;
+  const allResolved=Number(summary?.all_resolved||summary?.resolved||0);
+  const stateResolved=Number(state?.resolved_count||0);
   if(!state)return{state:"warn",label:"SEM ESTADO PERSISTENTE",detail:"O histórico está sendo coletado, mas não há estado formal de promoção carregado."};
-  if(latest&&(!stateAt||latest-stateAt>10*60000)){
+  if(allResolved>stateResolved||(latest&&(!stateAt||latest-stateAt>10*60000))){
     return{state:"warn",label:"PERSISTÊNCIA ATRASADA",detail:"O histórico continua crescendo, mas o estado formal Champion/Challenger não acompanha as resoluções mais recentes."};
   }
   if(state.last_error)return{state:"bad",label:"ERRO NO APRENDIZADO",detail:String(state.last_error)};
@@ -1395,7 +1397,7 @@ function renderModels(){
   }
   if($("modelPageSummary")){
     $("modelPageSummary").innerHTML=
-      '<div><span>Resultados totais</span><b>'+total+'</b></div>'+
+      '<div><span>Resultados exatos 5m</span><b>'+total+'</b></div>'+
       '<div><span>Últimas 24h</span><b>'+last24+'</b></div>'+
       '<div><span>Acerto agregado</span><b>'+(agg==null?"—":pct(agg))+'</b></div>'+
       '<div><span>Champion registrado</span><b>'+esc(champion?.name||champion?.model_key||"—")+'</b></div>';
