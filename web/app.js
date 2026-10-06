@@ -4,9 +4,9 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-152
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-2245";
+const APP_BUILD="20261006-2255";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1252,16 +1252,21 @@ function signedPct(v){
   return(n>0?"+":n<0?"-":"")+(Math.abs(n)*100).toFixed(2)+"%";
 }
 function opportunityRows(){
-  return S.ranking.length
-    ? S.ranking
-    : S.predictions.slice(0,30).map(p=>({
-        symbol:p.symbol,
-        direction:p.direction,
-        prob:Number(p.calibrated_probability||p.confidence_score||0),
-        margin:Math.round(Math.abs(Number(p.buy_score||50)-Number(p.sell_score||50))),
-        regime:p.regime,
-        model:p.model_key
-      }));
+  const current=String(S.status?.current_symbol||"");
+  const maxAge=Math.max(120000,(Number(S.settings?.scan_interval_seconds||60)*1000)*2.5);
+  if(!S.ranking.length||!S.rankingAt||Date.now()-S.rankingAt>maxAge)return[];
+  return S.ranking.filter(r=>!current||compact(r.symbol)===compact(current));
+}
+
+function currentBrainDecision(){
+  const current=String(S.status?.current_symbol||"");
+  const ranked=opportunityRows()[0]||null;
+  const recentDecision=(S.decisions||[]).find(d=>{
+    const at=d?.created_at?new Date(d.created_at).getTime():0;
+    return at&&Date.now()-at<Math.max(180000,(Number(S.settings?.scan_interval_seconds||60)*1000)*3)
+      &&(!current||compact(d.symbol)===compact(current));
+  })||null;
+  return {ranked,recentDecision,current};
 }
 function signalQuality(r){
   const prob=Number(r.prob||0),margin=Number(r.margin||0);
@@ -1894,6 +1899,7 @@ async function scan(manual=false){
     }
 
     S.ranking=rank(analyses);
+    S.rankingAt=Date.now();
     renderPredictions();
 
     if(analyses.length){
@@ -1950,8 +1956,9 @@ async function persistAnalysis(a){
   const snap=await sb.from("lab_market_snapshots").insert({client_event_id:snapId,install_id:install,symbol:a.symbol,observed_at:predAt,current_price:Number.isFinite(Number(a.livePrice))?Number(a.livePrice):a.price,market_source:a.marketSource||"hezilex_dom",regime:a.regime,features:a.features,candles:a.candles.slice(-120)});
   if(snap.error)throw snap.error;
   const stats=modelStats();
-  const champion=(S.models.find(x=>x.slot==="champion")||{model_key:"trend_momentum"}).model_key;
-  const rows=a.models.map(m=>{const hist=stats[m.key],emp=hist?.acc??.5,w=Math.min(.65,(hist?.n||0)/150),prob=m.confidence*(1-w)+emp*w;return{client_event_id:crypto.randomUUID(),install_id:install,snapshot_client_event_id:snapId,symbol:a.symbol,model_key:m.key,model_slot:m.key===champion?"champion":"challenger",direction:m.direction,confidence_score:m.confidence,buy_score:m.buyScore,sell_score:m.sellScore,calibrated_probability:prob,regime:a.regime,reasons:[],entry_price:a.price,predicted_at:predAt,expires_at:expires}});
+  const championRaw=(S.models.find(x=>String(x.slot).toLowerCase()==="champion")||{model_key:"trend_momentum"}).model_key;
+  const champion=modelBaseKey(championRaw);
+  const rows=a.models.map(m=>{const key=modelBaseKey(m.key),hist=stats[key],emp=hist?.acc??.5,w=Math.min(.65,(hist?.n||0)/150),prob=m.confidence*(1-w)+emp*w;return{client_event_id:crypto.randomUUID(),install_id:install,snapshot_client_event_id:snapId,symbol:a.symbol,model_key:m.key,model_slot:key===champion?"champion":"challenger",direction:m.direction,confidence_score:m.confidence,buy_score:m.buyScore,sell_score:m.sellScore,calibrated_probability:prob,regime:a.regime,reasons:[],entry_price:a.price,predicted_at:predAt,expires_at:expires}});
   const preds=await sb.from("lab_predictions").insert(rows);
   if(preds.error)throw preds.error;
   return{snapId,predAt,expires};
@@ -2038,8 +2045,27 @@ async function resolveExpired(a){
   if(out.length)await sb.from("lab_prediction_outcomes").insert(out);
 }
 function rank(analyses){
-  const stats=modelStats(),champion=(S.models.find(x=>x.slot==="champion")||{model_key:"trend_momentum"}).model_key;
-  return analyses.map(a=>{const m=a.models.find(x=>x.key===champion)||a.best,h=stats[m.key],w=Math.min(.65,(h?.n||0)/150),prob=m.confidence*(1-w)+(h?.acc??.5)*w;return{symbol:a.symbol,direction:m.direction,prob,margin:m.margin,regime:a.regime,model:m.key,price:a.price,candles:a.candles}}).sort((a,b)=>(b.prob-.5)*100+b.margin/200-((a.prob-.5)*100+a.margin/200));
+  const stats=modelStats();
+  const championRegistry=S.models.find(x=>String(x.slot).toLowerCase()==="champion")||{model_key:"trend_momentum",name:"Trend Momentum"};
+  const champion=modelBaseKey(championRegistry.model_key);
+  return analyses.map(a=>{
+    const m=a.models.find(x=>modelBaseKey(x.key)===champion)||a.best;
+    const statKey=modelBaseKey(m.key),h=stats[statKey],w=Math.min(.65,(h?.n||0)/150);
+    const prob=m.confidence*(1-w)+(h?.acc??.5)*w;
+    return{
+      symbol:a.symbol,
+      direction:m.direction,
+      prob,
+      margin:m.margin,
+      regime:a.regime,
+      model:m.key,
+      modelName:m.name||championRegistry.name||m.key,
+      registryModel:championRegistry.model_key,
+      price:a.price,
+      candles:a.candles,
+      rankedAt:Date.now()
+    };
+  }).sort((a,b)=>(b.prob-.5)*100+b.margin/200-((a.prob-.5)*100+a.margin/200));
 }
 function agentOnline(){
   return !!S.status?.updated_at && Date.now()-new Date(S.status.updated_at).getTime()<60000;
@@ -2506,6 +2532,49 @@ function renderControlState(){
     $("simpleFeedState").textContent=fs.message||"Aguardando";
     $("simpleFeedState").className=["error","daily_limit"].includes(fs.kind)?"sell":fs.kind==="online"?"buy":"";
   }
+
+  const brain=currentBrainDecision();
+  const ranked=brain.ranked,decision=brain.recentDecision;
+  const analysisSymbol=S.engineBusy?(S.lastScanBatch[0]||brain.current||"—"):(ranked?.symbol||decision?.symbol||brain.current||"—");
+  if($("analysisSymbol"))$("analysisSymbol").textContent=analysisSymbol;
+  if($("analysisModel"))$("analysisModel").textContent=ranked?.modelName||ranked?.model||decision?.model_key||"aguardando rodada";
+  if($("analysisProbability")){
+    const pr=ranked?.prob??(decision?Number(decision.probability):NaN);
+    $("analysisProbability").textContent=Number.isFinite(Number(pr))?pct(Number(pr)):"—";
+  }
+  if($("analysisAction")){
+    let label="AGUARDAR",cls="";
+    if(S.engineBusy){label="ANALISANDO";}
+    else if(decision){
+      const dec=String(decision.decision||"");
+      if(["EXECUTE_DEMO","EXECUTED_DEMO"].includes(dec)){label=String(decision.direction||"").toUpperCase();cls=label==="BUY"?"buy":"sell";}
+      else if(dec==="EXECUTION_FAILED"){label="FALHA";cls="sell";}
+      else if(dec==="BLOCKED"){label="AGUARDAR";}
+    }else if(ranked){
+      label=ranked.direction;cls=label==="BUY"?"buy":"sell";
+    }
+    $("analysisAction").textContent=label;
+    $("analysisAction").className=cls;
+  }
+  if($("rankingSync")){
+    const aligned=!!ranked&&(!brain.current||compact(ranked.symbol)===compact(brain.current));
+    $("rankingSync").textContent=S.engineBusy
+      ?"ATUALIZANDO"
+      :aligned
+        ?"SINCRONIZADO · #1 "+ranked.symbol
+        :"AGUARDANDO PRÓXIMA RODADA";
+    $("rankingSync").className=aligned?"buy":"";
+  }
+  if($("analysisExecution")){
+    const open=openTradeInfo();
+    const armed=!!S.status?.running&&!!S.status?.is_demo&&Number(S.status?.expiry_minutes||0)===5;
+    $("analysisExecution").textContent=open
+      ?"OPERAÇÃO ABERTA"
+      :effectiveOperatingMode()==="DEMO_AUTO"&&armed
+        ?"DEMO AUTO ARMADO"
+        :"AGUARDANDO";
+    $("analysisExecution").className=(effectiveOperatingMode()==="DEMO_AUTO"&&armed)?"buy":"";
+  }
   if(S.engineBusy&&S.engineBusySince&&Date.now()-S.engineBusySince>45000){
     S.engineBusy=false;
     S.engineBusySince=0;
@@ -2534,7 +2603,9 @@ function renderActivity(){
   else rows.push({at:Date.now(),icon:"Ⅱ",title:"Scanner pausado",detail:"Clique em Iniciar central para rodar análises.",state:"warn"});
   if(S.status?.updated_at)rows.push({at:new Date(S.status.updated_at).getTime(),icon:"H",title:"Hezilex sincronizada",detail:(S.status.is_demo?"DEMO":"Conta não confirmada")+" · "+(S.status.expiry_minutes||"—")+" min · "+money(S.status.balance),state:Date.now()-new Date(S.status.updated_at).getTime()<90000?"ok":"warn"});
   if(S.lastMarketAt){const q=S.marketAudit?.quality;rows.push({at:S.lastMarketAt,icon:"M",title:"Feed analítico recebido",detail:(S.marketAudit?.source||"Market data")+" · qualidade "+(q?.score??"—")+"% · "+humanAge(Date.now()-S.lastMarketAt),state:q?.fresh?"ok":"warn"})}
-  const p=S.predictions[0];if(p)rows.push({at:new Date(p.predicted_at).getTime(),icon:"AI",title:"Última previsão",detail:p.symbol+" · "+p.direction+" · "+pct(Number(p.calibrated_probability||p.confidence_score||0)),state:"ok"});
+  const currentSymbol=String(S.status?.current_symbol||"");
+  const p=S.predictions.find(x=>!currentSymbol||compact(x.symbol)===compact(currentSymbol));
+  if(p)rows.push({at:new Date(p.predicted_at).getTime(),icon:"AI",title:"Última previsão",detail:p.symbol+" · "+p.direction+" · "+pct(Number(p.calibrated_probability||p.confidence_score||0)),state:"ok"});
   rows.push(...S.activity.map(a=>({at:a.at,icon:a.type==="market"?"M":a.type==="scan"?"↻":a.type==="error"?"!":"C",title:a.title,detail:a.detail,state:a.state})));
   const unique=rows.sort((a,b)=>b.at-a.at).slice(0,6);
   el.innerHTML=unique.map(r=>'<div class="activity-row"><span class="activity-time">'+new Date(r.at).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})+'</span><span class="activity-icon">'+esc(r.icon)+'</span><div class="activity-copy"><b>'+esc(r.title)+'</b><small>'+esc(r.detail)+'</small></div><span class="activity-state '+r.state+'">'+(r.state==="ok"?"OK":r.state==="bad"?"ERRO":"ATENÇÃO")+'</span></div>').join("");
