@@ -1497,7 +1497,7 @@ function renderModelWarRoom(){
       '<span class="tape-time">'+new Date(p.predicted_at).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+'</span>'+
       '<div class="tape-model"><b>'+esc(reg.name||reg.model_key)+'</b><small>'+esc(reg.slot||"—")+'</small></div>'+
       '<b class="'+(p.direction==="BUY"?"buy":"sell")+'">'+esc(p.direction)+'</b>'+
-      '<span>'+pct(Number(p.calibrated_probability??p.confidence_score||0))+'</span>'+
+      '<span>'+pct(Number((p.calibrated_probability??p.confidence_score)??0))+'</span>'+
       '<span class="'+(st.qualified?"buy":"")+'">'+q+'</span>'+
       '<span>'+esc(exec)+'</span>'+
       resultBadge(outcome)+
