@@ -116,6 +116,87 @@ class HezilexAdapter(PlatformAdapter):
         return None
 
     @staticmethod
+    def _parse_price(raw: str) -> float | None:
+        text = str(raw or "").strip().replace(",", ".")
+        match = re.search(r"(?<!\d)(\d{1,8}(?:\.\d{1,8})?)(?!\d)", text)
+        if not match:
+            return None
+        try:
+            value = float(match.group(1))
+        except ValueError:
+            return None
+        return value if value > 0 else None
+
+    async def _current_price(self, page: Page, current_symbol: str | None) -> tuple[float | None, str]:
+        aliases = []
+        raw_symbol = str(current_symbol or "").strip()
+        if raw_symbol:
+            aliases.append(raw_symbol)
+        compact = re.sub(r"[^A-Z0-9]", "", raw_symbol.upper())
+        for canonical, known in ALIASES.items():
+            candidates = [canonical, *known]
+            if any(
+                compact and (
+                    compact == re.sub(r"[^A-Z0-9]", "", str(x).upper())
+                    or compact in re.sub(r"[^A-Z0-9]", "", str(x).upper())
+                    or re.sub(r"[^A-Z0-9]", "", str(x).upper()) in compact
+                )
+                for x in candidates
+            ):
+                aliases.extend(candidates)
+
+        seen_aliases = []
+        for alias in aliases:
+            alias = str(alias or "").strip()
+            if alias and alias.lower() not in [x.lower() for x in seen_aliases]:
+                seen_aliases.append(alias)
+
+        # Best source: the visible asset row at the right side of the Traderoom.
+        for alias in seen_aliases:
+            try:
+                loc = page.get_by_text(re.compile(re.escape(alias), re.I))
+                count = min(await loc.count(), 20)
+                for i in range(count):
+                    item = loc.nth(i)
+                    if not await item.is_visible():
+                        continue
+                    node = item
+                    for _ in range(5):
+                        text_value = await self._text(node)
+                        if text_value and len(text_value) <= 180:
+                            numbers = re.findall(r"(?<!\d)(\d{1,8}(?:[.,]\d{1,8})?)(?!\d)", text_value)
+                            for token in numbers:
+                                value = self._parse_price(token)
+                                if value is None:
+                                    continue
+                                if re.search(rf"{re.escape(token)}\s*%", text_value):
+                                    continue
+                                # Ignore obvious UI values such as the 5-minute expiry.
+                                if value in {1.0, 5.0}:
+                                    continue
+                                return value, "asset_row"
+                        node = node.locator("xpath=..")
+            except Exception:
+                continue
+
+        # Fallback: Hezilex exposes the active candle OHLC as text above the chart.
+        try:
+            body_text = await page.locator("body").inner_text(timeout=2500)
+            match = re.search(
+                r"(?:Fch|Fech|Close)\s*[: ]?\s*(\d{1,8}(?:[.,]\d{1,8})?)",
+                body_text,
+                re.I,
+            )
+            if match:
+                value = self._parse_price(match.group(1))
+                if value is not None:
+                    return value, "chart_ohlc_close"
+        except Exception:
+            pass
+
+        return None, "unavailable"
+
+    @staticmethod
     def _parse_money(raw: str) -> float | None:
         if not raw:
             return None
@@ -294,6 +375,7 @@ class HezilexAdapter(PlatformAdapter):
             sell = await self._sell(page)
             asset_button = await self._asset_button(page)
             current = await self._current_asset(page)
+            current_price, price_source = await self._current_price(page, current)
             balance = await self._balance(page)
             account_label = await self._account_label(page)
             demo = bool(account_label and not re.search(r"principal", account_label, re.I) and re.search(r"demo|treino|practice|virtual", account_label, re.I))
@@ -311,7 +393,13 @@ class HezilexAdapter(PlatformAdapter):
                 # Full validation is done by probe_asset_controls() / doctor.
                 search_ready=await self._visible(asset_button),
                 message="Hezilex operacional" if demo and expiry == 5 else "Hezilex conectada; proteção DEMO/5m incompleta",
-                details={"url": page.url, "cloud_selector_count": len(self.selectors), "account_label": account_label},
+                details={
+                    "url": page.url,
+                    "cloud_selector_count": len(self.selectors),
+                    "account_label": account_label,
+                    "current_price": current_price,
+                    "price_source": price_source,
+                },
             )
         except Exception as exc:
             return PlatformHealth(connected=False, message=str(exc), details={"error": str(exc)})
