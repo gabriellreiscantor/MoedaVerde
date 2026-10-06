@@ -4,9 +4,9 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-033
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[]};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[]};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-0448";
+const APP_BUILD="20261006-0518";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -404,6 +404,31 @@ function diagRecentCommands(minutes=60){
   const max=minutes*60000;
   return (S.diagCommands||[]).filter(x=>diagAge(x.created_at)<=max);
 }
+function diagLatestSynthetic(source){
+  return (S.diagSynthetic||[]).find(x=>x.source===source)||null;
+}
+function diagSyntheticAge(source){
+  const row=diagLatestSynthetic(source);
+  return row?.checked_at?diagAge(row.checked_at):Infinity;
+}
+function diagSyntheticState(){
+  const cloud=diagLatestSynthetic("supabase-cron");
+  const external=diagLatestSynthetic("github-actions");
+  const cloudAge=diagSyntheticAge("supabase-cron");
+  const externalAge=diagSyntheticAge("github-actions");
+  if((cloud&&cloud.ok===false)||(external&&external.ok===false)){
+    return{state:"bad",label:"FALHA DETECTADA",detail:"Uma das camadas sintéticas detectou indisponibilidade.",cloud,external,cloudAge,externalAge};
+  }
+  if(!cloud&&!external){
+    return{state:"warn",label:"INICIANDO",detail:"Ainda não há rodada sintética registrada.",cloud,external,cloudAge,externalAge};
+  }
+  const cloudFresh=cloud&&cloudAge<420000;
+  const externalFresh=external&&externalAge<1200000;
+  if(cloudFresh&&externalFresh&&cloud?.ok!==false&&external?.ok!==false){
+    return{state:"ok",label:"2 CAMADAS OK",detail:"Supabase Cron e GitHub Actions estão reportando.",cloud,external,cloudAge,externalAge};
+  }
+  return{state:"warn",label:"MONITOR PARCIAL",detail:"Uma das camadas está atrasada ou ainda não reportou.",cloud,external,cloudAge,externalAge};
+}
 function diagLatestSnapshotAge(){
   const row=S.diagSnapshots?.[0];
   return row?.observed_at?diagAge(row.observed_at):Infinity;
@@ -421,7 +446,7 @@ function diagCommandById(id){
   return id?(S.diagCommands||[]).find(x=>x.id===id)||null:null;
 }
 function diagHealthScore(nodes){
-  const weights={site:1,supabase:2,agent:2,hezilex:3,feed:2,brain:1.5,commands:2,demo:2};
+  const weights={site:1,supabase:2,agent:2,hezilex:3,feed:2,brain:1.5,commands:2,demo:2,watchdog:2};
   const values={ok:100,warn:55,idle:100,bad:0};
   let total=0,points=0;
   for(const n of nodes){
@@ -461,6 +486,18 @@ function diagnosticIssues(){
 
   if(navigator.onLine===false){
     issues.push({severity:"bad",code:"BROWSER_OFFLINE",title:"Navegador sem internet",detail:"O site perdeu conectividade de rede; Supabase e feed não podem ser considerados confiáveis até a conexão voltar."});
+  }
+
+  const synthetic=diagSyntheticState();
+  if(synthetic.cloud&&synthetic.cloud.ok===false){
+    issues.push({severity:"bad",code:"WATCHDOG_CLOUD_FAIL",title:"Watchdog cloud detectou falha",detail:"A rodada Supabase Cron marcou indisponibilidade no site ou backend. Último check "+humanAge(synthetic.cloudAge)+"."});
+  }else if(synthetic.cloud&&synthetic.cloudAge>420000){
+    issues.push({severity:"warn",code:"WATCHDOG_CLOUD_STALE",title:"Watchdog cloud ficou silencioso",detail:"A última rodada do Supabase Cron foi há "+humanAge(synthetic.cloudAge)+". O esperado é até ~2 minutos."});
+  }
+  if(synthetic.external&&synthetic.external.ok===false){
+    issues.push({severity:"bad",code:"WATCHDOG_EXTERNAL_FAIL",title:"Monitor externo detectou falha",detail:"O GitHub Actions, fora do Supabase e do Vercel, marcou indisponibilidade. Último check "+humanAge(synthetic.externalAge)+"."});
+  }else if(synthetic.external&&synthetic.externalAge>1200000){
+    issues.push({severity:"warn",code:"WATCHDOG_EXTERNAL_STALE",title:"Monitor externo está atrasado",detail:"Nenhuma rodada do GitHub Actions foi registrada nos últimos 20 minutos."});
   }
 
   if(S.diagError){
@@ -669,7 +706,8 @@ function diagnosticNodes(){
     {key:"feed",name:"Twelve Data",state:feedState,label:feedLabel,detail:Number.isFinite(snapAge)?"Snapshot "+humanAge(snapAge):"Sem snapshot",meta:S.diagSnapshots?.[0]?.symbol||"broker de dados"},
     {key:"brain",name:"Cérebro",state:brainState,label:brainLabel,detail:Number.isFinite(decAge)?"Última decisão "+humanAge(decAge):"Sem decisão",meta:scanner?"Scanner ativo":"Scanner parado"},
     {key:"commands",name:"Comandos",state:commandState,label:commandLabel,detail:recent.length?recent.length+" comando(s) nos últimos 30 min":"Sem comandos recentes",meta:"Site → Agent"},
-    {key:"demo",name:"Execução DEMO",state:demoState,label:demoLabel,detail:open?((open.symbol||"operação")+" · "+(open.direction||"")):"Nenhuma operação aberta",meta:"Liquidação + Diário"}
+    {key:"demo",name:"Execução DEMO",state:demoState,label:demoLabel,detail:open?((open.symbol||"operação")+" · "+(open.direction||"")):"Nenhuma operação aberta",meta:"Liquidação + Diário"},
+    (()=>{const w=diagSyntheticState();return{key:"watchdog",name:"Watchdog",state:w.state,label:w.label,detail:w.detail,meta:"Cloud + externo"}})()
   ];
 }
 async function loadDiagnostics(force=false){
@@ -710,18 +748,22 @@ async function loadDiagnostics(force=false){
       .select("version,channel,platform,mandatory,published_at")
       .eq("active",true).eq("channel","stable").eq("platform","windows-x64")
       .order("published_at",{ascending:false}).limit(1).maybeSingle();
+    const syntheticQ=sb.from("mv_synthetic_checks")
+      .select("source,ok,site_ok,site_status,site_latency_ms,site_build,db_ok,db_latency_ms,details,checked_at")
+      .order("checked_at",{ascending:false}).limit(40);
 
-    const [events,commands,status,sync,snapshots,calibration,release]=await Promise.all([
-      eventsQ,commandsQ,statusQ,syncQ,snapshotsQ,calibrationQ,releaseQ
+    const [events,commands,status,sync,snapshots,calibration,release,syntheticRows]=await Promise.all([
+      eventsQ,commandsQ,statusQ,syncQ,snapshotsQ,calibrationQ,releaseQ,syntheticQ
     ]);
     S.diagDbRttMs=performance.now()-started;
-    const err=events.error||commands.error||status.error||sync.error||snapshots.error||calibration.error||release.error;
+    const err=events.error||commands.error||status.error||sync.error||snapshots.error||calibration.error||release.error||syntheticRows.error;
     if(err)throw err;
 
     S.diagEvents=events.data||[];
     S.diagCommands=commands.data||[];
     S.diagSyncEvents=sync.data||[];
     S.diagSnapshots=snapshots.data||[];
+    S.diagSynthetic=syntheticRows.data||[];
     S.diagCalibration=calibration.data||null;
     S.diagRelease=release.data||null;
     if(status.data)S.status={...(S.status||{}),...status.data};
@@ -843,7 +885,30 @@ function renderDiagnostics(){
     ).join("");
   }
 
-  if($("diagIssueCount")){
+  if($("diagSynthetic")){
+    const sources=[
+      {key:"supabase-cron",title:"Watchdog Cloud",subtitle:"Executa dentro da infraestrutura Supabase a cada ~2 min.",maxAge:420000},
+      {key:"github-actions",title:"Watchdog Externo",subtitle:"Executa no GitHub Actions, fora do Supabase e do Vercel.",maxAge:1200000}
+    ];
+    $("diagSynthetic").innerHTML=sources.map(s=>{
+      const row=diagLatestSynthetic(s.key);
+      const age=diagSyntheticAge(s.key);
+      const state=!row?"warn":row.ok===false?"bad":age>s.maxAge?"warn":"ok";
+      const label=!row?"AGUARDANDO":row.ok===false?"FALHA":age>s.maxAge?"ATRASADO":"ONLINE";
+      return '<article class="diag-synthetic-card '+state+'">'+
+        '<div class="diag-synthetic-top"><div><span>'+esc(s.title)+'</span><small>'+esc(s.subtitle)+'</small></div><b>'+label+'</b></div>'+
+        '<div class="diag-synthetic-metrics">'+
+          '<div><span>Último check</span><b>'+(row?humanAge(age):"—")+'</b></div>'+
+          '<div><span>Site</span><b class="'+(row?.site_ok?"buy":"")+'">'+(row?(row.site_ok?"OK":"FALHA"):"—")+'</b></div>'+
+          '<div><span>Supabase</span><b class="'+(row?.db_ok?"buy":"")+'">'+(row?(row.db_ok?"OK":"FALHA"):"—")+'</b></div>'+
+          '<div><span>Build visto</span><b>'+esc(row?.site_build||"—")+'</b></div>'+
+        '</div>'+
+        '<div class="diag-synthetic-foot"><span>Site '+(row?.site_latency_ms!=null?diagDuration(row.site_latency_ms):"—")+'</span><span>DB '+(row?.db_latency_ms!=null?diagDuration(row.db_latency_ms):"—")+'</span></div>'+
+      '</article>';
+    }).join("");
+  }
+
+    if($("diagIssueCount")){
     $("diagIssueCount").textContent=issues.length?issues.length+" ALERTA"+(issues.length===1?"":"S"):"0 ALERTAS";
     $("diagIssueCount").className="pill "+(bad?"warn":warns?"warn":"ok");
   }
@@ -930,6 +995,10 @@ function diagnosticsSnapshotText(){
     "SAÚDE:"
   ];
   for(const n of nodes)lines.push("- "+n.name+": "+diagStateLabel(n.state)+" · "+n.label+" · "+n.detail);
+  const sw=diagSyntheticState();
+  lines.push("","WATCHDOG:");
+  lines.push("- Cloud: "+(sw.cloud?(sw.cloud.ok?"OK":"FALHA")+" · "+humanAge(sw.cloudAge):"sem rodada"));
+  lines.push("- Externo: "+(sw.external?(sw.external.ok?"OK":"FALHA")+" · "+humanAge(sw.externalAge):"sem rodada"));
   lines.push("","ALERTAS:");
   if(!issues.length)lines.push("- Nenhum alerta detectado.");
   else for(const x of issues)lines.push("- ["+diagStateLabel(x.severity)+"] "+x.code+" · "+x.title+" · "+x.detail);

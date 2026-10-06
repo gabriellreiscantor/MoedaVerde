@@ -1,0 +1,129 @@
+name: Synthetic Watchdog
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/synthetic-watchdog.yml"
+      - "web/version.json"
+      - "supabase/functions/mv-synthetic-watchdog/**"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: synthetic-watchdog
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      SITE_VERSION_URL: https://moedaverde.vercel.app/web/version.json
+      SUPABASE_URL: https://orobapuvftxknyxtouks.supabase.co
+      SUPABASE_KEY: sb_publishable_Z6czo8zBCg5-Dw0lvD1Uvg_UHw5AM0r
+      WATCHDOG_URL: https://orobapuvftxknyxtouks.supabase.co/functions/v1/mv-synthetic-watchdog?source=github-actions
+
+    steps:
+      - name: Probe production independently
+        shell: bash
+        run: |
+          set +e
+          failed=0
+          echo "### MoedaVerde Synthetic Watchdog" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Probing Vercel..."
+          if curl -fsS --max-time 12 "$SITE_VERSION_URL?github_watchdog=$(date +%s)" -o /tmp/version.json; then
+            if python3 - <<'PY'
+import json
+d=json.load(open('/tmp/version.json'))
+assert isinstance(d.get('build'), str) and d['build']
+assert d.get('auto_reload') is False
+print("build", d["build"])
+PY
+            then
+              echo "- Vercel: OK" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- Vercel: INVALID BUILD MANIFEST" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+          else
+            echo "- Vercel: FAIL" >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+          fi
+
+          echo "Probing Supabase REST..."
+          if curl -fsS --max-time 12             -H "apikey: $SUPABASE_KEY"             -H "Authorization: Bearer $SUPABASE_KEY"             "$SUPABASE_URL/rest/v1/mv_agent_releases?select=version&active=eq.true&channel=eq.stable&platform=eq.windows-x64&limit=1"             -o /tmp/supabase.json; then
+            if python3 - <<'PY'
+import json
+d=json.load(open('/tmp/supabase.json'))
+assert isinstance(d, list) and len(d) >= 1 and d[0].get("version")
+print("stable", d[0]["version"])
+PY
+            then
+              echo "- Supabase REST + DB: OK" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- Supabase REST + DB: INVALID RESPONSE" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+          else
+            echo "- Supabase REST + DB: FAIL" >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+          fi
+
+          echo "Calling cloud watchdog..."
+          if curl -fsS --max-time 15 "$WATCHDOG_URL&run=$(date +%s)" -o /tmp/watchdog.json; then
+            if python3 - <<'PY'
+import json
+d=json.load(open('/tmp/watchdog.json'))
+assert d.get("ok") is True
+assert d.get("site",{}).get("ok") is True
+assert d.get("supabase",{}).get("ok") is True
+print(json.dumps(d, indent=2))
+PY
+            then
+              echo "- Cross-provider watchdog: OK" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- Cross-provider watchdog: REPORTED FAILURE" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+          else
+            echo "- Cross-provider watchdog: FAIL" >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+          fi
+
+          exit "$failed"
+
+      - name: Open or update incident
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +e
+          gh label create synthetic-watchdog --repo "$GITHUB_REPOSITORY" --color D73A4A --description "Synthetic infrastructure monitoring" 2>/dev/null || true
+          issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label synthetic-watchdog --json number --jq '.[0].number' 2>/dev/null)"
+          body="Synthetic watchdog failed at $(date -u +'%Y-%m-%dT%H:%M:%SZ'). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "$body" || true
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "MoedaVerde synthetic watchdog failure" --label synthetic-watchdog --body "$body" || true
+          fi
+
+      - name: Close recovered incident
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +e
+          issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label synthetic-watchdog --json number --jq '.[0].number' 2>/dev/null)"
+          if [ -n "$issue" ]; then
+            gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Synthetic watchdog recovered at $(date -u +'%Y-%m-%dT%H:%M:%SZ')." || true
+          fi
