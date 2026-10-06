@@ -531,7 +531,25 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261006-1445"></script>
-<div id="buildStamp" style="position:fixed;right:8px;bottom:6px;z-index:9999;font:11px/1.2 monospace;opacity:.45;pointer-events:none">build 20261006-1445</div>
+<div id="frontendDiag" style="position:fixed;left:8px;bottom:6px;z-index:10000;padding:5px 8px;border-radius:7px;background:#111;color:#fff;font:11px/1.2 monospace;opacity:.85">HTML OK · módulo aguardando</div>
+<script>
+(function(){
+  window.__mvHtmlBoot=Date.now();
+  document.addEventListener("click",function(e){
+    var btn=e.target&&e.target.closest?e.target.closest("#scan"):null;
+    if(!btn)return;
+    var d=document.getElementById("frontendDiag");
+    if(d)d.textContent="CLIQUE OK · aguardando scanner";
+    setTimeout(function(){
+      var d2=document.getElementById("frontendDiag");
+      if(!d2)return;
+      if(!window.__mvModuleReady)d2.textContent="CLIQUE OK · APP.JS NÃO INICIOU";
+      else if(!window.__mvScanEntered)d2.textContent="APP OK · CLIQUE NÃO ENTROU NO SCAN";
+    },1200);
+  },true);
+})();
+</script>
+<script type="module" src="./app.js?v=20261006-1452"></script>
+<div id="buildStamp" style="position:fixed;right:8px;bottom:6px;z-index:9999;font:11px/1.2 monospace;opacity:.45;pointer-events:none">build 20261006-1452</div>
 </body>
 </html>
