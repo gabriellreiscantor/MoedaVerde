@@ -4,9 +4,9 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-033
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[]};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-0518";
+const APP_BUILD="20261006-1222";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -151,6 +151,7 @@ function go(page){
   $("page-"+page).classList.add("active");
   $("title").textContent=titles[page][0];$("subtitle").textContent=titles[page][1];
   renderPage(page);
+  if(page==="models")loadLearningSummary(false).catch(e=>console.warn("learning summary",e));
   if(page==="diagnostics")loadDiagnostics(true).catch(e=>console.warn("diagnostics",e));
 }
 async function bootstrap(){
@@ -160,6 +161,7 @@ async function bootstrap(){
   render();
   ensureProfile().catch(()=>{});
   await refresh(false);
+  loadLearningSummary(false).catch(e=>console.warn("learning summary boot",e));
   if(S.settings?.operating_mode==="DEMO_AUTO"){
     S.settings.operating_mode="SIMULATION";
     sb.from("mv_settings").update({operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id).then(()=>{});
@@ -258,7 +260,10 @@ function startAutoRefresh(){
       .on("postgres_changes",{event:"*",schema:"public",table:"lab_demo_actions"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_trade_decisions"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"lab_predictions"},()=>refresh(false))
-      .on("postgres_changes",{event:"*",schema:"public",table:"lab_prediction_outcomes"},()=>refresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"lab_prediction_outcomes"},()=>{
+        refresh(false);
+        if($("page-models")?.classList.contains("active"))loadLearningSummary(false).catch(()=>{});
+      })
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_settings"},()=>refresh(false))
       .subscribe(status=>{
         S.realtimeStatus=String(status||"UNKNOWN");
@@ -1292,8 +1297,8 @@ function renderPredictions(){
       const arrow=direction==="BUY"?"↗":direction==="SELL"?"↘":"→";
       const prob=Math.max(0,Math.min(100,Number(r.prob||0)*100));
       $("oppsHero").innerHTML='<article class="opportunity-hero-card">'+
-        '<div class="opportunity-hero-kicker"><span><i></i> #1 NO RANKING ATUAL</span><b class="'+(q.qualified?"buy":"")+'">'+q.label+'</b></div>'+
-        '<div class="opportunity-hero-main"><div><small>Ativo selecionado pelo scanner</small><strong>'+esc(r.symbol||"—")+'</strong></div><span class="opportunity-hero-direction '+dClass+'">'+arrow+' '+esc(direction)+'</span></div>'+
+        '<div class="opportunity-hero-kicker"><span><i></i> #1 SINAL ANALÍTICO · NÃO É OPERAÇÃO</span><b class="'+(q.qualified?"buy":"")+'">'+q.label+'</b></div>'+
+        '<div class="opportunity-hero-main"><div><small>Ativo analisado pelo scanner</small><strong>'+esc(r.symbol||"—")+'</strong></div><span class="opportunity-hero-direction '+dClass+'">'+arrow+' '+esc(direction)+'</span></div>'+
         '<div class="opportunity-hero-metrics">'+
           '<div><span>Probabilidade</span><b>'+prob.toFixed(1)+'%</b></div>'+
           '<div><span>Margem</span><b>'+esc(r.margin??"—")+'</b></div>'+
@@ -1311,78 +1316,124 @@ function renderPredictions(){
       : '<div class="empty">Sem sinais ainda. O próximo scan vai preencher este radar.</div>';
   }
 }
-function renderModels(){
-  const stats=modelStats();
-  const base=S.models.length?S.models:[
-    {model_key:"trend_momentum",name:"Trend Momentum",slot:"champion"},
-    {model_key:"mean_reversion",name:"Mean Reversion",slot:"challenger"},
-    {model_key:"breakout",name:"Breakout",slot:"challenger"},
-    {model_key:"ensemble",name:"Ensemble",slot:"challenger"}
-  ];
-  const rows=base.map(m=>({...m,...(stats[m.model_key]||{})}));
-  const champion=rows.find(r=>String(r.slot).toLowerCase()==="champion")||rows[0];
-  const total=Object.values(stats).reduce((a,x)=>a+x.n,0);
-  const wins=Object.values(stats).reduce((a,x)=>a+x.w,0);
-  const agg=total?wins/total:null;
 
-  if($("modelSummary")){
-    $("modelSummary").innerHTML=rows.map((r,i)=>{
-      const acc=r.n?r.acc:null;
-      return '<div class="model model-dashboard">'+
-        '<div><span class="model-dot '+(String(r.slot).toLowerCase()==="champion"?"champion":"")+'"></span><b>'+esc(r.name||r.model_key)+'</b><small>'+String(r.n||0)+' resultados</small></div>'+
-        '<div><span class="tag">'+esc(r.slot||"—")+'</span><div class="score">'+(acc!=null?pct(acc):"coletando")+'</div></div>'+
-      '</div>';
-    }).join("");
+function modelBaseKey(value){
+  return String(value||"").replace(/_v\d+$/i,"");
+}
+async function loadLearningSummary(force=false){
+  if(!S.session||S.learningLoading)return;
+  if(!force&&S.learningSummary&&Date.now()-S.learningLoadedAt<20000){
+    renderModels();
+    return;
   }
-
-  if($("modelPageSummary")){
-    $("modelPageSummary").innerHTML=
-      '<div><span>Modelos ativos</span><b>'+rows.length+'</b></div>'+
-      '<div><span>Resultados</span><b>'+total+'</b></div>'+
-      '<div><span>Acerto agregado</span><b>'+(agg==null?"—":pct(agg))+'</b></div>'+
-      '<div><span>Champion</span><b>'+esc(champion?.name||champion?.model_key||"—")+'</b></div>';
-  }
-
-  if($("modelHero")){
-    const n=Number(champion?.n||0),acc=n?Number(champion.acc||0):null;
-    const maturity=n>=100?"AMOSTRA FORTE":n>=30?"AMOSTRA EM FORMAÇÃO":"COLETANDO EVIDÊNCIA";
-    const maturityClass=n>=100?"strong":n>=30?"qualified":"watch";
-    $("modelHero").innerHTML='<article class="model-champion-card">'+
-      '<div class="model-champion-top"><span><i></i> CHAMPION ATUAL</span><b class="signal-grade '+maturityClass+'">'+maturity+'</b></div>'+
-      '<div class="model-champion-main"><div><small>Modelo líder do laboratório</small><strong>'+esc(champion?.name||champion?.model_key||"—")+'</strong></div><div class="model-champion-score"><span>Acerto suavizado</span><b>'+(acc==null?"—":pct(acc))+'</b></div></div>'+
-      '<div class="model-champion-meta"><span>'+n+' resultados observados</span><i></i><span>slot '+esc(champion?.slot||"—")+'</span><i></i><span>versão '+esc(champion?.version||"—")+'</span></div>'+
-    '</article>';
-  }
-
-  if($("modelsTable")){
-    $("modelsTable").innerHTML='<div class="model-card-list">'+rows.map((r,i)=>{
-      const n=Number(r.n||0),acc=n?Number(r.acc||0):null;
-      const sample=Math.min(100,n/100*100);
-      const champ=String(r.slot).toLowerCase()==="champion";
-      return '<div class="model-card '+(champ?"champion":"")+'">'+
-        '<div class="model-card-head"><div><span class="model-card-index">'+String(i+1).padStart(2,"0")+'</span><strong>'+esc(r.name||r.model_key)+'</strong></div><span class="tag">'+esc(r.slot||"—")+'</span></div>'+
-        '<div class="model-card-metrics"><div><span>Resultados</span><b>'+n+'</b></div><div><span>Acerto</span><b>'+(acc==null?"—":pct(acc))+'</b></div></div>'+
-        '<div class="model-sample"><div><span>Força da amostra</span><b>'+Math.round(sample)+'%</b></div><div class="model-sample-track"><i style="width:'+sample.toFixed(1)+'%"></i></div></div>'+
-      '</div>';
-    }).join("")+'</div>';
-  }
-
-  if($("modelStats")){
-    const withData=rows.filter(r=>Number(r.n||0)>0);
-    const leader=withData.slice().sort((a,b)=>Number(b.acc||0)-Number(a.acc||0))[0];
-    $("modelStats").innerHTML='<div class="learning-health">'+
-      '<div class="learning-kpi"><span>Evidência acumulada</span><strong>'+total+'</strong><small>resultados resolvidos no laboratório</small></div>'+
-      '<div class="learning-stat-grid">'+
-        '<div><span>Modelos com dados</span><b>'+withData.length+' / '+rows.length+'</b></div>'+
-        '<div><span>Melhor histórico</span><b>'+esc(leader?.name||leader?.model_key||"—")+'</b></div>'+
-        '<div><span>Acerto agregado</span><b>'+(agg==null?"—":pct(agg))+'</b></div>'+
-        '<div><span>Status</span><b>'+(total>=100?"amadurecendo":total?"coletando":"sem amostra")+'</b></div>'+
-      '</div>'+
-      '<div class="learning-disclaimer"><i></i><p>Acurácia histórica é evidência de laboratório, não garantia de resultado futuro.</p></div>'+
-    '</div>';
+  S.learningLoading=true;
+  try{
+    const {data,error}=await withTimeout(sb.rpc("mv_get_learning_summary"),10000,"Resumo de aprendizado");
+    if(error)throw error;
+    S.learningSummary=data||null;
+    S.learningLoadedAt=Date.now();
+    S.learningError=null;
+  }catch(e){
+    console.warn("loadLearningSummary",e);
+    S.learningError=String(e?.message||e);
+  }finally{
+    S.learningLoading=false;
+    renderModels();
   }
 }
-function modelStats(){const o={};for(const x of S.outcomes){const k=x.model_key;o[k]??={n:0,w:0,acc:0};o[k].n++;if(x.is_correct)o[k].w++}for(const x of Object.values(o))x.acc=(x.w+8)/(x.n+16);return o}
+function learningStateHealth(summary=S.learningSummary){
+  const state=summary?.learning_state||null;
+  const latest=summary?.latest_resolved_at?new Date(summary.latest_resolved_at).getTime():0;
+  const stateAt=state?.updated_at?new Date(state.updated_at).getTime():0;
+  if(!state)return{state:"warn",label:"SEM ESTADO PERSISTENTE",detail:"O histórico está sendo coletado, mas não há estado formal de promoção carregado."};
+  if(latest&&(!stateAt||latest-stateAt>10*60000)){
+    return{state:"warn",label:"PERSISTÊNCIA ATRASADA",detail:"O histórico continua crescendo, mas o estado formal Champion/Challenger não acompanha as resoluções mais recentes."};
+  }
+  if(state.last_error)return{state:"bad",label:"ERRO NO APRENDIZADO",detail:String(state.last_error)};
+  return{state:"ok",label:"SINCRONIZADO",detail:"O estado persistente acompanha o histórico resolvido."};
+}
+
+function renderModels(){
+  const stats=modelStats(),summary=S.learningSummary;
+  const base=S.models.length?S.models:[
+    {model_key:"trend_momentum",name:"Trend Momentum",slot:"champion",version:"—"},
+    {model_key:"mean_reversion",name:"Mean Reversion",slot:"challenger",version:"—"},
+    {model_key:"breakout",name:"Breakout",slot:"challenger",version:"—"},
+    {model_key:"ensemble",name:"Ensemble",slot:"challenger",version:"—"}
+  ];
+  const rows=base.map(m=>{const key=modelBaseKey(m.model_key);return{...m,stat_key:key,...(stats[key]||{})}});
+  const champion=rows.find(r=>String(r.slot).toLowerCase()==="champion")||rows[0];
+  const total=Number(summary?.resolved??Object.values(stats).reduce((a,x)=>a+x.n,0));
+  const wins=Number(summary?.correct??Object.values(stats).reduce((a,x)=>a+x.w,0));
+  const agg=Number.isFinite(Number(summary?.accuracy_pct))?Number(summary.accuracy_pct)/100:(total?wins/total:null);
+  const last24=Number(summary?.resolved_24h||0),stateHealth=learningStateHealth(summary);
+
+  if($("modelSummary")){
+    $("modelSummary").innerHTML=rows.map(r=>{
+      const acc=Number.isFinite(r.rawAcc)?r.rawAcc:(r.n?r.acc:null);
+      return '<div class="model model-dashboard"><div><span class="model-dot '+(String(r.slot).toLowerCase()==="champion"?"champion":"")+'"></span><b>'+esc(r.name||r.model_key)+'</b><small>'+String(r.n||0)+' resultados históricos</small></div><div><span class="tag">'+esc(r.slot||"—")+'</span><div class="score">'+(acc!=null?pct(acc):"coletando")+'</div></div></div>';
+    }).join("");
+  }
+  if($("modelPageSummary")){
+    $("modelPageSummary").innerHTML=
+      '<div><span>Resultados totais</span><b>'+total+'</b></div>'+
+      '<div><span>Últimas 24h</span><b>'+last24+'</b></div>'+
+      '<div><span>Acerto agregado</span><b>'+(agg==null?"—":pct(agg))+'</b></div>'+
+      '<div><span>Champion registrado</span><b>'+esc(champion?.name||champion?.model_key||"—")+'</b></div>';
+  }
+  if($("modelHero")){
+    const n=Number(champion?.n||0),rawAcc=Number.isFinite(champion?.rawAcc)?Number(champion.rawAcc):null,smoothAcc=n?Number(champion.acc||0):null;
+    const maturity=n>=500?"AMOSTRA ROBUSTA":n>=100?"AMOSTRA FORTE":n>=30?"AMOSTRA EM FORMAÇÃO":"COLETANDO EVIDÊNCIA";
+    const maturityClass=n>=100?"strong":n>=30?"qualified":"watch";
+    $("modelHero").innerHTML='<article class="model-champion-card">'+
+      '<div class="model-champion-top"><span><i></i> CHAMPION REGISTRADO</span><b class="signal-grade '+maturityClass+'">'+maturity+'</b></div>'+
+      '<div class="model-champion-main"><div><small>Modelo atualmente marcado como Champion no registro</small><strong>'+esc(champion?.name||champion?.model_key||"—")+'</strong></div><div class="model-champion-score"><span>Acerto histórico</span><b>'+(rawAcc==null?(smoothAcc==null?"—":pct(smoothAcc)):pct(rawAcc))+'</b></div></div>'+
+      '<div class="model-champion-meta"><span>'+n+' resultados resolvidos</span><i></i><span>slot '+esc(champion?.slot||"—")+'</span><i></i><span>versão '+esc(champion?.version||"—")+'</span></div>'+
+      '<div class="learning-persistence '+stateHealth.state+'"><b>'+esc(stateHealth.label)+'</b><span>'+esc(stateHealth.detail)+'</span></div>'+
+    '</article>';
+  }
+  if($("modelsTable")){
+    $("modelsTable").innerHTML='<div class="model-card-list">'+rows.map((r,i)=>{
+      const n=Number(r.n||0),rawAcc=Number.isFinite(r.rawAcc)?Number(r.rawAcc):null,sample=Math.min(100,n/500*100),champ=String(r.slot).toLowerCase()==="champion";
+      return '<div class="model-card '+(champ?"champion":"")+'"><div class="model-card-head"><div><span class="model-card-index">'+String(i+1).padStart(2,"0")+'</span><strong>'+esc(r.name||r.model_key)+'</strong></div><span class="tag">'+esc(r.slot||"—")+'</span></div><div class="model-card-metrics"><div><span>Resultados</span><b>'+n+'</b></div><div><span>Acerto histórico</span><b>'+(rawAcc==null?"—":pct(rawAcc))+'</b></div></div><div class="model-sample"><div><span>Força da amostra</span><b>'+Math.round(sample)+'%</b></div><div class="model-sample-track"><i style="width:'+sample.toFixed(1)+'%"></i></div></div></div>';
+    }).join("")+'</div>';
+  }
+  if($("modelStats")){
+    const withData=rows.filter(r=>Number(r.n||0)>0),leader=withData.slice().sort((a,b)=>Number(b.rawAcc??b.acc??0)-Number(a.rawAcc??a.acc??0))[0];
+    const persistent=summary?.learning_state||{},persistentCount=Number(persistent.resolved_count||0),latest=summary?.latest_resolved_at?new Date(summary.latest_resolved_at).getTime():0;
+    $("modelStats").innerHTML='<div class="learning-health"><div class="learning-kpi"><span>Evidência acumulada</span><strong>'+total+'</strong><small>todo o histórico resolvido no banco</small></div><div class="learning-stat-grid">'+
+      '<div><span>Modelos com dados</span><b>'+withData.length+' / '+rows.length+'</b></div>'+
+      '<div><span>Melhor histórico</span><b>'+esc(leader?.name||leader?.model_key||"—")+'</b></div>'+
+      '<div><span>Acerto agregado</span><b>'+(agg==null?"—":pct(agg))+'</b></div>'+
+      '<div><span>Resolvidos em 24h</span><b>'+last24+'</b></div>'+
+      '<div><span>Estado persistente</span><b class="'+(stateHealth.state==="ok"?"buy":stateHealth.state==="bad"?"sell":"")+'">'+persistentCount+'</b></div>'+
+      '<div><span>Última resolução</span><b>'+(latest?humanAge(Date.now()-latest):"—")+'</b></div></div>'+
+      (S.learningError?'<div class="learning-persistence bad"><b>FALHA AO LER HISTÓRICO TOTAL</b><span>'+esc(S.learningError)+'</span></div>':'')+
+      '<div class="learning-disclaimer"><i></i><p>Acurácia histórica é evidência de laboratório, não garantia de resultado futuro.</p></div></div>';
+  }
+  if($("modelSymbolStats")){
+    const symbols=Array.isArray(summary?.by_symbol)?summary.by_symbol:[];
+    $("modelSymbolStats").innerHTML=symbols.length?'<div class="learning-symbol-list">'+symbols.map((s,i)=>{
+      const acc=Number(s.accuracy_pct),n=Number(s.resolved||0),cls=Number.isFinite(acc)&&acc>=55?"strong":Number.isFinite(acc)&&acc>=50?"qualified":"watch";
+      return '<div class="learning-symbol-row"><span class="learning-symbol-rank">'+String(i+1).padStart(2,"0")+'</span><strong>'+esc(s.symbol||"—")+'</strong><div><span>Resultados</span><b>'+n+'</b></div><div><span>Acertos / erros</span><b>'+Number(s.correct||0)+' / '+Number(s.wrong||0)+'</b></div><span class="signal-grade '+cls+'">'+(Number.isFinite(acc)?acc.toFixed(2)+"%":"—")+'</span></div>';
+    }).join("")+'</div>':'<div class="empty">'+(S.learningLoading?"Carregando histórico completo…":"Ainda não há resultados resolvidos por ativo.")+'</div>';
+  }
+}
+function modelStats(){
+  const o={};
+  if(Array.isArray(S.learningSummary?.by_model)&&S.learningSummary.by_model.length){
+    for(const row of S.learningSummary.by_model){
+      const k=modelBaseKey(row.model_key),n=Number(row.resolved||0),w=Number(row.correct||0);
+      o[k]={n,w,acc:(w+8)/(n+16),rawAcc:Number.isFinite(Number(row.accuracy_pct))?Number(row.accuracy_pct)/100:null,wrong:Number(row.wrong||0),latest:row.latest_resolved_at||null};
+    }
+    return o;
+  }
+  for(const x of S.outcomes){
+    const k=modelBaseKey(x.model_key);o[k]??={n:0,w:0,acc:0,rawAcc:null,wrong:0};o[k].n++;if(x.is_correct)o[k].w++;else if(x.is_correct===false)o[k].wrong++;
+  }
+  for(const x of Object.values(o)){x.acc=(x.w+8)/(x.n+16);x.rawAcc=x.n?x.w/x.n:null}
+  return o;
+}
 function renderJournal(){
   const rows=S.trades.slice(0,80);
   const settled=rows.filter(r=>r.settled_at||r.result);
@@ -2142,22 +2193,27 @@ function renderOperatingMode(){
       '</div>';
     return;
   }
-  if(!d){box.innerHTML='<div class="brain-decision-shell brain-note-state"><div class="brain-decision-head"><span class="brain-auto"><i></i> MARKET BRAIN</span><span class="brain-mode">SIMULATION</span></div><div class="brain-note neutral"><strong>Nenhuma decisão ainda</strong><small>O próximo scan vai escolher automaticamente a melhor oportunidade e explicar a decisão aqui.</small></div></div>';return}
-  const yes=d.decision==="WOULD_TRADE"||d.decision==="EXECUTE_DEMO"||d.decision==="EXECUTED_DEMO";
-  const label=d.decision==="EXECUTED_DEMO"?"DEMO EXECUTADA":d.decision==="EXECUTION_FAILED"?"EXECUÇÃO BLOQUEADA":yes?"EU OPERARIA":"NÃO OPERARIA";
-  const reason=humanDecisionReason(d.block_reason);
-  const probability=Math.max(0,Math.min(100,Number(d.probability||0)*100));
-  const direction=String(d.direction||"—").toUpperCase();
-  const directionClass=direction==="BUY"?"buy":direction==="SELL"?"sell":"hold";
-  const arrow=direction==="BUY"?"↗":direction==="SELL"?"↘":"→";
-  const modelLabel=String(d.model_key||"—").replaceAll("_"," ");
+  if(!d){box.innerHTML='<div class="brain-decision-shell brain-note-state"><div class="brain-decision-head"><span class="brain-auto"><i></i> MARKET BRAIN</span><span class="brain-mode">SIMULAÇÃO</span></div><div class="brain-note neutral"><strong>Nenhuma decisão ainda</strong><small>O próximo scan vai escolher automaticamente a melhor oportunidade e explicar a decisão aqui.</small></div></div>';return}
+  const decision=String(d.decision||""),decisionMode=String(d.mode||"SIMULATION").toUpperCase(),simulation=decisionMode==="SIMULATION";
+  const yes=decision==="WOULD_TRADE"||decision==="EXECUTE_DEMO"||decision==="EXECUTED_DEMO";
+  const label=decision==="EXECUTED_DEMO"?"DEMO EXECUTADA":decision==="EXECUTION_FAILED"?"EXECUÇÃO FALHOU":decision==="EXECUTE_DEMO"?"ORDEM DEMO ENVIADA":simulation&&decision==="WOULD_TRADE"?"TERIA OPERADO":"NÃO OPERARIA";
+  let reason=humanDecisionReason(d.block_reason);
+  if(simulation&&decision==="WOULD_TRADE")reason="Critérios atendidos na simulação. Nenhuma ordem foi enviada ao Agent ou à Hezilex.";
+  const probability=Math.max(0,Math.min(100,Number(d.probability||0)*100)),direction=String(d.direction||"—").toUpperCase(),directionClass=direction==="BUY"?"buy":direction==="SELL"?"sell":"hold",arrow=direction==="BUY"?"↗":direction==="SELL"?"↘":"→",modelLabel=String(d.model_key||"—").replaceAll("_"," "),hezSymbol=String(S.status?.current_symbol||"—");
+  let executionState,executionDetail,executionClass="neutral";
+  if(simulation){executionState="SIMULAÇÃO — NENHUMA ORDEM ENVIADA";executionDetail="Ativo analisado: "+String(d.symbol||"—")+" · Hezilex permanece em "+hezSymbol+".";executionClass="simulation"}
+  else if(decision==="EXECUTED_DEMO"){executionState="EXECUÇÃO DEMO CONFIRMADA";executionDetail="O Agent confirmou a ordem DEMO. Ativo reportado pela Hezilex: "+hezSymbol+".";executionClass="executed"}
+  else if(decision==="EXECUTE_DEMO"){executionState="ORDEM DEMO ENVIADA — AGUARDANDO CONFIRMAÇÃO";executionDetail="Sinal: "+String(d.symbol||"—")+" · ativo atual reportado: "+hezSymbol+".";executionClass="pending"}
+  else if(decision==="EXECUTION_FAILED"){executionState="NÃO EXECUTADO";executionDetail="O Agent não confirmou a execução. Hezilex reporta "+hezSymbol+".";executionClass="failed"}
+  else{executionState="SEM ORDEM";executionDetail="A decisão foi bloqueada antes de qualquer execução."}
   box.innerHTML='<div class="brain-decision-shell">'+
     '<div class="brain-decision-head">'+
       '<span class="brain-auto"><i></i> AUTO-SELECIONADO PELO SCANNER</span>'+
-      '<span class="brain-mode">'+esc(d.mode||"SIMULATION")+'</span>'+
+      '<span class="brain-mode">'+esc(simulation?"SIMULAÇÃO · SEM ORDEM":decisionMode)+'</span>'+
     '</div>'+
+    '<div class="brain-execution-banner '+executionClass+'"><strong>'+esc(executionState)+'</strong><small>'+esc(executionDetail)+'</small></div>'+
     '<div class="brain-trade-row">'+
-      '<div class="brain-symbol-wrap"><small>Melhor oportunidade da rodada</small><strong class="brain-symbol">'+esc(d.symbol||"—")+'</strong></div>'+
+      '<div class="brain-symbol-wrap"><small>'+(simulation?"Ativo analisado — não executado":"Ativo da decisão")+'</small><strong class="brain-symbol">'+esc(d.symbol||"—")+'</strong></div>'+
       '<div class="brain-direction '+directionClass+'"><span>'+arrow+'</span>'+esc(direction)+'</div>'+
     '</div>'+
     '<div class="brain-confidence">'+
