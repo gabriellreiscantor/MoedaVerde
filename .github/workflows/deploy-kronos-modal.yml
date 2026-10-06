@@ -37,7 +37,7 @@ jobs:
         run: python -m py_compile services/kronos/modal_app.py
 
       - name: Deploy Kronos Shadow
-        run: modal deploy services/kronos/modal_app.py --name moedaverde-kronos-shadow --stream-logs
+        run: modal deploy services/kronos/modal_app.py --name moedaverde-kronos-shadow
 
       - name: Inspect deployed function
         run: |
