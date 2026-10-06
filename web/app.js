@@ -168,6 +168,7 @@ function startAutoRefresh(){
       .on("postgres_changes",{event:"*",schema:"public",table:"lab_predictions"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"lab_prediction_outcomes"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_settings"},()=>refresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"mv_agent_releases"},()=>loadLatestRelease().catch(()=>{}))
       .subscribe();
   }catch(e){console.warn("realtime",e)}
 }
