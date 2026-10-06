@@ -238,12 +238,29 @@ async function checkForAppUpdate(){
     const r=await fetch("./version.json?t="+Date.now(),{cache:"no-store"});
     if(!r.ok)return;
     const j=await r.json();
-    if(j?.build&&j.build!==APP_BUILD){
-      const u=new URL(location.href);
-      u.searchParams.set("v",j.build);
-      location.replace(u.toString());
+    const target=String(j?.build||"").trim();
+    if(!target||target===APP_BUILD){
+      sessionStorage.removeItem("mv_web_reload_target");
+      return;
     }
-  }catch{}
+
+    const u=new URL(location.href);
+    const currentParam=u.searchParams.get("v");
+    const attempted=sessionStorage.getItem("mv_web_reload_target");
+
+    // Never enter a reload loop if Vercel temporarily serves files from
+    // different deployments. One automatic reload per target build is enough.
+    if(currentParam===target||attempted===target){
+      console.warn("MoedaVerde: build mismatch after reload; waiting for deploy convergence.",{app:APP_BUILD,target});
+      return;
+    }
+
+    sessionStorage.setItem("mv_web_reload_target",target);
+    u.searchParams.set("v",target);
+    location.replace(u.toString());
+  }catch(e){
+    console.warn("MoedaVerde: version check failed",e);
+  }
 }
 function renderLiveState(){
   const st=S.status,online=st&&Date.now()-new Date(st.updated_at).getTime()<90000;
