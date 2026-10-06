@@ -4,13 +4,14 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261005-203
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],release:null,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,releaseTimer:null,operateConfirmUntil:0};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261005-2038";
+const APP_BUILD="20261005-2219";
 
 boot();
 async function boot(){
   bind();
+  await loadLatestRelease().catch(()=>{});
   const {data}=await sb.auth.getSession(); S.session=data.session;
   if(S.session){showApp();await bootstrap()}else showAuth();
   sb.auth.onAuthStateChange(async(_,session)=>{S.session=session;if(session){showApp();await bootstrap()}else{stopAutoRefresh();showAuth()}});
@@ -50,8 +51,8 @@ function togglePasswordVisibility(){
   $("togglePassword").setAttribute("aria-label",show?"Ocultar senha":"Mostrar senha");
   $("togglePassword").title=show?"Ocultar senha":"Mostrar senha";
 }
-function showAuth(){$("auth").classList.remove("hidden");$("app").classList.add("hidden")}
-function showApp(){$("auth").classList.add("hidden");$("app").classList.remove("hidden");$("userEmail").textContent=S.session?.user?.email||""}
+function showAuth(){$("auth").classList.remove("hidden");$("app").classList.add("hidden");renderRelease()}
+function showApp(){$("auth").classList.add("hidden");$("app").classList.remove("hidden");$("userEmail").textContent=S.session?.user?.email||"";renderRelease()}
 function go(page){
   document.querySelectorAll(".nav").forEach(x=>x.classList.toggle("active",x.dataset.page===page));
   document.querySelectorAll(".page").forEach(x=>x.classList.remove("active"));
@@ -71,6 +72,7 @@ async function bootstrap(){
     sb.from("mv_settings").update({operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id).then(()=>{});
   }
   startAutoRefresh();
+  loadLatestRelease().catch(()=>{});
   if(localStorage.getItem("mv_running")==="1")startCentral(false);
 }
 async function ensureProfile(){
@@ -147,7 +149,9 @@ function startAutoRefresh(){
   S.fullRefreshTimer=setInterval(()=>{if(!document.hidden)refresh(false)},30000);
   S.uiTimer=setInterval(()=>{renderControlState();renderActivity();renderReadiness();renderHealth()},1000);
   S.versionTimer=setInterval(()=>checkForAppUpdate(),15000);
+  S.releaseTimer=setInterval(()=>loadLatestRelease().catch(()=>{}),60000);
   checkForAppUpdate();
+  loadLatestRelease().catch(()=>{});
   try{
     S.liveChannel=sb.channel("mv-dashboard-live")
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_extension_status"},payload=>{
@@ -172,9 +176,62 @@ function stopAutoRefresh(){
   if(S.fullRefreshTimer)clearInterval(S.fullRefreshTimer);
   if(S.uiTimer)clearInterval(S.uiTimer);
   if(S.versionTimer)clearInterval(S.versionTimer);
+  if(S.releaseTimer)clearInterval(S.releaseTimer);
   if(S.liveChannel){try{sb.removeChannel(S.liveChannel)}catch{}}
-  S.healthTimer=null;S.fullRefreshTimer=null;S.uiTimer=null;S.versionTimer=null;S.liveChannel=null;
+  S.healthTimer=null;S.fullRefreshTimer=null;S.uiTimer=null;S.versionTimer=null;S.releaseTimer=null;S.liveChannel=null;
 }
+async function loadLatestRelease(){
+  const {data,error}=await sb.from("mv_agent_releases")
+    .select("version,channel,platform,download_url,sha256,size_bytes,notes,mandatory,published_at")
+    .eq("active",true)
+    .eq("channel","stable")
+    .eq("platform","windows-x64")
+    .order("published_at",{ascending:false})
+    .limit(1)
+    .maybeSingle();
+  if(error)throw error;
+  S.release=data||null;
+  renderRelease();
+}
+function safeReleaseUrl(value){
+  try{
+    const u=new URL(String(value||""));
+    return u.protocol==="https:"&&u.hostname==="orobapuvftxknyxtouks.supabase.co"&&u.pathname.startsWith("/storage/v1/object/public/mv-agent-releases/")?u.toString():null;
+  }catch{return null}
+}
+function fileSize(bytes){
+  const n=Number(bytes);
+  if(!Number.isFinite(n)||n<=0)return"—";
+  if(n>=1024*1024)return(n/1024/1024).toFixed(1).replace(".",",")+" MB";
+  return(n/1024).toFixed(0)+" KB";
+}
+function renderRelease(){
+  const r=S.release,url=safeReleaseUrl(r?.download_url),enabled=!!(r&&url);
+  const version=r?.version?"v"+r.version:"—";
+  if($("releaseVersion"))$("releaseVersion").textContent=version;
+  if($("releaseSize"))$("releaseSize").textContent=fileSize(r?.size_bytes);
+  if($("releaseDate"))$("releaseDate").textContent=r?.published_at?new Date(r.published_at).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}):"—";
+  if($("releaseSha"))$("releaseSha").textContent=r?.sha256?String(r.sha256).slice(0,12)+"…":"—";
+  if($("releaseNotes"))$("releaseNotes").textContent=r?.notes||"O mesmo release alimenta o download do site e o auto-update do aplicativo.";
+  if($("sidebarReleaseVersion"))$("sidebarReleaseVersion").textContent=enabled?"MoedaVerde "+version:"MoedaVerde Windows";
+  if($("sidebarReleaseMeta"))$("sidebarReleaseMeta").textContent=enabled?(fileSize(r.size_bytes)+" · Windows x64 · stable"):"versão estável indisponível";
+  for(const id of ["releaseDownload","sidebarDownload","authDownload"]){
+    const el=$(id);if(!el)continue;
+    if(enabled){
+      el.href=url;
+      el.removeAttribute("aria-disabled");
+      el.classList.remove("disabled");
+      el.setAttribute("data-release-version",r.version);
+      el.onclick=()=>pushActivity("release","Download do desktop","MoedaVerde v"+r.version+" · Windows x64","ok");
+    }else{
+      el.href="#";
+      el.setAttribute("aria-disabled","true");
+      el.classList.add("disabled");
+      el.onclick=e=>e.preventDefault();
+    }
+  }
+}
+
 async function checkForAppUpdate(){
   try{
     const r=await fetch("./version.json?t="+Date.now(),{cache:"no-store"});
