@@ -975,3 +975,208 @@ button,a,input,select,textarea{touch-action:manipulation}
   .chart-card canvas{height:210px!important}
   .auth-card{padding:21px 15px}
 }
+
+
+/* ===== MOBILE APP LAYOUT · 20261006-1925 ===== */
+@media (max-width:720px){
+  /* App shell */
+  .shell{display:block!important;width:100%!important;min-width:0!important}
+  .sidebar{
+    position:sticky!important;top:0!important;z-index:999!important;
+    width:100%!important;height:auto!important;
+    padding:max(7px,env(safe-area-inset-top)) 10px 7px!important;
+    border-right:0!important;border-bottom:1px solid rgba(88,239,145,.10)!important;
+    background:rgba(4,10,6,.94)!important;
+    backdrop-filter:blur(18px)!important;-webkit-backdrop-filter:blur(18px)!important;
+  }
+  .sidebar .brand,.sidebar .sidebar-label,.sidebar .sidebar-card,.sidebar .aside-foot,.technical-nav{display:none!important}
+  .sidebar>nav{display:flex!important;gap:6px!important;overflow-x:auto!important;overflow-y:hidden!important;width:100%!important;padding:0!important;scrollbar-width:none!important}
+  .sidebar>nav::-webkit-scrollbar{display:none!important}
+  .sidebar .nav{
+    flex:0 0 auto!important;min-width:auto!important;min-height:42px!important;
+    padding:9px 12px!important;border:1px solid transparent!important;border-radius:12px!important;
+    justify-content:center!important;gap:7px!important;font-size:13px!important;white-space:nowrap!important;
+  }
+  .sidebar .nav.active{
+    background:rgba(88,239,145,.075)!important;
+    border-color:rgba(88,239,145,.18)!important;
+    box-shadow:inset 0 -2px 0 var(--green)!important;
+  }
+  .sidebar .nav-icon{font-size:14px!important;width:auto!important}
+
+  main{
+    display:block!important;width:100%!important;max-width:none!important;min-width:0!important;
+    padding:16px 12px max(34px,calc(22px + env(safe-area-inset-bottom)))!important;
+    overflow-x:hidden!important;
+  }
+
+  /* Header */
+  .topbar{
+    display:flex!important;flex-direction:column!important;align-items:flex-start!important;
+    gap:11px!important;margin:0 0 14px!important;padding:0!important
+  }
+  .topbar h2{font-size:30px!important;line-height:1.04!important;margin-bottom:6px!important}
+  .topbar p{font-size:13px!important}
+  .top-actions{
+    display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;
+    width:100%!important;gap:6px!important
+  }
+  .top-actions .pill{
+    min-width:0!important;justify-content:center!important;text-align:center!important;
+    padding:8px 6px!important;font-size:7.5px!important;letter-spacing:.05em!important;
+    overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important
+  }
+
+  /* Make dashboard a deliberate mobile sequence */
+  .dashboard-main.pro-main{
+    display:flex!important;flex-direction:column!important;gap:10px!important;width:100%!important;
+  }
+  .dashboard-main.pro-main>.simple-robot-card{order:1!important;width:100%!important}
+  .dashboard-main.pro-main>.chart-card{order:2!important;width:100%!important}
+
+  .card{
+    width:100%!important;max-width:100%!important;min-width:0!important;
+    min-height:0!important;height:auto!important;
+    padding:14px!important;border-radius:16px!important;overflow:hidden!important
+  }
+  .full-card,.dashboard-main .card{min-height:0!important}
+  .card-head{align-items:flex-start!important;gap:9px!important;margin-bottom:13px!important}
+  .card-head h3{font-size:17px!important;line-height:1.2!important}
+  .card-head small{font-size:10px!important;line-height:1.45!important}
+  .section-kicker{font-size:8.5px!important;letter-spacing:.12em!important}
+
+  /* Robot card = first and compact */
+  .simple-robot-card{
+    background:
+      radial-gradient(circle at 88% 0%,rgba(88,239,145,.06),transparent 30%),
+      linear-gradient(180deg,rgba(13,23,17,.96),rgba(7,13,9,.97))!important;
+    border-color:rgba(88,239,145,.14)!important
+  }
+  .simple-robot-card .card-head{align-items:center!important}
+  .simple-robot-card .card-head .pill{font-size:8px!important;padding:7px 9px!important}
+  .central-hero{
+    margin:5px 0 10px!important;padding:12px!important;border-radius:14px!important
+  }
+  .central-orb{width:36px!important;height:36px!important;flex:0 0 36px!important}
+  .central-hero strong{font-size:13px!important}.central-hero small{font-size:9px!important}
+
+  /* Status: keep useful density instead of one gigantic card per row */
+  .simple-status-grid{
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    gap:7px!important;margin:9px 0!important
+  }
+  .simple-status-grid>div{
+    min-width:0!important;padding:10px!important;border-radius:11px!important;
+    background:rgba(255,255,255,.014)!important
+  }
+  .simple-status-grid span{font-size:8.5px!important;margin-bottom:4px!important}
+  .simple-status-grid b{font-size:11px!important;line-height:1.35!important;overflow-wrap:anywhere!important}
+
+  .simple-analysis-now{
+    border-top:1px solid var(--line)!important;padding-top:9px!important;margin-top:11px!important
+  }
+  .simple-analysis-now>div:nth-child(5),
+  .simple-analysis-now>div:nth-child(6){grid-column:span 1!important}
+  .simple-demo-scoreboard{
+    border-top:1px solid var(--line)!important;padding-top:9px!important;margin-top:11px!important
+  }
+  .simple-actions{margin-top:11px!important}
+  .simple-actions .btn{min-height:46px!important;font-size:13px!important;border-radius:12px!important}
+
+  /* Chart full width */
+  .chart-card{width:100%!important;min-width:0!important}
+  .chart-head{display:flex!important;flex-direction:column!important;align-items:stretch!important}
+  .chart-controls{
+    width:100%!important;display:grid!important;grid-template-columns:auto minmax(0,1fr)!important;
+    gap:8px!important;align-items:center!important
+  }
+  .tf-group{display:flex!important;width:max-content!important}
+  .tf{min-width:44px!important;min-height:36px!important}
+  .compact-select{width:100%!important;max-width:none!important;min-width:0!important}
+  .market-strip-pro,.market-strip{
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    width:100%!important;border-radius:11px!important
+  }
+  .market-strip>div{padding:9px!important;min-width:0!important}
+  .market-strip span{font-size:7px!important}.market-strip strong{font-size:11px!important}
+  .chart-shell,.chart-shell-pro{width:100%!important;min-width:0!important;border-radius:12px!important}
+  .chart-card canvas{width:100%!important;height:250px!important;max-width:100%!important}
+  .chart-watermark{font-size:6px!important;left:8px!important;bottom:6px!important}
+  .feed-audit{
+    display:grid!important;grid-template-columns:1fr!important;gap:6px!important;margin-top:7px!important
+  }
+  .feed-audit>div{padding:8px!important;border-radius:9px!important}
+  .feed-audit>div:nth-child(2),.feed-audit>div:nth-child(3){display:none!important}
+  .chart-foot{display:none!important}
+
+  /* Lower dashboard sections */
+  .grid-live,.grid2,.learning-grid,.connection-grid,.operate-grid{
+    display:grid!important;grid-template-columns:1fr!important;gap:10px!important;width:100%!important
+  }
+  .activity-card,.readiness-card{min-height:0!important}
+  .activity-row{grid-template-columns:45px 24px minmax(0,1fr)!important;gap:7px!important}
+  .activity-state{display:none!important}
+
+  /* Model lab */
+  .model-live-card,.model-tape-card{margin-top:10px!important}
+  .model-intent-grid{display:grid!important;grid-template-columns:1fr!important;gap:9px!important}
+  .model-intent-card{padding:12px!important;border-radius:13px!important}
+  .model-intent-head{margin-bottom:10px!important}
+  .model-intent-action{padding:9px 0!important}
+  .model-intent-action>span,.model-intent-action>b{font-size:18px!important}
+  .model-intent-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:6px!important}
+  .model-intent-metrics>div{padding:7px!important}
+  .model-intent-foot{font-size:8px!important}
+
+  .model-tape{
+    width:100%!important;max-width:100%!important;overflow-x:auto!important;
+    -webkit-overflow-scrolling:touch!important;overscroll-behavior-x:contain!important
+  }
+  .model-tape-head,.model-tape-row{
+    min-width:720px!important;
+    grid-template-columns:52px 125px 64px 86px 70px 130px 84px!important;
+    gap:8px!important;padding:8px 9px!important;font-size:9px!important
+  }
+
+  .model-champion-card{padding:14px!important}
+  .model-champion-main{flex-direction:column!important;align-items:flex-start!important;gap:9px!important;margin-top:13px!important}
+  .model-champion-main strong{font-size:24px!important}
+  .model-champion-score{text-align:left!important}
+  .model-card-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+
+  /* Secondary pages */
+  .page-intro{flex-direction:column!important;align-items:flex-start!important;gap:9px!important;margin-bottom:12px!important}
+  .page-intro h2{font-size:25px!important}
+  .page-summary-strip{grid-template-columns:repeat(2,minmax(0,1fr))!important;width:100%!important}
+  .settings-grid{grid-template-columns:1fr!important}
+  .settings-savebar{position:static!important;flex-direction:column!important;align-items:stretch!important}
+  .settings-savebar .save-btn{width:100%!important}
+
+  /* Touch */
+  input,select,textarea{font-size:16px!important;min-height:44px!important}
+  .btn,.text-btn,button{touch-action:manipulation}
+}
+
+@media (max-width:430px){
+  main{padding-left:10px!important;padding-right:10px!important}
+  .top-actions{grid-template-columns:1fr 1fr!important}
+  .top-actions .pill:last-child{grid-column:1/-1!important}
+  .card{padding:12px!important;border-radius:14px!important}
+  .simple-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .simple-analysis-now>div:nth-child(5),
+  .simple-analysis-now>div:nth-child(6){grid-column:1/-1!important}
+  .market-strip-pro,.market-strip{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .chart-card canvas{height:225px!important}
+  .chart-controls{grid-template-columns:1fr!important}
+  .tf-group{width:100%!important}.tf{flex:1!important}
+  .model-intent-metrics,.model-card-metrics{grid-template-columns:1fr 1fr!important}
+  .page-summary-strip{grid-template-columns:1fr!important}
+}
+
+@media (max-width:360px){
+  main{padding-left:8px!important;padding-right:8px!important}
+  .card{padding:10px!important}
+  .simple-status-grid{grid-template-columns:1fr!important}
+  .model-intent-metrics,.model-card-metrics{grid-template-columns:1fr!important}
+  .chart-card canvas{height:205px!important}
+}
