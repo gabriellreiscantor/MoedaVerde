@@ -1685,11 +1685,18 @@ function hezilexMarketFeed(){
       h:Number(x.h),
       l:Number(x.l),
       c:Number(x.c),
+      samples:Number(x.samples||0),
       closed:Number(x.ts)+60000<=Date.now()-1200
     }))
     .filter(x=>Number.isFinite(x.ts)&&Number.isFinite(x.o)&&Number.isFinite(x.h)&&Number.isFinite(x.l)&&Number.isFinite(x.c))
     .sort((a,b)=>a.ts-b.ts);
   const closed=rows.filter(x=>x.closed);
+  const tail=closed.slice(-6);
+  const frozen=tail.length>=6 && tail.every(x=>{
+    const sameC=Math.abs(x.c-tail[0].c)<1e-12;
+    const flat=Math.abs(x.h-x.l)<1e-12 && Math.abs(x.o-x.c)<1e-12;
+    return sameC&&flat&&x.samples>=3;
+  });
   return {
     symbol,
     price:Number(feed.price),
@@ -1697,6 +1704,7 @@ function hezilexMarketFeed(){
     source:String(feed.price_source||"hezilex_dom"),
     candles:rows,
     closed,
+    frozen,
     readyBase:closed.length>=21,
     readyKronos:closed.length>=40
   };
@@ -1759,6 +1767,9 @@ async function scan(manual=false){
         const hf=hezilexMarketFeed();
         let candles,marketSource,currentPrice,fetchedAt;
         if(hf&&compact(hf.symbol)===compact(symbol)){
+          if(hf.frozen){
+            throw Object.assign(new Error("feed Hezilex congelado · aguardando preço voltar a variar"),{code:"HEZILEX_FROZEN"});
+          }
           if(!hf.readyBase){
             const have=hf.closed.length;
             throw Object.assign(new Error("aquecendo histórico Hezilex · "+have+"/21 candles para modelos · "+have+"/40 para Kronos"),{code:"HEZILEX_WARMUP"});
@@ -1796,12 +1807,15 @@ async function scan(manual=false){
         }
       }catch(e){
         const isWarmup=e?.code==="HEZILEX_WARMUP";
+        const isFrozen=e?.code==="HEZILEX_FROZEN";
         const isMinuteLimit=e?.code==="TD_RATE_LIMIT";
         const isDailyLimit=e?.code==="TD_DAILY_LIMIT";
         const isLimit=isMinuteLimit||isDailyLimit;
-        const msg=isWarmup
-          ?String(e?.message||"aquecendo histórico Hezilex")
-          :isDailyLimit
+        const msg=isFrozen
+          ?String(e?.message||"feed Hezilex congelado")
+          :isWarmup
+            ?String(e?.message||"aquecendo histórico Hezilex")
+            :isDailyLimit
             ?"cota diária Twelve Data esgotada"
             :isMinuteLimit
               ?"limite por minuto Twelve Data"
@@ -1815,6 +1829,8 @@ async function scan(manual=false){
             message:isDailyLimit?"Aguardando renovação automática":"Aguardando próxima janela",
             retryAt:Date.now()+retry
           };
+        }else if(isFrozen){
+          S.feedState={kind:"frozen",message:"Feed Hezilex congelado",retryAt:null};
         }else if(isWarmup){
           S.feedState={kind:"warming",message:"Aquecendo histórico da Hezilex",retryAt:null};
         }else{
@@ -1822,7 +1838,7 @@ async function scan(manual=false){
         }
         failures.push(symbol+": "+msg);
         console.warn(symbol,e);
-        pushActivity("market",symbol+(isWarmup?" aquecendo":isLimit?" aguardando":" falhou"),msg,(isWarmup||isLimit)?"warn":"bad");
+        pushActivity("market",symbol+(isFrozen?" pausado":isWarmup?" aquecendo":isLimit?" aguardando":" falhou"),msg,(isFrozen||isWarmup||isLimit)?"warn":"bad");
       }
     }
 
