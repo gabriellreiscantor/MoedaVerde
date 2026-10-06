@@ -40,6 +40,37 @@ function isoOrNull(value: unknown): string | null {
   const d = new Date(String(value ?? ""));
   return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
+function sanitizeMarketMetadata(value: unknown) {
+  const metadata = objectOrEmpty(value);
+  const feed = objectOrEmpty(metadata.marketFeed);
+  const candlesRaw = Array.isArray(feed.candles) ? feed.candles : [];
+  const livePrice = finiteNumber(feed.price);
+  const symbol = String(feed.symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!candlesRaw.length || livePrice === null || livePrice <= 0) return metadata;
+
+  const tolerance =
+    symbol.includes("BTC") || symbol.includes("ETH") ? 0.20 :
+    symbol.includes("XAU") || symbol.includes("XAG") ? 0.10 :
+    0.05;
+
+  const candles = candlesRaw.filter((row: unknown) => {
+    const r = objectOrEmpty(row);
+    const values = [finiteNumber(r.o), finiteNumber(r.h), finiteNumber(r.l), finiteNumber(r.c)];
+    if (values.some((n) => n === null)) return false;
+    return values.every((n) => Math.abs((n as number) - livePrice) / livePrice <= tolerance);
+  }).slice(-120);
+
+  return {
+    ...metadata,
+    marketFeed: {
+      ...feed,
+      candles,
+      candle_count: candles.length,
+      sanitized: true,
+      sanitized_dropped: Math.max(0, candlesRaw.length - candles.length)
+    }
+  };
+}
 function oppositeDirection(direction: string): string {
   return direction === "BUY" ? "SELL" : direction === "SELL" ? "BUY" : "FLAT";
 }
@@ -619,6 +650,7 @@ Deno.serve(async (req) => {
       ]);
 
       const s = body?.status ?? {};
+      const sanitizedMetadata = sanitizeMarketMetadata(s.metadata);
       const statusRow = {
         install_id: installId,
         extension_version: String(s.extension_version ?? ""),
@@ -634,7 +666,7 @@ Deno.serve(async (req) => {
         synced_events: Math.max(0, Number(s.synced_events ?? 0)),
         queue_size: Math.max(0, Number(s.queue_size ?? 0)),
         last_message: s.last_message ? String(s.last_message).slice(0, 500) : null,
-        metadata: { ...objectOrEmpty(s.metadata), platform_key: platformKey, page_key: pageKey, calibration_revision: cloudCalibration?.revision ?? null },
+        metadata: { ...sanitizedMetadata, platform_key: platformKey, page_key: pageKey, calibration_revision: cloudCalibration?.revision ?? null },
         updated_at: new Date().toISOString()
       };
 
