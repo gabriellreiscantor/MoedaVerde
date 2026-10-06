@@ -106,6 +106,9 @@ class CloudBridge:
                     "calibrated": health.operational_count,
                     "availableSymbols": available_symbols,
                     "openTrade": open_trade,
+                    "marketFeed": (health.details or {}).get("market_feed"),
+                    "currentPrice": (health.details or {}).get("current_price"),
+                    "priceSource": (health.details or {}).get("price_source"),
                 },
             },
         )
