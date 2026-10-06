@@ -13,7 +13,7 @@
 <link rel="modulepreload" href="./config.js">
 <link rel="modulepreload" href="./engine.js">
 <link rel="modulepreload" href="https://esm.sh/@supabase/supabase-js@2.95.0?bundle" crossorigin>
-<link rel="stylesheet" href="./styles.css?v=20261005-2038">
+<link rel="stylesheet" href="./styles.css?v=20261005-2219">
 </head>
 <body>
 <div class="ambient ambient-a"></div>
@@ -44,7 +44,10 @@
       <span>Entrar na central</span><span class="btn-arrow">↗</span>
     </button>
     <div id="authMsg" class="msg"></div>
-    <div class="auth-foot"><span class="status-dot"></span> Ambiente privado · DEMO-first</div>
+    <div class="auth-foot auth-foot-actions">
+      <span><span class="status-dot"></span> Ambiente privado · DEMO-first</span>
+      <a id="authDownload" class="download-link disabled" href="#" aria-disabled="true">Baixar MoedaVerde para Windows</a>
+    </div>
   </form>
 </div>
 
@@ -66,6 +69,13 @@
     </nav>
 
     <div class="sidebar-card">
+      <div class="sidebar-card-top"><span class="status-dot"></span><span>Desktop app</span></div>
+      <strong id="sidebarReleaseVersion">MoedaVerde Windows</strong>
+      <small id="sidebarReleaseMeta">consultando versão estável…</small>
+      <a id="sidebarDownload" class="sidebar-download disabled" href="#" aria-disabled="true">Baixar para Windows ↓</a>
+    </div>
+
+    <div class="sidebar-card secondary-card">
       <div class="sidebar-card-top"><span class="status-dot"></span><span>Cloud memory</span></div>
       <strong>Supabase ativo</strong>
       <small>Histórico, modelos e calibrações sincronizados.</small>
@@ -305,6 +315,27 @@
     </section>
 
     <section id="page-connection" class="page">
+      <article class="card release-card">
+        <div class="card-head">
+          <div>
+            <div class="section-kicker">DESKTOP APP · WINDOWS</div>
+            <h3>Baixar MoedaVerde</h3>
+            <small>O mesmo release usado pelo auto-update do aplicativo.</small>
+          </div>
+          <span id="releaseChannelPill" class="pill ok">STABLE</span>
+        </div>
+        <div class="release-grid">
+          <div><span>Versão atual</span><strong id="releaseVersion">—</strong></div>
+          <div><span>Tamanho</span><strong id="releaseSize">—</strong></div>
+          <div><span>Publicado</span><strong id="releaseDate">—</strong></div>
+          <div><span>SHA-256</span><strong id="releaseSha">—</strong></div>
+        </div>
+        <div class="release-actions">
+          <a id="releaseDownload" class="btn primary release-download disabled" href="#" aria-disabled="true">Baixar MoedaVerde para Windows</a>
+          <small id="releaseNotes">Carregando informações da versão estável…</small>
+        </div>
+      </article>
+
       <div class="grid2">
         <article class="card form-card">
           <div class="section-kicker">LOCAL CONNECTION</div>
@@ -345,6 +376,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261005-2038"></script>
+<script type="module" src="./app.js?v=20261005-2219"></script>
 </body>
 </html>
