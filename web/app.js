@@ -4,9 +4,9 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-033
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-1222";
+const APP_BUILD="20261006-1325";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -201,7 +201,7 @@ async function refresh(force=false){
   // Secondary/history data loads after the useful UI is already visible.
   const [mods,preds,outs,trades,cals,decisions]=await Promise.all([
     sb.from("mv_model_registry")
-      .select("model_key,name,family,slot,version,enabled,promoted_at")
+      .select("model_key,name,family,slot,version,enabled,promoted_at,params")
       .eq("enabled",true).order("slot",{ascending:true}),
     sb.from("lab_predictions")
       .select("client_event_id,symbol,model_key,direction,confidence_score,buy_score,sell_score,calibrated_probability,regime,predicted_at,expires_at,entry_price")
@@ -1725,7 +1725,12 @@ async function scan(manual=false){
         const candles=await withTimeout(fetchCandles(api,symbol),12000,"Feed "+symbol);
         const a=analyze(symbol,candles);
         if(!a.stale){
-          await persistAnalysis(a);
+          const persisted=await persistAnalysis(a);
+          runKronosShadow(a,persisted).catch(e=>{
+            console.warn("Kronos Shadow",e);
+            pushActivity("market","Kronos Shadow indisponível",String(e?.message||e).slice(0,180),"warn");
+            renderActivity();
+          });
           await resolveExpired(a);
           analyses.push(a);
           pushActivity("market",symbol+" analisado",formatPrice(a.price)+" · "+a.regime,"ok");
@@ -1800,6 +1805,81 @@ async function persistAnalysis(a){
   const champion=(S.models.find(x=>x.slot==="champion")||{model_key:"trend_momentum"}).model_key;
   const rows=a.models.map(m=>{const hist=stats[m.key],emp=hist?.acc??.5,w=Math.min(.65,(hist?.n||0)/150),prob=m.confidence*(1-w)+emp*w;return{client_event_id:crypto.randomUUID(),install_id:install,snapshot_client_event_id:snapId,symbol:a.symbol,model_key:m.key,model_slot:m.key===champion?"champion":"challenger",direction:m.direction,confidence_score:m.confidence,buy_score:m.buyScore,sell_score:m.sellScore,calibrated_probability:prob,regime:a.regime,reasons:[],entry_price:a.price,predicted_at:predAt,expires_at:expires}});
   await sb.from("lab_predictions").insert(rows);
+  return{snapId,predAt,expires};
+}
+function kronosShadowModel(){
+  return S.models.find(m=>String(m.model_key)==="kronos_small_v1"&&String(m.slot).toLowerCase()==="shadow")||null;
+}
+function kronosShadowReady(model=kronosShadowModel()){
+  const p=model?.params||{};
+  return !!model&&p.shadow_only===true&&Number(p.decision_weight||0)===0&&p.endpoint_ready===true;
+}
+async function runKronosShadow(a,persisted){
+  const model=kronosShadowModel();
+  if(!kronosShadowReady(model)||!persisted?.snapId)return;
+  if(S.kronosShadowBusy.has(persisted.snapId))return;
+  S.kronosShadowBusy.add(persisted.snapId);
+  try{
+    const maxContext=Math.max(40,Math.min(512,Number(model.params?.max_context||512)));
+    const candles=(a.candles||[])
+      .filter(x=>x.closed!==false)
+      .slice(-Math.min(220,maxContext))
+      .map(x=>({ts:Number(x.ts),open:Number(x.o),high:Number(x.h),low:Number(x.l),close:Number(x.c)}));
+    if(candles.length<40)return;
+    const {data,error}=await withTimeout(sb.functions.invoke("mv-kronos-shadow",{body:{
+      model_key:"kronos_small_v1",
+      symbol:a.symbol,
+      timeframe_seconds:60,
+      horizon_minutes:5,
+      candles
+    }}),30000,"Kronos Shadow");
+    if(error)throw error;
+    const p=data?.prediction||data;
+    const buyProb=Math.max(0,Math.min(1,Number(p?.buy_probability)));
+    if(!Number.isFinite(buyProb)||!["BUY","SELL"].includes(String(p?.direction||"").toUpperCase()))throw new Error("Resposta Kronos inválida.");
+    const direction=String(p.direction).toUpperCase();
+    const confidence=direction==="BUY"?buyProb:1-buyProb;
+    const meta={
+      source:"kronos_shadow",
+      shadow_only:true,
+      decision_weight:0,
+      model_id:p.model_id||model.params?.model_id||"NeoQuasar/Kronos-small",
+      model_revision:p.model_revision||model.params?.model_revision||null,
+      tokenizer_id:p.tokenizer_id||model.params?.tokenizer_id||"NeoQuasar/Kronos-Tokenizer-base",
+      tokenizer_revision:p.tokenizer_revision||model.params?.tokenizer_revision||null,
+      source_commit:p.source_commit||model.params?.source_commit||null,
+      expected_price:Number.isFinite(Number(p.expected_price))?Number(p.expected_price):null,
+      uncertainty:Number.isFinite(Number(p.uncertainty))?Number(p.uncertainty):null,
+      latency_ms:Number.isFinite(Number(p.latency_ms))?Number(p.latency_ms):null,
+      context_candles:candles.length,
+      sample_paths:Number(p.sample_paths||model.params?.sample_paths||1),
+      trajectory:Array.isArray(p.trajectory)?p.trajectory.slice(0,5):[]
+    };
+    const row={
+      client_event_id:crypto.randomUUID(),
+      install_id:S.installation.install_id,
+      snapshot_client_event_id:persisted.snapId,
+      symbol:a.symbol,
+      model_key:"kronos_small_v1",
+      model_slot:"shadow",
+      direction,
+      confidence_score:confidence,
+      buy_score:buyProb*100,
+      sell_score:(1-buyProb)*100,
+      calibrated_probability:confidence,
+      regime:a.regime,
+      reasons:[meta],
+      entry_price:a.price,
+      predicted_at:persisted.predAt,
+      expires_at:persisted.expires
+    };
+    const {error:insertError}=await sb.from("lab_predictions").insert(row);
+    if(insertError)throw insertError;
+    pushActivity("market","Kronos Shadow",a.symbol+" · "+direction+" · "+pct(confidence)+" · peso operacional 0","ok");
+    renderActivity();
+  }finally{
+    S.kronosShadowBusy.delete(persisted.snapId);
+  }
 }
 async function resolveExpired(a){
   const now=new Date(),min=new Date(now.getTime()-12*60000).toISOString();

@@ -1,0 +1,47 @@
+name: Kronos Shadow Smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "services/kronos/**"
+      - ".github/workflows/kronos-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install CPU PyTorch
+        run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0
+
+      - name: Install Kronos dependencies
+        run: python -m pip install -r services/kronos/requirements.txt
+
+      - name: Checkout pinned Kronos source
+        run: |
+          git clone https://github.com/shiyu-coder/Kronos.git /tmp/Kronos
+          git -C /tmp/Kronos checkout 67b630e67f6a18c9e9be918d9b4337c960db1e9a
+
+      - name: Run real-candle Kronos smoke
+        env:
+          KRONOS_UPSTREAM_PATH: /tmp/Kronos
+        run: python services/kronos/smoke.py
+
+      - name: Upload smoke result
+        uses: actions/upload-artifact@v4
+        with:
+          name: kronos-smoke-result
+          path: kronos-smoke-result.json
+          if-no-files-found: error

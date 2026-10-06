@@ -1,0 +1,86 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Content-Type": "application/json",
+};
+
+function json(status:number, body:unknown){
+  return new Response(JSON.stringify(body), {status, headers:corsHeaders});
+}
+function finite(n:unknown){
+  return Number.isFinite(Number(n));
+}
+
+Deno.serve(async (req:Request) => {
+  if(req.method==="OPTIONS") return new Response("ok",{headers:corsHeaders});
+  if(req.method!=="POST") return json(405,{ok:false,error:"METHOD_NOT_ALLOWED"});
+
+  const inferenceUrl=Deno.env.get("KRONOS_INFERENCE_URL");
+  const inferenceToken=Deno.env.get("KRONOS_INFERENCE_TOKEN");
+  if(!inferenceUrl||!inferenceToken){
+    return json(503,{ok:false,error:"KRONOS_NOT_CONFIGURED"});
+  }
+
+  let body:any;
+  try{ body=await req.json(); }
+  catch{ return json(400,{ok:false,error:"INVALID_JSON"}); }
+
+  if(body?.model_key!=="kronos_small_v1") return json(400,{ok:false,error:"INVALID_MODEL"});
+  if(Number(body?.timeframe_seconds)!==60||Number(body?.horizon_minutes)!==5){
+    return json(400,{ok:false,error:"INVALID_HORIZON"});
+  }
+  const symbol=String(body?.symbol||"").trim().toUpperCase();
+  const raw=Array.isArray(body?.candles)?body.candles:[];
+  if(!symbol||raw.length<40||raw.length>512) return json(400,{ok:false,error:"INVALID_CONTEXT"});
+
+  const candles=[];
+  let lastTs=0;
+  for(const row of raw){
+    const ts=Number(row?.ts),open=Number(row?.open),high=Number(row?.high),low=Number(row?.low),close=Number(row?.close);
+    if(!finite(ts)||!finite(open)||!finite(high)||!finite(low)||!finite(close)||ts<=lastTs||low>high){
+      return json(400,{ok:false,error:"INVALID_CANDLE"});
+    }
+    lastTs=ts;
+    candles.push({ts,open,high,low,close});
+  }
+
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),28000);
+  try{
+    const upstream=await fetch(inferenceUrl,{
+      method:"POST",
+      headers:{
+        "Authorization":"Bearer "+inferenceToken,
+        "Content-Type":"application/json"
+      },
+      signal:controller.signal,
+      body:JSON.stringify({
+        model_key:"kronos_small_v1",
+        symbol,
+        timeframe_seconds:60,
+        horizon_minutes:5,
+        candles
+      })
+    });
+    const text=await upstream.text();
+    let data:any={};
+    try{ data=text?JSON.parse(text):{}; }catch{}
+    if(!upstream.ok){
+      return json(502,{ok:false,error:"KRONOS_UPSTREAM_FAILED",status:upstream.status});
+    }
+    const direction=String(data?.direction||"").toUpperCase();
+    const buyProbability=Number(data?.buy_probability);
+    if(!["BUY","SELL"].includes(direction)||!Number.isFinite(buyProbability)||buyProbability<0||buyProbability>1){
+      return json(502,{ok:false,error:"KRONOS_INVALID_RESPONSE"});
+    }
+    return json(200,{ok:true,prediction:data});
+  }catch(e){
+    const code=e instanceof DOMException&&e.name==="AbortError"?"KRONOS_TIMEOUT":"KRONOS_UNAVAILABLE";
+    return json(503,{ok:false,error:code});
+  }finally{
+    clearTimeout(timeout);
+  }
+});
