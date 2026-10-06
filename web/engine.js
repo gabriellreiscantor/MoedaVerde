@@ -1,34 +1,129 @@
 const BASE="https://api.twelvedata.com/time_series";
 const ONE_MINUTE=60000;
 
-export async function fetchCandles(apiKey,symbol,outputsize=220){
-  const u=new URL(BASE);
-  u.searchParams.set("symbol",symbol);
-  u.searchParams.set("interval","1min");
-  u.searchParams.set("outputsize",String(outputsize));
-  u.searchParams.set("timezone","UTC");
-  u.searchParams.set("apikey",apiKey);
-  const started=Date.now();
-  const r=await fetch(u,{cache:"no-store"});
-  const j=await r.json();
-  if(!r.ok||j.status==="error") throw new Error(j.message||("Twelve Data "+r.status));
+// Twelve Data broker: scanner + chart share the same cache and request budget.
+// Keep headroom below the provider's current per-minute cap so manual scans,
+// chart refreshes and automatic scans do not compete with one another.
+const TD_WINDOW_MS=60000;
+const TD_REQUEST_BUDGET=6;
+const TD_FRESH_CACHE_MS=45000;
+const TD_SAFE_FALLBACK_MS=120000;
+const TD_BUDGET_KEY="mv_td_request_budget_v2";
+const tdCache=new Map();
+const tdInFlight=new Map();
 
+function tdBudget(){
   const now=Date.now();
-  const raw=(j.values||[]).map(x=>({
-    ts:Date.parse(String(x.datetime).replace(" ","T")+"Z"),
-    o:+x.open,h:+x.high,l:+x.low,c:+x.close
-  })).filter(x=>Number.isFinite(x.ts)&&[x.o,x.h,x.l,x.c].every(Number.isFinite));
-
-  const byTs=new Map();
-  for(const row of raw)byTs.set(row.ts,row);
-  const rows=[...byTs.values()].sort((a,b)=>a.ts-b.ts).map(x=>({
-    ...x,
-    closed:x.ts+ONE_MINUTE<=now-1500
-  }));
-
-  if(rows.length<40) throw new Error("Histórico insuficiente");
-  rows.meta={provider:"Twelve Data",interval:"1min",fetchedAt:Date.now(),latencyMs:Date.now()-started,symbol};
+  let times=[];
+  try{times=JSON.parse(localStorage.getItem(TD_BUDGET_KEY)||"[]")}catch{}
+  times=(Array.isArray(times)?times:[]).map(Number).filter(t=>Number.isFinite(t)&&now-t<TD_WINDOW_MS).sort((a,b)=>a-b);
+  return{now,times};
+}
+function reserveTdRequest(){
+  const {now,times}=tdBudget();
+  if(times.length>=TD_REQUEST_BUDGET){
+    const retryMs=Math.max(1000,TD_WINDOW_MS-(now-times[0])+500);
+    return{ok:false,retryMs,used:times.length};
+  }
+  times.push(now);
+  try{localStorage.setItem(TD_BUDGET_KEY,JSON.stringify(times))}catch{}
+  return{ok:true,retryMs:0,used:times.length};
+}
+function tdRateError(retryMs=60000){
+  const seconds=Math.max(1,Math.ceil(retryMs/1000));
+  const e=new Error("Feed Twelve Data aguardando nova janela de dados. Nova tentativa automática em até "+seconds+"s.");
+  e.code="TD_RATE_LIMIT";
+  e.retryAfterMs=retryMs;
+  return e;
+}
+function isTdRateLimit(message){
+  const s=String(message||"").toLowerCase();
+  return s.includes("api credits")||s.includes("current minute")||s.includes("rate limit")||s.includes("too many requests");
+}
+function cloneCachedCandles(entry){
+  const now=Date.now();
+  const rows=entry.rows.map(x=>({...x,closed:Number(x.ts)+ONE_MINUTE<=now-1500}));
+  rows.meta={...(entry.rows.meta||{}),cacheHit:true,cacheAgeMs:now-entry.at};
   return rows;
+}
+function cachedCandles(key,maxAge){
+  const entry=tdCache.get(key);
+  if(!entry||Date.now()-entry.at>maxAge)return null;
+  return cloneCachedCandles(entry);
+}
+
+export async function fetchCandles(apiKey,symbol,outputsize=220){
+  const normalized=String(symbol||"").trim().toUpperCase();
+  const key=normalized+"|"+String(outputsize);
+
+  const fresh=cachedCandles(key,TD_FRESH_CACHE_MS);
+  if(fresh)return fresh;
+  if(tdInFlight.has(key))return tdInFlight.get(key);
+
+  const task=(async()=>{
+    const slot=reserveTdRequest();
+    if(!slot.ok){
+      const fallback=cachedCandles(key,TD_SAFE_FALLBACK_MS);
+      if(fallback)return fallback;
+      throw tdRateError(slot.retryMs);
+    }
+
+    const u=new URL(BASE);
+    u.searchParams.set("symbol",normalized);
+    u.searchParams.set("interval","1min");
+    u.searchParams.set("outputsize",String(outputsize));
+    u.searchParams.set("timezone","UTC");
+    u.searchParams.set("apikey",apiKey);
+
+    const started=Date.now();
+    let r,j;
+    try{
+      r=await fetch(u,{cache:"no-store"});
+      j=await r.json();
+    }catch(e){
+      const fallback=cachedCandles(key,TD_SAFE_FALLBACK_MS);
+      if(fallback)return fallback;
+      throw new Error("Não foi possível consultar o feed Twelve Data agora.");
+    }
+
+    if(!r.ok||j.status==="error"){
+      if(isTdRateLimit(j?.message)){
+        const fallback=cachedCandles(key,TD_SAFE_FALLBACK_MS);
+        if(fallback)return fallback;
+        throw tdRateError(60000);
+      }
+      throw new Error(j?.message||("Twelve Data "+r.status));
+    }
+
+    const now=Date.now();
+    const raw=(j.values||[]).map(x=>({
+      ts:Date.parse(String(x.datetime).replace(" ","T")+"Z"),
+      o:+x.open,h:+x.high,l:+x.low,c:+x.close
+    })).filter(x=>Number.isFinite(x.ts)&&[x.o,x.h,x.l,x.c].every(Number.isFinite));
+
+    const byTs=new Map();
+    for(const row of raw)byTs.set(row.ts,row);
+    const rows=[...byTs.values()].sort((a,b)=>a.ts-b.ts).map(x=>({
+      ...x,
+      closed:x.ts+ONE_MINUTE<=now-1500
+    }));
+
+    if(rows.length<40)throw new Error("Histórico insuficiente para análise.");
+    rows.meta={
+      provider:"Twelve Data",
+      interval:"1min",
+      fetchedAt:Date.now(),
+      latencyMs:Date.now()-started,
+      symbol:normalized,
+      cacheHit:false
+    };
+    tdCache.set(key,{at:Date.now(),rows});
+    return cloneCachedCandles(tdCache.get(key));
+  })();
+
+  tdInFlight.set(key,task);
+  try{return await task}
+  finally{tdInFlight.delete(key)}
 }
 
 export function candleQuality(rows,intervalMs=ONE_MINUTE){

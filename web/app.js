@@ -1,12 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
 import { CONFIG } from "./config.js";
-import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261005-2038";
+import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-0338";
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-0152";
+const APP_BUILD="20261006-0338";
 
 boot();
 
@@ -768,7 +768,7 @@ async function drawChart(force=false,healthOnly=false){
   const cached=S.chartCache.get(symbol);
   let raw=null,observedAt=null,source="SNAPSHOT SUPABASE",currentPrice=null,direct=false,fetchedAt=null,errorText="";
 
-  const shouldFetch=!!api&&(force||!cached||Date.now()-cached.at>30000);
+  const shouldFetch=!!api&&(force||!cached||Date.now()-cached.at>55000);
   if(shouldFetch){
     try{
       raw=await fetchCandles(api,symbol,220);
@@ -778,7 +778,7 @@ async function drawChart(force=false,healthOnly=false){
       currentPrice=Number(raw.at(-1)?.c);
       S.chartCache.set(symbol,{at:Date.now(),raw,observedAt,source,currentPrice,direct,fetchedAt});
     }catch(e){
-      errorText=String(e?.message||e);
+      errorText=e?.code==="TD_RATE_LIMIT"?"Feed aguardando próxima janela da Twelve Data.":String(e?.message||e);
       console.warn("market direct feed",e);
     }
   }
@@ -820,7 +820,8 @@ async function drawChart(force=false,healthOnly=false){
   if($("chartDataWarning")){
     const gap=quality.missingBars?quality.missingBars+" candle(s) de 1m ausente(s).":"Sequência de 1m sem lacunas detectadas.";
     const fallback=direct?"Feed consultado diretamente no provedor.":"Exibindo o último snapshot salvo no Supabase.";
-    $("chartDataWarning").textContent=gap+" "+fallback+" Não é espelhamento dos candles da Hezilex.";
+    const feedState=errorText?(" "+errorText):"";
+    $("chartDataWarning").textContent=gap+" "+fallback+feedState+" Não é espelhamento dos candles da Hezilex.";
   }
   renderHealth();
 }
@@ -960,6 +961,8 @@ function schedule(ms){
 async function scan(manual=false){
   if(S.engineBusy)return;
   S.engineBusy=true;
+  let rateLimited=false;
+  let maxRetryMs=0;
   if(S.settings?.operating_enabled){
     S.lastDecisionNote={at:Date.now(),title:"ANALISANDO…",text:"Buscando dados válidos para a próxima decisão.",state:"ok"};
     renderOperatingMode();
@@ -1000,10 +1003,17 @@ async function scan(manual=false){
           pushActivity("market",symbol+" ignorado","Dados antigos para análise.","warn");
         }
       }catch(e){
-        const msg=String(e?.message||e);
+        const isLimit=e?.code==="TD_RATE_LIMIT";
+        const msg=isLimit
+          ?"feed aguardando nova janela"
+          :String(e?.message||e);
+        if(isLimit){
+          rateLimited=true;
+          maxRetryMs=Math.max(maxRetryMs,Number(e?.retryAfterMs||60000));
+        }
         failures.push(symbol+": "+msg);
         console.warn(symbol,e);
-        pushActivity("market",symbol+" falhou",msg,"bad");
+        pushActivity("market",symbol+(isLimit?" aguardando":" falhou"),msg,isLimit?"warn":"bad");
       }
     }
 
@@ -1014,7 +1024,12 @@ async function scan(manual=false){
       if(S.ranking[0]){
         await processOperatingDecision(S.ranking[0]);
       }else{
-        S.lastDecisionNote={
+        S.lastDecisionNote=rateLimited?{
+          at:Date.now(),
+          title:"FEED EM ESPERA",
+          text:"A cota desta janela da Twelve Data foi preservada. O scanner vai retomar automaticamente na próxima janela; nenhuma decisão foi executada com dados incompletos.",
+          state:"warn"
+        }:{
           at:Date.now(),
           title:"SEM DECISÃO NESTA RODADA",
           text:failures.length?failures.join(" · "):"Nenhum ativo produziu dados válidos para decisão.",
@@ -1040,7 +1055,10 @@ async function scan(manual=false){
     toast("Não foi possível analisar",msg,"error");
   }finally{
     S.engineBusy=false;
-    if(localStorage.getItem("mv_running")==="1")schedule((+S.settings.scan_interval_seconds||65)*1000);
+    if(localStorage.getItem("mv_running")==="1"){
+      const normalMs=(+S.settings.scan_interval_seconds||65)*1000;
+      schedule(rateLimited?Math.max(normalMs,maxRetryMs+1200):normalMs);
+    }
     render();
   }
 }
