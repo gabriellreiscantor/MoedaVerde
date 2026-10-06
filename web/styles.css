@@ -25,6 +25,7 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.hidden{display:
 h1,h2,h3,p{margin-top:0}h1,h2,h3{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;letter-spacing:-.035em}h1{font-size:38px;margin-bottom:8px}h2{font-size:29px;margin-bottom:3px}h3{font-size:17px;margin-bottom:0}.muted{color:var(--muted)}
 .eyebrow,.section-kicker{font:700 10px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;letter-spacing:.16em;color:#6e8477;text-transform:uppercase}.section-kicker{margin-bottom:7px}.page-eyebrow{color:#5edb8b;margin-bottom:7px}
 .logo{display:grid;place-items:center;background:transparent}.logo img{width:100%;height:100%;object-fit:contain;display:block}.logo.small{width:48px;height:48px;min-width:48px;display:grid;place-items:center;overflow:visible;flex:0 0 48px;filter:drop-shadow(0 8px 18px rgba(88,239,145,.14))}
+.logo.small img{width:42px!important;height:42px!important;max-width:none!important;max-height:none!important;object-fit:contain!important;object-position:center!important;display:block!important;margin:0!important;transform:none!important}
 .logo.small img{width:38px!important;height:38px!important;max-width:38px!important;max-height:38px!important;object-fit:contain!important;object-position:center!important;display:block!important;margin:0!important;transform:none!important}
 
 /* AUTH */
