@@ -13,7 +13,7 @@
 <link rel="modulepreload" href="./config.js">
 <link rel="modulepreload" href="./engine.js">
 <link rel="modulepreload" href="https://esm.sh/@supabase/supabase-js@2.95.0?bundle" crossorigin>
-<link rel="stylesheet" href="./styles.css?v=20261006-0338">
+<link rel="stylesheet" href="./styles.css?v=20261006-0416">
 </head>
 <body>
 <div class="ambient ambient-a"></div>
@@ -62,6 +62,7 @@
       <button class="nav" data-page="models"><span class="nav-icon">◇</span><span>Aprendizado</span></button>
       <button class="nav" data-page="journal"><span class="nav-icon">≡</span><span>Diário</span></button>
       <button class="nav" data-page="connection"><span class="nav-icon">⌘</span><span>Conexão</span></button>
+      <button class="nav" data-page="diagnostics"><span class="nav-icon">◎</span><span>Diagnóstico</span></button>
       <button class="nav" data-page="settings"><span class="nav-icon">⚙</span><span>Configurações</span></button>
     </nav>
 
@@ -372,6 +373,93 @@
       </div>
     </section>
 
+    <section id="page-diagnostics" class="page">
+      <div class="page-intro terminal-page-intro diagnostics-intro">
+        <div>
+          <div class="section-kicker">END-TO-END OBSERVABILITY</div>
+          <h2>Diagnóstico</h2>
+          <p>Visão ponta a ponta do MoedaVerde: Site → Supabase → Agent → Hezilex → Feed → Cérebro → Comandos → DEMO.</p>
+        </div>
+        <div class="diagnostics-actions">
+          <span class="diag-auto"><i></i> AUTO · 8s</span>
+          <button type="button" id="copyDiagnostics" class="btn secondary small-btn">Copiar diagnóstico</button>
+          <button type="button" id="refreshDiagnostics" class="btn primary small-btn">Atualizar agora</button>
+        </div>
+      </div>
+
+      <article class="card diag-overview-card">
+        <div class="diag-overview">
+          <div class="diag-score-wrap">
+            <div id="diagScoreRing" class="diag-score-ring">
+              <div><strong id="diagScore">—</strong><span>SAÚDE</span></div>
+            </div>
+          </div>
+          <div class="diag-overview-copy">
+            <div class="section-kicker">SYSTEM HEALTH</div>
+            <h3 id="diagOverallLabel">Coletando diagnóstico…</h3>
+            <p id="diagOverallText">A central está cruzando o estado dos componentes e os eventos recentes.</p>
+            <div class="diag-overview-meta">
+              <span>Build <b id="diagBuild">—</b></span>
+              <span>Agent <b id="diagAgentVersion">—</b></span>
+              <span>Atualizado <b id="diagUpdatedAt">—</b></span>
+            </div>
+          </div>
+          <div id="diagHeadline" class="diag-headline"></div>
+        </div>
+      </article>
+
+      <div id="diagChain" class="diag-chain"></div>
+
+      <div class="diag-main-grid">
+        <article class="card diag-issues-card">
+          <div class="card-head">
+            <div>
+              <div class="section-kicker">ROOT CAUSE ENGINE</div>
+              <h3>Problemas e causas prováveis</h3>
+              <small>Prioriza falhas que realmente quebram o fluxo operacional.</small>
+            </div>
+            <span id="diagIssueCount" class="pill">—</span>
+          </div>
+          <div id="diagIssues" class="diag-issues"></div>
+        </article>
+
+        <article class="card diag-metrics-card">
+          <div class="card-head">
+            <div>
+              <div class="section-kicker">RUNTIME METRICS</div>
+              <h3>Telemetria agora</h3>
+              <small>Latência, fila, sincronização, calibração e estado operacional.</small>
+            </div>
+          </div>
+          <div id="diagMetrics" class="diag-metrics"></div>
+        </article>
+      </div>
+
+      <div class="diag-main-grid diag-lower-grid">
+        <article class="card diag-timeline-card">
+          <div class="card-head">
+            <div>
+              <div class="section-kicker">UNIFIED EVENT STREAM</div>
+              <h3>Linha do tempo</h3>
+              <small>Agent, cérebro, comandos e operações em uma única sequência.</small>
+            </div>
+          </div>
+          <div id="diagTimeline" class="diag-timeline"></div>
+        </article>
+
+        <article class="card diag-commands-card">
+          <div class="card-head">
+            <div>
+              <div class="section-kicker">COMMAND PIPELINE</div>
+              <h3>Comandos recentes</h3>
+              <small>Envio → reconhecimento → conclusão do Agent.</small>
+            </div>
+          </div>
+          <div id="diagCommands" class="diag-command-list"></div>
+        </article>
+      </div>
+    </section>
+
     <section id="page-settings" class="page">
       <div class="page-intro terminal-page-intro">
         <div>
@@ -430,6 +518,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261006-0338"></script>
+<script type="module" src="./app.js?v=20261006-0416"></script>
 </body>
 </html>

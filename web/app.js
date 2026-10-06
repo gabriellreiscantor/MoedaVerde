@@ -4,9 +4,9 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-033
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null};
-const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-0338";
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagLoadedAt:0,diagError:null,diagLoading:false,diagTimer:null};
+const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
+const APP_BUILD="20261006-0416";
 
 boot();
 
@@ -114,6 +114,8 @@ function bind(){
   if($("startOperate"))$("startOperate").onclick=()=>startOperating();
   if($("stopOperate"))$("stopOperate").onclick=()=>stopOperating();
   if($("unlockDemoAuto"))$("unlockDemoAuto").onclick=()=>toggleDemoAuto();
+  if($("refreshDiagnostics"))$("refreshDiagnostics").onclick=()=>loadDiagnostics(true);
+  if($("copyDiagnostics"))$("copyDiagnostics").onclick=()=>copyDiagnosticsSnapshot();
   $("refreshOpps").onclick=()=>refresh(true);$("refreshJournal").onclick=()=>refresh(true);$("chartSymbol").onchange=()=>drawChart(true);
   document.querySelectorAll("[data-tf]").forEach(b=>b.onclick=()=>{S.chartTf=Number(b.dataset.tf)||5;document.querySelectorAll("[data-tf]").forEach(x=>x.classList.toggle("active",x===b));$("chartTfLabel").textContent=S.chartTf===5?"Visualização agregada: 5 minutos":"Visualização: 1 minuto";drawChart(true)});
 }
@@ -140,6 +142,7 @@ function go(page){
   $("page-"+page).classList.add("active");
   $("title").textContent=titles[page][0];$("subtitle").textContent=titles[page][1];
   renderPage(page);
+  if(page==="diagnostics")loadDiagnostics(true).catch(e=>console.warn("diagnostics",e));
 }
 async function bootstrap(){
   sessionStorage.removeItem("mv_demo_auto_session");
@@ -219,7 +222,13 @@ function startAutoRefresh(){
   healthRefresh(true);
   S.healthTimer=setInterval(()=>healthRefresh(false),3000);
   S.fullRefreshTimer=setInterval(()=>{if(!document.hidden)refresh(false)},30000);
-  S.uiTimer=setInterval(()=>{renderControlState();renderActivity();renderReadiness();renderHealth()},1000);
+  S.uiTimer=setInterval(()=>{
+    renderControlState();renderActivity();renderReadiness();renderHealth();
+    if($("page-diagnostics")?.classList.contains("active"))renderDiagnostics();
+  },1000);
+  S.diagTimer=setInterval(()=>{
+    if(!document.hidden&&$("page-diagnostics")?.classList.contains("active"))loadDiagnostics(false).catch(()=>{});
+  },8000);
   try{
     S.liveChannel=sb.channel("mv-dashboard-live")
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_extension_status"},payload=>{
@@ -229,7 +238,13 @@ function startAutoRefresh(){
           renderLiveState();
         }
       })
-      .on("postgres_changes",{event:"*",schema:"public",table:"mv_commands"},()=>healthRefresh(false))
+      .on("postgres_changes",{event:"*",schema:"public",table:"mv_commands"},()=>{
+        healthRefresh(false);
+        if($("page-diagnostics")?.classList.contains("active"))loadDiagnostics(false).catch(()=>{});
+      })
+      .on("postgres_changes",{event:"*",schema:"public",table:"mv_extension_events"},()=>{
+        if($("page-diagnostics")?.classList.contains("active"))loadDiagnostics(false).catch(()=>{});
+      })
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_installations"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"lab_demo_actions"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_trade_decisions"},()=>refresh(false))
@@ -244,8 +259,9 @@ function stopAutoRefresh(){
   if(S.fullRefreshTimer)clearInterval(S.fullRefreshTimer);
   if(S.uiTimer)clearInterval(S.uiTimer);
   if(S.versionTimer)clearInterval(S.versionTimer);
+  if(S.diagTimer)clearInterval(S.diagTimer);
   if(S.liveChannel){try{sb.removeChannel(S.liveChannel)}catch{}}
-  S.healthTimer=null;S.fullRefreshTimer=null;S.uiTimer=null;S.versionTimer=null;S.liveChannel=null;
+  S.healthTimer=null;S.fullRefreshTimer=null;S.uiTimer=null;S.versionTimer=null;S.diagTimer=null;S.liveChannel=null;
 }
 async function checkForAppUpdate(){
   return {build:APP_BUILD,autoReload:false};
@@ -341,6 +357,425 @@ function renderPage(page){
   else if(page==="connection")renderInstallations();
   else if(page==="settings")fillSettings();
 }
+
+function diagAge(value){
+  const t=value?new Date(value).getTime():NaN;
+  return Number.isFinite(t)?Date.now()-t:Infinity;
+}
+function diagDuration(ms){
+  const n=Number(ms);
+  if(!Number.isFinite(n)||n<0)return"—";
+  if(n<1000)return Math.round(n)+" ms";
+  if(n<60000)return(n/1000).toFixed(n<10000?1:0)+" s";
+  return Math.floor(n/60000)+"m "+Math.round((n%60000)/1000)+"s";
+}
+function diagStateRank(state){
+  return state==="bad"?3:state==="warn"?2:state==="idle"?1:0;
+}
+function diagStateLabel(state){
+  return state==="bad"?"CRÍTICO":state==="warn"?"ATENÇÃO":state==="idle"?"PAUSADO":"OK";
+}
+function diagCommandLatency(cmd,field="completed_at"){
+  if(!cmd?.created_at||!cmd?.[field])return null;
+  return new Date(cmd[field]).getTime()-new Date(cmd.created_at).getTime();
+}
+function diagLatestPredictionAge(){
+  const p=S.predictions?.[0];
+  return p?.predicted_at?diagAge(p.predicted_at):Infinity;
+}
+function diagLatestDecisionAge(){
+  const d=S.decisions?.[0];
+  return d?.created_at?diagAge(d.created_at):Infinity;
+}
+function diagRecentCommands(minutes=60){
+  const max=minutes*60000;
+  return (S.diagCommands||[]).filter(x=>diagAge(x.created_at)<=max);
+}
+function diagnosticIssues(){
+  const issues=[];
+  const st=S.status||{};
+  const agentAge=diagAge(st.updated_at);
+  const cal=Number(st.metadata?.calibrated||0);
+  const scanner=localStorage.getItem("mv_running")==="1";
+  const operating=!!S.settings?.operating_enabled;
+  const scanMs=Math.max(60000,Number(S.settings?.scan_interval_seconds||240)*1000);
+
+  if(S.diagError){
+    issues.push({severity:"bad",code:"SUPABASE_DIAGNOSTICS",title:"Telemetria incompleta",detail:"A central não conseguiu carregar todos os dados do Supabase: "+String(S.diagError)});
+  }
+  if(agentAge>60000){
+    issues.push({severity:"bad",code:"AGENT_OFFLINE",title:"Agent sem heartbeat",detail:"Última sincronização há "+humanAge(agentAge)+". O fluxo Site → Agent está interrompido."});
+  }else if(agentAge>15000){
+    issues.push({severity:"warn",code:"AGENT_DELAY",title:"Heartbeat do Agent atrasado",detail:"A última sincronização do Agent está mais lenta que o esperado."});
+  }
+  if(st.supabase_connected===false){
+    issues.push({severity:"bad",code:"AGENT_SUPABASE",title:"Agent sem Supabase",detail:"O Agent informou perda de conexão com o Supabase."});
+  }
+  if(st.api_connected===false){
+    issues.push({severity:"bad",code:"HEZILEX_LINK",title:"Hezilex não conectada",detail:"O Agent não confirma conexão operacional com a Hezilex."});
+  }
+  if(!st.is_demo){
+    issues.push({severity:"bad",code:"NOT_DEMO",title:"Conta DEMO não confirmada",detail:"Execução automática deve permanecer bloqueada até a Hezilex estar em Conta Demo."});
+  }
+  if(Number(st.expiry_minutes||0)!==5){
+    issues.push({severity:"bad",code:"EXPIRY_NOT_5",title:"Expiração diferente de 5 minutos",detail:"A proteção operacional exige exatamente 5 minutos."});
+  }
+  if(cal<8){
+    issues.push({severity:"warn",code:"CALIBRATION",title:"Calibração incompleta",detail:"Hezilex reporta "+cal+"/8 pontos operacionais calibrados."});
+  }
+
+  const recent=diagRecentCommands(60);
+  const stuck=recent.filter(c=>!["COMPLETED","FAILED"].includes(String(c.status||"").toUpperCase())&&diagAge(c.created_at)>30000);
+  if(stuck.length){
+    issues.push({severity:"bad",code:"COMMAND_STUCK",title:"Comando sem conclusão",detail:stuck.length+" comando(s) estão pendentes há mais de 30 segundos."});
+  }
+
+  const prep=recent.filter(c=>c.command_type==="PREPARE_DEMO_TRADE");
+  const selectionFailures=[];
+  for(const c of prep){
+    const failed=String(c.status||"").toUpperCase()==="FAILED";
+    const selecting=String(c.error_message||"").toLowerCase().includes("selecion");
+    if(failed&&selecting)selectionFailures.push(c);
+    else break;
+  }
+  if(selectionFailures.length>=2){
+    const symbols=[...new Set(selectionFailures.map(x=>x.symbol).filter(Boolean))].join(", ");
+    issues.push({
+      severity:"bad",
+      code:"ASSET_SWITCH_FAIL",
+      title:"Troca automática de ativo está falhando",
+      detail:selectionFailures.length+" falhas consecutivas ao preparar trade"+(symbols?" em "+symbols:"")+". O cérebro decidiu operar, mas o Agent não conseguiu selecionar o ativo na Hezilex."
+    });
+  }else{
+    const failed=recent.find(c=>String(c.status||"").toUpperCase()==="FAILED");
+    if(failed){
+      issues.push({severity:"warn",code:"RECENT_COMMAND_FAIL",title:"Falha recente de comando",detail:(failed.command_type||"COMANDO")+" · "+(failed.error_message||"falha sem mensagem")});
+    }
+  }
+
+  const open=S.trades?.find(x=>!x.settled_at&&!x.result);
+  if(open&&open.expires_at&&diagAge(open.expires_at)>120000){
+    issues.push({severity:"bad",code:"SETTLEMENT_DELAY",title:"Liquidação DEMO atrasada",detail:"Existe uma operação cujo vencimento passou há mais de 2 minutos sem liquidação registrada."});
+  }
+
+  if(scanner){
+    const predAge=diagLatestPredictionAge();
+    if(predAge>Math.max(600000,scanMs*2.5)){
+      issues.push({severity:"warn",code:"BRAIN_STALE",title:"Scanner ativo sem previsão recente",detail:"Nenhuma previsão nova foi registrada dentro da janela esperada do scanner."});
+    }
+  }
+
+  const feedError=String(S.marketAudit?.error||"");
+  if(feedError&&/twelve|janela|rate|limit|crédito|credito/i.test(feedError)){
+    issues.push({severity:"warn",code:"FEED_THROTTLE",title:"Feed em janela de espera",detail:"A Twelve Data está temporariamente limitada; o broker está preservando a cota e aguardando a próxima janela."});
+  }
+
+  if(!localStorage.getItem("mv_td_key")){
+    issues.push({severity:"bad",code:"NO_FEED_KEY",title:"Chave da Twelve Data ausente",detail:"O cérebro não consegue consultar novos candles sem a chave do feed neste navegador."});
+  }
+
+  return issues.sort((a,b)=>diagStateRank(b.severity)-diagStateRank(a.severity));
+}
+function diagnosticNodes(){
+  const st=S.status||{};
+  const agentAge=diagAge(st.updated_at);
+  const dbAge=S.diagLoadedAt?Date.now()-S.diagLoadedAt:Infinity;
+  const cal=Number(st.metadata?.calibrated||0);
+  const scanMs=Math.max(60000,Number(S.settings?.scan_interval_seconds||240)*1000);
+  const predAge=diagLatestPredictionAge();
+  const decAge=diagLatestDecisionAge();
+  const scanner=localStorage.getItem("mv_running")==="1";
+  const recent=diagRecentCommands(30);
+  const failedRecent=recent.filter(c=>String(c.status||"").toUpperCase()==="FAILED");
+  const stuck=recent.filter(c=>!["COMPLETED","FAILED"].includes(String(c.status||"").toUpperCase())&&diagAge(c.created_at)>30000);
+  const open=openTradeInfo();
+
+  const siteOk=!!S.session;
+  const dbOk=!S.diagError&&dbAge<30000;
+  const agentState=agentAge<15000?"ok":agentAge<60000?"warn":"bad";
+  const hezOk=agentAge<60000&&st.api_connected!==false&&!!st.current_symbol&&!!st.is_demo&&Number(st.expiry_minutes||0)===5&&cal===8;
+  const hezState=hezOk?"ok":agentAge>=60000?"bad":"warn";
+  let feedState="ok",feedLabel="ATUAL";
+  if(!localStorage.getItem("mv_td_key")){feedState="bad";feedLabel="SEM CHAVE"}
+  else if(predAge>Math.max(600000,scanMs*2.5)){feedState="warn";feedLabel="SEM DADO RECENTE"}
+  if(String(S.marketAudit?.error||"").match(/twelve|janela|rate|limit/i)){feedState="warn";feedLabel="AGUARDANDO JANELA"}
+
+  let brainState="ok",brainLabel=S.settings?.operating_enabled?(effectiveOperatingMode()==="DEMO_AUTO"?"DEMO AUTO":"SIMULAÇÃO"):"PRONTO";
+  if(scanner&&decAge>Math.max(900000,scanMs*3)){brainState="warn";brainLabel="SEM DECISÃO RECENTE"}
+  if(!scanner){brainState="idle";brainLabel="SCANNER PAUSADO"}
+
+  let commandState=failedRecent.length?"warn":"ok",commandLabel=failedRecent.length?failedRecent.length+" FALHA(S)":"FLUXO OK";
+  if(stuck.length){commandState="bad";commandLabel="COMANDO PRESO"}
+  const assetFail=diagnosticIssues().some(x=>x.code==="ASSET_SWITCH_FAIL");
+  if(assetFail){commandState="bad";commandLabel="TROCA DE ATIVO FALHANDO"}
+
+  let demoState="ok",demoLabel=open?"OPERAÇÃO ABERTA":"PRONTO";
+  const openTrade=S.trades?.find(x=>!x.settled_at&&!x.result);
+  if(openTrade?.expires_at&&diagAge(openTrade.expires_at)>120000){demoState="bad";demoLabel="LIQUIDAÇÃO ATRASADA"}
+
+  return[
+    {key:"site",name:"Site",state:siteOk?"ok":"bad",label:siteOk?"SESSÃO OK":"SEM SESSÃO",detail:"Build "+APP_BUILD,meta:"Browser + UI"},
+    {key:"supabase",name:"Supabase",state:dbOk?"ok":S.diagError?"bad":"warn",label:dbOk?"SINCRONIZADO":S.diagError?"ERRO":"ATUALIZANDO",detail:dbOk?"Telemetria lida "+humanAge(dbAge):"Aguardando leitura",meta:"Cérebro / memória"},
+    {key:"agent",name:"Agent",state:agentState,label:agentAge<60000?(st.running?"ONLINE · ARMADO":"ONLINE · PARADO"):"OFFLINE",detail:"Heartbeat "+(Number.isFinite(agentAge)?humanAge(agentAge):"indisponível"),meta:st.metadata?.agent_version?"v"+String(st.metadata.agent_version).replace(/^agent-/,""):"versão —"},
+    {key:"hezilex",name:"Hezilex",state:hezState,label:hezOk?"OPERACIONAL":"VERIFICAR",detail:(st.is_demo?"DEMO":"conta ?")+" · "+(st.expiry_minutes||"—")+" min · "+(st.current_symbol||"sem ativo"),meta:"Calibração "+cal+"/8"},
+    {key:"feed",name:"Twelve Data",state:feedState,label:feedLabel,detail:Number.isFinite(predAge)?"Última previsão "+humanAge(predAge):"Sem previsão",meta:"Broker de dados"},
+    {key:"brain",name:"Cérebro",state:brainState,label:brainLabel,detail:Number.isFinite(decAge)?"Última decisão "+humanAge(decAge):"Sem decisão",meta:scanner?"Scanner ativo":"Scanner parado"},
+    {key:"commands",name:"Comandos",state:commandState,label:commandLabel,detail:recent.length?recent.length+" comando(s) nos últimos 30 min":"Sem comandos recentes",meta:"Site → Agent"},
+    {key:"demo",name:"Execução DEMO",state:demoState,label:demoLabel,detail:open?((open.symbol||"operação")+" · "+(open.direction||"")):"Nenhuma operação aberta",meta:"Liquidação + Diário"}
+  ];
+}
+async function loadDiagnostics(force=false){
+  if(!S.session||S.diagLoading)return;
+  if(!force&&S.diagLoadedAt&&Date.now()-S.diagLoadedAt<3500){renderDiagnostics();return}
+  S.diagLoading=true;
+  if($("refreshDiagnostics")){$("refreshDiagnostics").disabled=true;$("refreshDiagnostics").textContent="Atualizando…";}
+  try{
+    const uid=S.session.user.id;
+    const installId=S.installation?.install_id||null;
+    const eventsQ=sb.from("mv_extension_events")
+      .select("id,install_id,event_type,step,ok,message,details,extension_version,created_at")
+      .eq("user_id",uid).order("created_at",{ascending:false}).limit(80);
+    const commandsQ=sb.from("mv_commands")
+      .select("id,install_id,command_type,symbol,direction,status,error_message,created_at,acknowledged_at,completed_at")
+      .eq("user_id",uid).order("created_at",{ascending:false}).limit(80);
+    const statusQ=installId
+      ? sb.from("mv_extension_status")
+          .select("install_id,extension_version,running,api_connected,supabase_connected,is_demo,expiry_minutes,current_symbol,balance,pending_predictions,resolved_predictions,synced_events,queue_size,last_message,metadata,updated_at")
+          .eq("install_id",installId).maybeSingle()
+      : Promise.resolve({data:null,error:null});
+    const syncQ=installId
+      ? sb.from("lab_sync_events")
+          .select("id,install_id,event_type,extension_version,created_at")
+          .eq("install_id",installId).order("created_at",{ascending:false}).limit(40)
+      : Promise.resolve({data:[],error:null});
+
+    const [events,commands,status,sync]=await Promise.all([eventsQ,commandsQ,statusQ,syncQ]);
+    const err=events.error||commands.error||status.error||sync.error;
+    if(err)throw err;
+    S.diagEvents=events.data||[];
+    S.diagCommands=commands.data||[];
+    S.diagSyncEvents=sync.data||[];
+    if(status.data)S.status={...(S.status||{}),...status.data};
+    S.diagLoadedAt=Date.now();
+    S.diagError=null;
+  }catch(e){
+    console.error("loadDiagnostics",e);
+    S.diagError=String(e?.message||e);
+  }finally{
+    S.diagLoading=false;
+    if($("refreshDiagnostics")){$("refreshDiagnostics").disabled=false;$("refreshDiagnostics").textContent="Atualizar agora";}
+    renderDiagnostics();
+  }
+}
+function diagnosticTimeline(){
+  const rows=[];
+  for(const e of S.diagEvents||[]){
+    rows.push({
+      at:new Date(e.created_at).getTime(),
+      source:e.event_type==="demo_settlement"?"DEMO":"AGENT",
+      state:e.ok===false?"bad":e.ok===true?"ok":"info",
+      title:(e.step?e.step+" · ":"")+String(e.event_type||"evento").replaceAll("_"," "),
+      detail:e.message||"Evento de telemetria",
+      meta:e.extension_version||""
+    });
+  }
+  for(const c of S.diagCommands||[]){
+    const status=String(c.status||"").toUpperCase();
+    const state=status==="FAILED"?"bad":status==="COMPLETED"?"ok":"warn";
+    const label=[c.command_type,c.symbol,c.direction].filter(Boolean).join(" · ");
+    const latency=diagCommandLatency(c);
+    rows.push({
+      at:new Date(c.created_at).getTime(),
+      source:"COMANDO",
+      state,
+      title:label||"Comando",
+      detail:c.error_message||status,
+      meta:latency!=null?diagDuration(latency):status
+    });
+  }
+  for(const d of (S.decisions||[]).slice(0,30)){
+    const bad=d.decision==="EXECUTION_FAILED";
+    const blocked=d.decision==="BLOCKED";
+    rows.push({
+      at:new Date(d.created_at).getTime(),
+      source:"CÉREBRO",
+      state:bad?"bad":blocked?"warn":"ok",
+      title:(d.decision||"DECISÃO")+" · "+(d.symbol||"—")+" · "+(d.direction||"—"),
+      detail:(blocked?humanDecisionReason(d.block_reason):("Prob. "+pct(Number(d.probability||0))+" · margem "+(d.margin??"—"))),
+      meta:d.mode||"SIMULATION"
+    });
+  }
+  for(const t of (S.trades||[]).slice(0,20)){
+    const result=String(t.result||"ABERTA").toUpperCase();
+    rows.push({
+      at:new Date(t.opened_at).getTime(),
+      source:"DEMO",
+      state:result==="WIN"?"ok":result==="LOSS"?"trade-loss":result==="ABERTA"?"warn":"info",
+      title:(t.symbol||"—")+" · "+(t.direction||"—")+" · "+result,
+      detail:t.settled_at?("P/L "+moneySigned(t.pnl)):"Aguardando liquidação",
+      meta:t.settled_at?"liquidada":"aberta"
+    });
+  }
+  for(const s of S.diagSyncEvents||[]){
+    rows.push({
+      at:new Date(s.created_at).getTime(),
+      source:"SYNC",
+      state:"info",
+      title:String(s.event_type||"sync").replaceAll("_"," "),
+      detail:"Evento de sincronização",
+      meta:s.extension_version||""
+    });
+  }
+  return rows.filter(x=>Number.isFinite(x.at)).sort((a,b)=>b.at-a.at).slice(0,50);
+}
+function renderDiagnostics(){
+  if(!$("page-diagnostics"))return;
+  const nodes=diagnosticNodes();
+  const issues=diagnosticIssues();
+  const bad=nodes.filter(x=>x.state==="bad").length;
+  const warns=nodes.filter(x=>x.state==="warn").length;
+  const scored=nodes.map(x=>x.state==="bad"?0:x.state==="warn"?60:100);
+  const score=Math.round(scored.reduce((a,b)=>a+b,0)/Math.max(1,scored.length));
+  const label=bad?"ATENÇÃO CRÍTICA":warns?"ATENÇÃO NECESSÁRIA":"SISTEMA OPERACIONAL";
+  const headline=issues[0]||null;
+
+  if($("diagScore"))$("diagScore").textContent=score;
+  if($("diagScoreRing")){
+    $("diagScoreRing").style.setProperty("--diag-score",score+"%");
+    $("diagScoreRing").className="diag-score-ring "+(bad?"bad":warns?"warn":"ok");
+  }
+  if($("diagOverallLabel"))$("diagOverallLabel").textContent=label;
+  if($("diagOverallText"))$("diagOverallText").textContent=bad
+    ?"Existe pelo menos uma falha que pode impedir a execução ponta a ponta. Veja a causa provável abaixo."
+    :warns
+      ?"O núcleo está respondendo, mas há pontos que merecem atenção."
+      :"Os componentes monitorados estão sincronizados dentro das janelas esperadas.";
+  if($("diagBuild"))$("diagBuild").textContent=APP_BUILD;
+  if($("diagAgentVersion"))$("diagAgentVersion").textContent=S.status?.metadata?.agent_version||S.status?.extension_version||"—";
+  if($("diagUpdatedAt"))$("diagUpdatedAt").textContent=S.diagLoadedAt?humanAge(Date.now()-S.diagLoadedAt):"aguardando";
+
+  if($("diagHeadline")){
+    $("diagHeadline").innerHTML=headline
+      ? '<div class="diag-headline-box '+headline.severity+'"><span>'+diagStateLabel(headline.severity)+'</span><strong>'+esc(headline.title)+'</strong><small>'+esc(headline.detail)+'</small></div>'
+      : '<div class="diag-headline-box ok"><span>SEM ALERTAS</span><strong>Nenhuma causa crítica detectada</strong><small>A central continuará verificando o fluxo automaticamente.</small></div>';
+  }
+
+  if($("diagChain")){
+    $("diagChain").innerHTML=nodes.map((n,i)=>
+      '<div class="diag-node '+n.state+'">'+
+        '<div class="diag-node-top"><span class="diag-node-index">'+String(i+1).padStart(2,"0")+'</span><i></i></div>'+
+        '<strong>'+esc(n.name)+'</strong>'+
+        '<b>'+esc(n.label)+'</b>'+
+        '<small>'+esc(n.detail)+'</small>'+
+        '<em>'+esc(n.meta||"")+'</em>'+
+      '</div>'
+    ).join("");
+  }
+
+  if($("diagIssueCount")){
+    $("diagIssueCount").textContent=issues.length?issues.length+" ALERTA"+(issues.length===1?"":"S"):"0 ALERTAS";
+    $("diagIssueCount").className="pill "+(bad?"warn":warns?"warn":"ok");
+  }
+  if($("diagIssues")){
+    $("diagIssues").innerHTML=issues.length
+      ? issues.map((x,i)=>
+          '<div class="diag-issue '+x.severity+'">'+
+            '<div class="diag-issue-icon">'+(x.severity==="bad"?"!":"•")+'</div>'+
+            '<div><span>'+esc(x.code)+'</span><strong>'+esc(x.title)+'</strong><p>'+esc(x.detail)+'</p></div>'+
+          '</div>'
+        ).join("")
+      : '<div class="diag-clear"><i></i><div><strong>Nenhum problema operacional detectado</strong><small>Agent, Hezilex, feed, cérebro e pipeline estão dentro das condições monitoradas.</small></div></div>';
+  }
+
+  const commands=S.diagCommands||[];
+  const completed=commands.filter(c=>String(c.status).toUpperCase()==="COMPLETED");
+  const completeLatencies=completed.map(c=>diagCommandLatency(c)).filter(Number.isFinite);
+  const avgComplete=completeLatencies.length?completeLatencies.reduce((a,b)=>a+b,0)/completeLatencies.length:null;
+  const latestCommand=commands[0];
+  const recentFail=commands.find(c=>String(c.status).toUpperCase()==="FAILED");
+  const cal=Number(S.status?.metadata?.calibrated||0);
+  const agentAge=diagAge(S.status?.updated_at);
+  const lastPrediction=diagLatestPredictionAge();
+
+  if($("diagMetrics")){
+    $("diagMetrics").innerHTML=
+      '<div><span>Heartbeat Agent</span><b class="'+(agentAge<15000?"buy":agentAge<60000?"":"sell")+'">'+(Number.isFinite(agentAge)?diagDuration(agentAge):"—")+'</b><small>'+esc(S.status?.last_message||"sem mensagem")+'</small></div>'+
+      '<div><span>Latência média comando</span><b>'+(avgComplete==null?"—":diagDuration(avgComplete))+'</b><small>'+completed.length+' comandos concluídos na amostra</small></div>'+
+      '<div><span>Fila Agent</span><b>'+Number(S.status?.queue_size||0)+'</b><small>eventos aguardando sync</small></div>'+
+      '<div><span>Calibração Hezilex</span><b class="'+(cal===8?"buy":"")+'">'+cal+'/8</b><small>revisão '+esc(S.status?.metadata?.calibration_revision??"—")+'</small></div>'+
+      '<div><span>Ativo Hezilex</span><b>'+esc(S.status?.current_symbol||"—")+'</b><small>'+(S.status?.is_demo?"Conta Demo":"conta não confirmada")+' · '+esc(S.status?.expiry_minutes??"—")+' min</small></div>'+
+      '<div><span>Última previsão</span><b>'+(Number.isFinite(lastPrediction)?humanAge(lastPrediction):"—")+'</b><small>'+((S.predictions?.[0]?.symbol)||"sem previsão recente")+'</small></div>'+
+      '<div><span>Último comando</span><b>'+esc(latestCommand?.command_type||"—")+'</b><small>'+esc(latestCommand?.status||"sem comandos")+'</small></div>'+
+      '<div><span>Última falha</span><b class="'+(recentFail?"sell":"buy")+'">'+(recentFail?humanAge(diagAge(recentFail.created_at)):"nenhuma")+'</b><small>'+esc(recentFail?.error_message||"pipeline limpo")+'</small></div>';
+  }
+
+  const timeline=diagnosticTimeline();
+  if($("diagTimeline")){
+    $("diagTimeline").innerHTML=timeline.length
+      ? timeline.slice(0,30).map(r=>
+          '<div class="diag-event '+r.state+'">'+
+            '<div class="diag-event-time">'+new Date(r.at).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})+'</div>'+
+            '<div class="diag-event-source">'+esc(r.source)+'</div>'+
+            '<div class="diag-event-copy"><strong>'+esc(r.title)+'</strong><small>'+esc(r.detail)+'</small></div>'+
+            '<div class="diag-event-meta">'+esc(r.meta||"")+'</div>'+
+          '</div>'
+        ).join("")
+      : '<div class="empty">Ainda não há eventos suficientes para montar a linha do tempo.</div>';
+  }
+
+  if($("diagCommands")){
+    $("diagCommands").innerHTML=commands.length
+      ? commands.slice(0,14).map(c=>{
+          const status=String(c.status||"").toUpperCase();
+          const state=status==="FAILED"?"bad":status==="COMPLETED"?"ok":"warn";
+          const ack=diagCommandLatency(c,"acknowledged_at");
+          const done=diagCommandLatency(c,"completed_at");
+          return '<div class="diag-command '+state+'">'+
+            '<div class="diag-command-top"><strong>'+esc(c.command_type||"—")+'</strong><span>'+esc(status||"—")+'</span></div>'+
+            '<small>'+esc([c.symbol,c.direction].filter(Boolean).join(" · ")||"sem ativo")+'</small>'+
+            '<div class="diag-command-latency"><span>ACK <b>'+diagDuration(ack)+'</b></span><span>DONE <b>'+diagDuration(done)+'</b></span></div>'+
+            (c.error_message?'<p>'+esc(c.error_message)+'</p>':"")+
+          '</div>';
+        }).join("")
+      : '<div class="empty">Nenhum comando registrado.</div>';
+  }
+}
+function diagnosticsSnapshotText(){
+  const nodes=diagnosticNodes();
+  const issues=diagnosticIssues();
+  const timeline=diagnosticTimeline().slice(0,12);
+  const lines=[
+    "MOEDAVERDE · DIAGNÓSTICO SANITIZADO",
+    "Gerado: "+new Date().toLocaleString("pt-BR"),
+    "Build: "+APP_BUILD,
+    "Agent: "+(S.status?.metadata?.agent_version||S.status?.extension_version||"—"),
+    "Instalação ativa: "+(S.installation?.install_id||"—"),
+    "",
+    "SAÚDE:"
+  ];
+  for(const n of nodes)lines.push("- "+n.name+": "+diagStateLabel(n.state)+" · "+n.label+" · "+n.detail);
+  lines.push("","ALERTAS:");
+  if(!issues.length)lines.push("- Nenhum alerta detectado.");
+  else for(const x of issues)lines.push("- ["+diagStateLabel(x.severity)+"] "+x.code+" · "+x.title+" · "+x.detail);
+  lines.push("","EVENTOS RECENTES:");
+  for(const r of timeline)lines.push("- "+new Date(r.at).toLocaleTimeString("pt-BR")+" · "+r.source+" · "+r.title+" · "+r.detail);
+  lines.push("","Observação: este snapshot não inclui senhas, bridge token, API key ou credenciais.");
+  return lines.join("\n");
+}
+async function copyDiagnosticsSnapshot(){
+  try{
+    await loadDiagnostics(true);
+    const value=diagnosticsSnapshotText();
+    if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(value);
+    else{
+      const t=document.createElement("textarea");t.value=value;t.style.position="fixed";t.style.opacity="0";document.body.appendChild(t);t.select();document.execCommand("copy");t.remove();
+    }
+    toast("Diagnóstico copiado","Snapshot sanitizado pronto para colar no ChatGPT.","success");
+  }catch(e){
+    toast("Não foi possível copiar",String(e?.message||e),"error");
+  }
+}
+
 async function freshUserAccessToken(){
   let {data:{session},error}=await sb.auth.getSession();
   if(error)throw error;
