@@ -13,7 +13,7 @@
 <link rel="modulepreload" href="./config.js">
 <link rel="modulepreload" href="./engine.js">
 <link rel="modulepreload" href="https://esm.sh/@supabase/supabase-js@2.95.0?bundle" crossorigin>
-<link rel="stylesheet" href="./styles.css?v=20261006-1222">
+<link rel="stylesheet" href="./styles.css?v=20261006-1245">
 </head>
 <body>
 <div class="ambient ambient-a"></div>
@@ -319,6 +319,17 @@
         <div id="modelPageSummary" class="page-summary-strip"></div>
       </div>
       <div id="modelHero" class="model-hero"></div>
+      <article class="card kronos-runtime-card">
+        <div class="card-head">
+          <div>
+            <div class="section-kicker">FOUNDATION MODEL · SHADOW MODE</div>
+            <h3>Kronos Small</h3>
+            <small>Pré-treinado em larga escala. Aqui ele só prevê e é avaliado; peso operacional permanece em 0%.</small>
+          </div>
+          <button type="button" id="prepareKronos" class="btn secondary small-btn">Preparar Kronos</button>
+        </div>
+        <div id="kronosRuntime"></div>
+      </article>
       <div class="learning-grid">
         <article class="card model-arena-card">
           <div class="card-head"><div><div class="section-kicker">MODEL ARENA</div><h3>Champion / Challengers</h3><small>Comparação dos modelos ativos e do volume de evidência disponível.</small></div></div>
@@ -531,6 +542,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261006-1222"></script>
+<script type="module" src="./app.js?v=20261006-1245"></script>
 </body>
 </html>
