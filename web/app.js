@@ -4,22 +4,104 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261005-203
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vincule o Agent ou a extensão MoedaVerde"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261005-2228";
+const APP_BUILD="20261006-0152";
 
 boot();
+
+function withTimeout(promise,ms,label="Operação"){
+  let timer;
+  const timeout=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(new Error(label+" demorou mais que "+Math.round(ms/1000)+"s. Tente novamente.")),ms);
+  });
+  return Promise.race([Promise.resolve(promise),timeout]).finally(()=>clearTimeout(timer));
+}
+
+async function ensureBootstrapped(session){
+  const uid=session?.user?.id;
+  if(!uid)return;
+  if(S.authBootUserId===uid&&S.settings)return;
+  if(S.authBootPromise)return S.authBootPromise;
+  S.authBootPromise=(async()=>{
+    await bootstrap();
+    S.authBootUserId=uid;
+  })();
+  try{
+    await S.authBootPromise;
+  }finally{
+    S.authBootPromise=null;
+  }
+}
+
+function handleAuthEvent(event,session){
+  if(event==="SIGNED_OUT"){
+    S.session=null;
+    S.authBootUserId=null;
+    S.authBootPromise=null;
+    stopAutoRefresh();
+    showAuth();
+    return;
+  }
+
+  if(event==="TOKEN_REFRESHED"){
+    if(session)S.session=session;
+    return;
+  }
+
+  if(session){
+    S.session=session;
+    showApp();
+    if(["INITIAL_SESSION","SIGNED_IN","USER_UPDATED","PASSWORD_RECOVERY"].includes(event)){
+      ensureBootstrapped(session).catch(e=>{
+        console.error("auth bootstrap",e);
+        toast("Falha ao carregar o painel",String(e?.message||e),"error");
+      });
+    }
+  }
+}
+
 async function boot(){
   bind();
-  const {data}=await sb.auth.getSession(); S.session=data.session;
-  if(S.session){showApp();await bootstrap()}else showAuth();
-  sb.auth.onAuthStateChange(async(_,session)=>{S.session=session;if(session){showApp();await bootstrap()}else{stopAutoRefresh();showAuth()}});
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.session){healthRefresh(true);refresh(false)}});
-  window.addEventListener("online",()=>{if(S.session){healthRefresh(true);refresh(false)}});
 
+  // IMPORTANT: never await Supabase API calls inside onAuthStateChange.
+  // Supabase documents that doing so can deadlock the client and make later API calls hang.
+  sb.auth.onAuthStateChange((event,session)=>{
+    setTimeout(()=>handleAuthEvent(event,session),0);
+  });
+
+  try{
+    const {data,error}=await withTimeout(sb.auth.getSession(),8000,"Leitura da sessão");
+    if(error)throw error;
+    S.session=data?.session||null;
+    if(S.session){
+      showApp();
+      await ensureBootstrapped(S.session);
+    }else{
+      showAuth();
+    }
+  }catch(e){
+    console.error("boot session",e);
+    S.session=null;
+    showAuth();
+  }
+
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden&&S.session){
+      healthRefresh(true).catch(e=>console.warn("visibility health",e));
+      refresh(false).catch(e=>console.warn("visibility refresh",e));
+    }
+  });
+  window.addEventListener("online",()=>{
+    if(S.session){
+      healthRefresh(true).catch(e=>console.warn("online health",e));
+      refresh(false).catch(e=>console.warn("online refresh",e));
+    }
+  });
 }
+
 function bind(){
-  $("authForm").onsubmit=authSubmit;$("logout").onclick=()=>sb.auth.signOut();
+  $("authForm").onsubmit=authSubmit;$("logout").onclick=async()=>{try{await withTimeout(sb.auth.signOut(),8000,"Saída")}catch(e){console.warn("signOut",e)}finally{S.session=null;S.authBootUserId=null;stopAutoRefresh();showAuth()}};
   $("togglePassword").onclick=togglePasswordVisibility;
   document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>go(b.dataset.page));
   document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
@@ -670,18 +752,91 @@ function schedule(ms){
   if(localStorage.getItem("mv_running")==="1"){S.nextScanAt=Date.now()+ms;S.timer=setTimeout(()=>scan(false),ms)}
 }
 async function scan(manual=false){
-  if(S.engineBusy)return;S.engineBusy=true;
+  if(S.engineBusy)return;
+  S.engineBusy=true;
+  if(S.settings?.operating_enabled){
+    S.lastDecisionNote={at:Date.now(),title:"ANALISANDO…",text:"Buscando dados válidos para a próxima decisão.",state:"ok"};
+    renderOperatingMode();
+  }
   try{
-    if(!S.installation)throw new Error("Vincule a extensão primeiro.");
-    const api=localStorage.getItem("mv_td_key");if(!api)throw new Error("Informe a API Twelve Data em Configurações.");
-    const all=(S.settings.symbols||[]).map(s=>s.toUpperCase()),available=(S.status?.metadata?.platformAvailability?.available||S.status?.metadata?.availableSymbols||[]).map(s=>String(s).toUpperCase());
+    if(!S.installation)await resolveLiveInstallation(true);
+    if(!S.installation)throw new Error("Agent vinculado não foi encontrado.");
+    const api=localStorage.getItem("mv_td_key");
+    if(!api)throw new Error("Informe a API Twelve Data em Configurações.");
+
+    const all=(S.settings.symbols||[]).map(s=>s.toUpperCase());
+    const available=(S.status?.metadata?.platformAvailability?.available||S.status?.metadata?.availableSymbols||[]).map(s=>String(s).toUpperCase());
     const universe=available.length?all.filter(s=>available.some(a=>compact(a)===compact(s))):all;
     if(!universe.length)throw new Error("Nenhum ativo configurado está disponível na Hezilex agora.");
-    const n=Math.max(1,Math.min(+S.settings.assets_per_round||2,universe.length)),batch=[];for(let i=0;i<n;i++)batch.push(universe[(S.cursor+i)%universe.length]);S.cursor=(S.cursor+n)%universe.length;
-    S.lastScanBatch=[...batch];S.lastScanAt=Date.now();pushActivity("scan","Analisando mercado",batch.join(" · "),"ok");renderActivity();
-    const analyses=[];for(const symbol of batch){try{const candles=await fetchCandles(api,symbol);const a=analyze(symbol,candles);if(!a.stale){await persistAnalysis(a);await resolveExpired(a);analyses.push(a);pushActivity("market",symbol+" analisado",formatPrice(a.price)+" · "+a.regime,"ok")}else pushActivity("market",symbol+" ignorado","Dados antigos para análise.","warn")}catch(e){console.warn(symbol,e);pushActivity("market",symbol+" falhou",String(e?.message||e),"bad")}}
-    await refresh();S.ranking=rank(analyses);renderPredictions();if(S.ranking[0])await processOperatingDecision(S.ranking[0]);if(manual)await sendCommand("SCAN_NOW");
-  }catch(e){pushActivity("error","Falha no scanner",e.message||String(e),"bad");toast("Não foi possível analisar",e.message||String(e),"error")}finally{S.engineBusy=false;if(localStorage.getItem("mv_running")==="1")schedule((+S.settings.scan_interval_seconds||65)*1000);render()}
+
+    const n=Math.max(1,Math.min(+S.settings.assets_per_round||2,universe.length));
+    const batch=[];
+    for(let i=0;i<n;i++)batch.push(universe[(S.cursor+i)%universe.length]);
+    S.cursor=(S.cursor+n)%universe.length;
+    S.lastScanBatch=[...batch];
+    S.lastScanAt=Date.now();
+    pushActivity("scan","Analisando mercado",batch.join(" · "),"ok");
+    renderActivity();
+
+    const analyses=[];
+    const failures=[];
+    for(const symbol of batch){
+      try{
+        const candles=await withTimeout(fetchCandles(api,symbol),12000,"Feed "+symbol);
+        const a=analyze(symbol,candles);
+        if(!a.stale){
+          await persistAnalysis(a);
+          await resolveExpired(a);
+          analyses.push(a);
+          pushActivity("market",symbol+" analisado",formatPrice(a.price)+" · "+a.regime,"ok");
+        }else{
+          failures.push(symbol+": dados antigos");
+          pushActivity("market",symbol+" ignorado","Dados antigos para análise.","warn");
+        }
+      }catch(e){
+        const msg=String(e?.message||e);
+        failures.push(symbol+": "+msg);
+        console.warn(symbol,e);
+        pushActivity("market",symbol+" falhou",msg,"bad");
+      }
+    }
+
+    S.ranking=rank(analyses);
+    renderPredictions();
+
+    if(S.settings?.operating_enabled){
+      if(S.ranking[0]){
+        await processOperatingDecision(S.ranking[0]);
+      }else{
+        S.lastDecisionNote={
+          at:Date.now(),
+          title:"SEM DECISÃO NESTA RODADA",
+          text:failures.length?failures.join(" · "):"Nenhum ativo produziu dados válidos para decisão.",
+          state:"warn"
+        };
+        renderOperatingMode();
+      }
+    }
+
+    // History refresh is secondary; never block the brain decision on it.
+    refresh(false).catch(e=>console.warn("post-scan refresh",e));
+
+    if(manual&&S.installation){
+      withTimeout(sendCommand("SCAN_NOW"),6000,"Sincronização do Agent").catch(e=>console.warn("SCAN_NOW",e));
+    }
+  }catch(e){
+    const msg=e?.message||String(e);
+    if(S.settings?.operating_enabled){
+      S.lastDecisionNote={at:Date.now(),title:"SCAN BLOQUEADO",text:msg,state:"bad"};
+      renderOperatingMode();
+    }
+    pushActivity("error","Falha no scanner",msg,"bad");
+    toast("Não foi possível analisar",msg,"error");
+  }finally{
+    S.engineBusy=false;
+    if(localStorage.getItem("mv_running")==="1")schedule((+S.settings.scan_interval_seconds||65)*1000);
+    render();
+  }
 }
 async function persistAnalysis(a){
   const install=S.installation.install_id,now=new Date(),snapId=crypto.randomUUID(),predAt=now.toISOString(),expires=new Date(now.getTime()+300000).toISOString();
@@ -741,12 +896,12 @@ function evaluateOpportunity(o){
   return {eligible,reasons,risk};
 }
 async function persistDecision(o,evaluation,mode){
-  if(!S.installation||!S.session)return null;
+  if(!S.session)return null;
   const decision=evaluation.eligible?(mode==="DEMO_AUTO"?"EXECUTE_DEMO":"WOULD_TRADE"):"BLOCKED";
   const row={
     client_event_id:crypto.randomUUID(),
     user_id:S.session.user.id,
-    install_id:S.installation.install_id,
+    install_id:S.installation?.install_id||null,
     mode,
     symbol:o.symbol,
     direction:o.direction,
@@ -761,12 +916,32 @@ async function persistDecision(o,evaluation,mode){
     risk_state:evaluation.risk,
     metadata:{source:"moedaverde_operate_v1",threshold_probability:Number(S.settings.min_probability),threshold_margin:Number(S.settings.min_margin)}
   };
-  const {data,error}=await sb.from("mv_trade_decisions").insert(row).select("id,client_event_id,decision").single();
-  if(error){console.warn("decision persist",error);return null}
-  S.decisions.unshift({...row,...data,created_at:new Date().toISOString()});
+
+  const local={...row,id:null,created_at:new Date().toISOString(),persisted:false};
+  S.lastDecisionNote=null;
+  S.decisions.unshift(local);
   S.decisions=S.decisions.slice(0,100);
   renderOperatingMode();
-  return {...row,...data};
+
+  if(!row.install_id){
+    pushActivity("decision","Decisão não salva","Sem instalação ativa para associar ao registro.","warn");
+    return local;
+  }
+
+  try{
+    const {data,error}=await withTimeout(
+      sb.from("mv_trade_decisions").insert(row).select("id,client_event_id,decision").single(),
+      8000,
+      "Registro da decisão"
+    );
+    if(error)throw error;
+    Object.assign(local,data,{persisted:true});
+    return local;
+  }catch(e){
+    console.warn("decision persist",e);
+    pushActivity("decision","Decisão exibida, mas não salva",String(e?.message||e),"warn");
+    return local;
+  }
 }
 async function processOperatingDecision(o){
   if(!S.settings?.operating_enabled)return;
@@ -778,7 +953,12 @@ async function processOperatingDecision(o){
     return;
   }
   if(mode==="SIMULATION"){
-    pushActivity("decision","SIMULAÇÃO: eu operaria",o.symbol+" · "+o.direction+" · "+pct(o.prob)+" · "+o.model,"ok");
+    pushActivity("decision",evaluation.eligible?"SIMULAÇÃO: eu operaria":"SIMULAÇÃO: não operaria",o.symbol+" · "+o.direction+" · "+pct(o.prob)+" · "+o.model,evaluation.eligible?"ok":"warn");
+    return;
+  }
+
+  if(!decision?.persisted){
+    pushActivity("decision","DEMO AUTO bloqueado","A decisão não foi persistida; execução bloqueada por segurança.","bad");
     return;
   }
 
@@ -910,63 +1090,87 @@ async function startOperating(){
   const btn=$("startOperate");
   if(btn){btn.disabled=true;btn.textContent="ATIVANDO…";}
   try{
-    if(!S.session?.user?.id)throw new Error("Sessão do site indisponível.");
-
-    // Simulation is intentionally independent from the local Agent.
-    // It only records what the brain WOULD do and never sends an order.
-    S.settings=S.settings||defaults();
-    S.settings.operating_enabled=true;
-    S.settings.operating_mode="SIMULATION";
-    sessionStorage.removeItem("mv_demo_auto_session");
-    renderOperatingMode();
-    renderControlState();
+    const uid=S.session?.user?.id;
+    if(!uid)throw new Error("Sessão do site indisponível.");
 
     const now=new Date().toISOString();
-    const {data,error}=await sb.from("mv_settings")
-      .update({operating_enabled:true,operating_mode:"SIMULATION",updated_at:now})
-      .eq("user_id",S.session.user.id)
-      .select("operating_enabled,operating_mode")
-      .maybeSingle();
-
-    if(error)throw error;
-    if(!data){
-      const {error:upsertError}=await sb.from("mv_settings").upsert({
-        user_id:S.session.user.id,
+    const {error}=await withTimeout(
+      sb.from("mv_settings").upsert({
+        user_id:uid,
         operating_enabled:true,
         operating_mode:"SIMULATION",
         updated_at:now
-      },{onConflict:"user_id"});
-      if(upsertError)throw upsertError;
-    }
+      },{onConflict:"user_id"}),
+      8000,
+      "Ativação da simulação"
+    );
+    if(error)throw error;
 
+    S.settings={...(S.settings||defaults()),operating_enabled:true,operating_mode:"SIMULATION",updated_at:now};
+    sessionStorage.removeItem("mv_demo_auto_session");
     cacheSettings(S.settings);
-    if(localStorage.getItem("mv_running")!=="1")await startCentral(false);
-    pushActivity("decision","Modo Operar ativado","SIMULAÇÃO: decisões reais, nenhuma ordem enviada.","ok");
-    toast("SIMULAÇÃO ATIVA","O cérebro está estudando e registrando decisões. Nenhuma ordem será enviada.","success");
 
-    // Force the first simulated decision immediately instead of making the user wait.
-    setTimeout(()=>scan(true).catch(e=>console.warn("first simulation scan",e)),150);
-  }catch(e){
-    S.settings=S.settings||defaults();
-    S.settings.operating_enabled=false;
-    S.settings.operating_mode="SIMULATION";
+    if(localStorage.getItem("mv_running")!=="1")await startCentral(false);
+
+    S.lastDecisionNote={
+      at:Date.now(),
+      title:"SIMULAÇÃO ATIVA",
+      text:"Preparando a primeira análise do cérebro…",
+      state:"ok"
+    };
+    pushActivity("decision","Modo Operar ativado","SIMULAÇÃO: nenhuma ordem é enviada.","ok");
+    toast("SIMULAÇÃO ATIVA","O cérebro está analisando. Nenhuma ordem será enviada.","success");
     renderOperatingMode();
     renderControlState();
+
+    const attemptScan=()=>{
+      if(!S.settings?.operating_enabled)return;
+      if(S.engineBusy){
+        setTimeout(attemptScan,700);
+        return;
+      }
+      scan(true).catch(e=>console.warn("first simulation scan",e));
+    };
+    setTimeout(attemptScan,180);
+  }catch(e){
     console.error("startOperating",e);
+    S.settings={...(S.settings||defaults()),operating_enabled:false,operating_mode:"SIMULATION"};
+    S.lastDecisionNote={
+      at:Date.now(),
+      title:"FALHA AO ATIVAR",
+      text:String(e?.message||e),
+      state:"bad"
+    };
     toast("Não foi possível ativar a simulação",String(e?.message||e),"error");
   }finally{
-    if(btn){btn.textContent="Ativar SIMULAÇÃO";}
+    if(btn)btn.textContent="Ativar SIMULAÇÃO";
     renderOperatingMode();
     renderControlState();
   }
 }
 async function stopOperating(){
   sessionStorage.removeItem("mv_demo_auto_session");S.operateConfirmUntil=0;
-  const {error}=await sb.from("mv_settings").update({operating_enabled:false,operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id);
-  if(error){toast("Não foi possível pausar",error.message,"error");return}
-  S.settings.operating_enabled=false;S.settings.operating_mode="SIMULATION";
-  pushActivity("decision","Modo Operar pausado","Scanner pode continuar, mas nenhuma decisão operacional será executada.","warn");
-  toast("Modo Operar pausado","Nenhuma operação automática DEMO será enviada.","warn");
+  try{
+    const {error}=await withTimeout(
+      sb.from("mv_settings").upsert({
+        user_id:S.session.user.id,
+        operating_enabled:false,
+        operating_mode:"SIMULATION",
+        updated_at:new Date().toISOString()
+      },{onConflict:"user_id"}),
+      8000,
+      "Pausa do Modo Operar"
+    );
+    if(error)throw error;
+    S.settings={...(S.settings||defaults()),operating_enabled:false,operating_mode:"SIMULATION"};
+    cacheSettings(S.settings);
+    S.lastDecisionNote=null;
+    pushActivity("decision","Modo Operar pausado","Nenhuma operação automática DEMO será enviada.","warn");
+    toast("Modo Operar pausado","Scanner pode continuar analisando normalmente.","warn");
+  }catch(e){
+    console.error("stopOperating",e);
+    toast("Não foi possível pausar",String(e?.message||e),"error");
+  }
   renderOperatingMode();renderControlState();
 }
 async function toggleDemoAuto(){
@@ -1018,9 +1222,16 @@ function renderOperatingMode(){
   const gate=evaluateOpportunity(S.ranking?.[0]||null);
   if($("riskGate")){$("riskGate").textContent=gate.eligible?"LIBERADO":"BLOQUEADO";$("riskGate").className=gate.eligible?"buy":"sell"}
   const d=S.decisions?.[0];
-  if($("lastDecisionAt"))$("lastDecisionAt").textContent=d?.created_at?humanAge(Date.now()-new Date(d.created_at).getTime()):"—";
+  const dAt=d?.created_at?new Date(d.created_at).getTime():0;
+  const note=S.lastDecisionNote;
+  if($("lastDecisionAt"))$("lastDecisionAt").textContent=note?.at&&note.at>dAt?humanAge(Date.now()-note.at):(dAt?humanAge(Date.now()-dAt):"—");
   const box=$("operateDecision");
   if(!box)return;
+  if(note?.at&&note.at>dAt){
+    const cls=note.state==="bad"?"no":note.state==="warn"?"no":"yes";
+    box.innerHTML='<div class="operate-decision-top"><span class="operate-verdict '+cls+'">'+esc(note.title)+'</span><span>SIMULATION</span></div><small>'+esc(note.text)+'</small>';
+    return;
+  }
   if(!d){box.innerHTML='<div class="operate-empty"><b>Nenhuma decisão ainda</b><small>Ative a SIMULAÇÃO. O próximo scan registrará o que o cérebro faria, sem enviar ordem.</small></div>';return}
   const yes=d.decision==="WOULD_TRADE"||d.decision==="EXECUTE_DEMO"||d.decision==="EXECUTED_DEMO";
   const label=d.decision==="EXECUTED_DEMO"?"DEMO EXECUTADA":d.decision==="EXECUTION_FAILED"?"EXECUÇÃO BLOQUEADA":yes?"EU OPERARIA":"NÃO OPERARIA";
