@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-2345";
+const APP_BUILD="20261006-2350";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1587,8 +1587,14 @@ function renderModels(){
 
   if($("modelSummary")){
     $("modelSummary").innerHTML=rows.map(r=>{
-      const acc=Number.isFinite(r.rawAcc)?r.rawAcc:(r.n?r.acc:null);
-      return '<div class="model model-dashboard"><div><span class="model-dot '+(String(r.slot).toLowerCase()==="champion"?"champion":"")+'"></span><b>'+esc(r.name||r.model_key)+'</b><small>'+String(r.n||0)+' resultados históricos</small></div><div><span class="tag">'+esc(r.slot||"—")+'</span><div class="score">'+(acc!=null?pct(acc):"coletando")+'</div></div></div>';
+      const histAcc=Number.isFinite(r.rawAcc)?r.rawAcc:(r.n?r.acc:null);
+      const comp=competitionStat(r.model_key);
+      const compN=Number(comp?.n||0),compWins=Number(comp?.wins||0),compAcc=Number(comp?.accuracy);
+      const compLabel=compN
+        ?(compWins+"W · "+Math.max(0,compN-compWins)+"L · "+(Number.isFinite(compAcc)?compAcc.toFixed(1)+"%":"—"))
+        :"coletando campeonato limpo";
+      const histLabel=histAcc!=null?"histórico "+pct(histAcc):"sem histórico";
+      return '<div class="model model-dashboard"><div><span class="model-dot '+(String(r.slot).toLowerCase()==="champion"?"champion":"")+'"></span><b>'+esc(r.name||r.model_key)+'</b><small>'+esc(compLabel)+' · '+histLabel+'</small></div><div><span class="tag">'+esc(r.slot||"—")+'</span><div class="score">'+(compN&&Number.isFinite(compAcc)?compAcc.toFixed(1)+"%":"—")+'</div></div></div>';
     }).join("");
   }
   if($("modelPageSummary")){
@@ -1612,7 +1618,8 @@ function renderModels(){
   if($("modelsTable")){
     $("modelsTable").innerHTML='<div class="model-card-list">'+rows.map((r,i)=>{
       const n=Number(r.n||0),rawAcc=Number.isFinite(r.rawAcc)?Number(r.rawAcc):null,sample=Math.min(100,n/500*100),champ=String(r.slot).toLowerCase()==="champion";
-      return '<div class="model-card '+(champ?"champion":"")+'"><div class="model-card-head"><div><span class="model-card-index">'+String(i+1).padStart(2,"0")+'</span><strong>'+esc(r.name||r.model_key)+'</strong></div><span class="tag">'+esc(r.slot||"—")+'</span></div><div class="model-card-metrics"><div><span>Resultados</span><b>'+n+'</b></div><div><span>Acerto histórico</span><b>'+(rawAcc==null?"—":pct(rawAcc))+'</b></div></div><div class="model-sample"><div><span>Força da amostra</span><b>'+Math.round(sample)+'%</b></div><div class="model-sample-track"><i style="width:'+sample.toFixed(1)+'%"></i></div></div></div>';
+      const comp=competitionStat(r.model_key),compN=Number(comp?.n||0),compWins=Number(comp?.wins||0),compAcc=Number(comp?.accuracy);
+      return '<div class="model-card '+(champ?"champion":"")+'"><div class="model-card-head"><div><span class="model-card-index">'+String(i+1).padStart(2,"0")+'</span><strong>'+esc(r.name||r.model_key)+'</strong></div><span class="tag">'+esc(r.slot||"—")+'</span></div><div class="model-card-metrics"><div><span>Campeonato limpo</span><b>'+compN+' sinais</b></div><div><span>Placar atual</span><b>'+(compN?(compWins+"W · "+Math.max(0,compN-compWins)+"L · "+(Number.isFinite(compAcc)?compAcc.toFixed(1)+"%":"—")):"coletando")+'</b></div><div><span>Histórico total</span><b>'+n+'</b></div><div><span>Acerto histórico</span><b>'+(rawAcc==null?"—":pct(rawAcc))+'</b></div></div><div class="model-sample"><div><span>Progresso para amostra mínima de promoção</span><b>'+Math.min(100,Math.round(compN/75*100))+'%</b></div><div class="model-sample-track"><i style="width:'+Math.min(100,compN/75*100).toFixed(1)+'%"></i></div></div></div>';
     }).join("")+'</div>';
   }
   if($("modelStats")){
