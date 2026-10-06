@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-2330";
+const APP_BUILD="20261006-2345";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -295,6 +295,7 @@ function renderLiveState(){
   renderControlState();
   renderActivity();
   renderReadiness();
+  renderModelWarRoom();
   if($("page-connection")?.classList.contains("active"))renderInstallations();
 }
 async function healthRefresh(forceChart=false){
@@ -1344,6 +1345,198 @@ function renderPredictions(){
 function modelBaseKey(value){
   return String(value||"").replace(/_v\d+$/i,"");
 }
+function modelRegistryByBase(base){
+  return S.models.find(m=>modelBaseKey(m.model_key)===modelBaseKey(base))||null;
+}
+function currentChampionRegistry(){
+  return S.models.find(m=>String(m.slot||"").toLowerCase()==="champion")||null;
+}
+function currentSymbolValue(){
+  return String(S.status?.current_symbol||$("chartSymbol")?.value||"").trim();
+}
+function latestPredictionFor(modelKey,symbol=currentSymbolValue()){
+  const base=modelBaseKey(modelKey);
+  return S.predictions.find(p=>
+    (!symbol||compact(p.symbol)===compact(symbol))&&modelBaseKey(p.model_key)===base
+  )||null;
+}
+function outcomeForPrediction(pred){
+  if(!pred?.client_event_id)return null;
+  return S.outcomes.find(o=>o.prediction_client_event_id===pred.client_event_id)||null;
+}
+function decisionForPrediction(pred,modelKey){
+  if(!pred)return null;
+  const base=modelBaseKey(modelKey||pred.model_key);
+  const ts=new Date(pred.predicted_at).getTime();
+  return S.decisions.find(d=>{
+    const dt=new Date(d.created_at).getTime();
+    return compact(d.symbol)===compact(pred.symbol)
+      &&modelBaseKey(d.model_key)===base
+      &&Number.isFinite(ts)&&Number.isFinite(dt)&&Math.abs(dt-ts)<=120000;
+  })||null;
+}
+function blockReasonLabel(reason){
+  const map={
+    PROBABILIDADE_BAIXA:"probabilidade abaixo do corte",
+    MARGEM_BAIXA:"margem abaixo do corte",
+    META_DIARIA_ATINGIDA:"meta diária atingida",
+    STOP_DIARIO_ATINGIDO:"stop diário atingido",
+    LIMITE_DE_TRADES:"limite diário de trades",
+    LIMITE_DE_LOSSES:"limite de losses seguidos",
+    OPERACAO_ABERTA:"já existe operação aberta",
+    AGENT_OFFLINE:"Agent offline",
+    AGENT_NAO_ARMADO:"Agent não armado",
+    PROTECAO_DEMO_5M:"DEMO + 5 min não confirmados"
+  };
+  return String(reason||"").split(",").filter(Boolean).map(x=>map[x]||x.toLowerCase().replaceAll("_"," ")).join(" · ");
+}
+function todayModelRecord(base){
+  const start=new Date();start.setHours(0,0,0,0);
+  const rows=S.outcomes.filter(o=>modelBaseKey(o.model_key)===modelBaseKey(base)&&new Date(o.resolved_at).getTime()>=start.getTime());
+  return{
+    total:rows.length,
+    wins:rows.filter(o=>o.is_correct===true).length,
+    losses:rows.filter(o=>o.is_correct===false).length
+  };
+}
+function competitionStat(base){
+  const recent=S.learningSummary?.learning_state?.model_recent||{};
+  return recent[modelBaseKey(base)]||null;
+}
+function predictionOperationalState(pred,registry){
+  if(!pred)return{qualified:false,prob:null,raw:null,margin:null,outcome:null,decision:null,execution:"SEM PREVISÃO"};
+  const prob=Number(pred.calibrated_probability??pred.confidence_score);
+  const raw=Number(pred.confidence_score);
+  const margin=Math.abs(Number(pred.buy_score||50)-Number(pred.sell_score||50));
+  const qualified=Number.isFinite(prob)&&prob>=Number(S.settings?.min_probability??.62)&&margin>=Number(S.settings?.min_margin??12);
+  const outcome=outcomeForPrediction(pred);
+  const decision=decisionForPrediction(pred,registry?.model_key||pred.model_key);
+  const slot=String(registry?.slot||"").toLowerCase();
+  let execution=slot==="champion"?"AGUARDANDO GATE":"SÓ OBSERVA";
+  if(slot==="champion"&&decision){
+    if(decision.decision==="EXECUTED_DEMO")execution="EXECUTADA";
+    else if(decision.decision==="EXECUTE_DEMO")execution=decision.executed_command_id?"ORDEM ENVIADA":"PREPARANDO ORDEM";
+    else if(decision.decision==="EXECUTION_FAILED")execution="FALHOU";
+    else if(decision.decision==="BLOCKED")execution="BLOQUEADA";
+    else if(decision.decision==="WOULD_TRADE")execution="SIMULAÇÃO";
+  }
+  return{qualified,prob,raw,margin,outcome,decision,execution};
+}
+function modelWarRows(){
+  const symbol=currentSymbolValue();
+  return S.models.filter(m=>m.enabled!==false).map(m=>{
+    const pred=latestPredictionFor(m.model_key,symbol);
+    const state=predictionOperationalState(pred,m);
+    const record=todayModelRecord(m.model_key);
+    const comp=competitionStat(m.model_key);
+    return{registry:m,pred,state,record,comp,symbol};
+  }).sort((a,b)=>{
+    const order={champion:0,challenger:1,shadow:2};
+    return (order[String(a.registry.slot).toLowerCase()]??9)-(order[String(b.registry.slot).toLowerCase()]??9);
+  });
+}
+function resultBadge(outcome){
+  if(!outcome)return'<span class="model-result pending">PENDENTE</span>';
+  if(outcome.is_correct===true)return'<span class="model-result win">WIN</span>';
+  if(outcome.is_correct===false)return'<span class="model-result loss">LOSS</span>';
+  return'<span class="model-result pending">DRAW</span>';
+}
+function renderModelWarRoom(){
+  const rows=modelWarRows();
+  const minProb=Number(S.settings?.min_probability??.62);
+  const minMargin=Number(S.settings?.min_margin??12);
+  const symbol=currentSymbolValue()||"—";
+  const cards=rows.map(r=>{
+    const m=r.registry,p=r.pred,s=r.state,champ=String(m.slot).toLowerCase()==="champion";
+    const dir=String(p?.direction||"—").toUpperCase();
+    const dirCls=dir==="BUY"?"buy":dir==="SELL"?"sell":"";
+    const gate=s.decision?.decision==="BLOCKED"
+      ?"AGUARDAR · "+blockReasonLabel(s.decision.block_reason)
+      :s.qualified?(champ?"QUALIFICADA PARA OPERAR":"QUALIFICADA · SEM VOLANTE"):"NÃO QUALIFICADA";
+    const gateCls=s.decision?.decision==="EXECUTED_DEMO"?"buy":s.qualified?"qualified":"watch";
+    const compText=r.comp
+      ?(Number(r.comp.wins||0)+"W / "+Math.max(0,Number(r.comp.n||0)-Number(r.comp.wins||0))+"L · "+Number(r.comp.accuracy||0).toFixed(1)+"%")
+      :"começando amostra limpa";
+    return '<div class="model-intent-card '+(champ?"champion":"")+'">'+
+      '<div class="model-intent-head"><div><strong>'+esc(m.name||m.model_key)+'</strong><small>'+esc(symbol)+' · '+(p?.predicted_at?new Date(p.predicted_at).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"sem previsão")+'</small></div><span class="tag">'+esc(m.slot||"—")+'</span></div>'+
+      '<div class="model-intent-action"><span class="'+dirCls+'">'+dir+'</span><b>'+(Number.isFinite(s.prob)?pct(s.prob):"—")+'</b><small>probabilidade operacional</small></div>'+
+      '<div class="model-intent-metrics">'+
+        '<div><span>Confiança bruta</span><b>'+(Number.isFinite(s.raw)?pct(s.raw):"—")+'</b></div>'+
+        '<div><span>Margem</span><b>'+(Number.isFinite(s.margin)?Math.round(s.margin):"—")+'</b></div>'+
+        '<div><span>Hoje</span><b>'+r.record.wins+'W · '+r.record.losses+'L</b></div>'+
+        '<div><span>Último resultado</span><b>'+resultBadge(s.outcome)+'</b></div>'+
+      '</div>'+
+      '<div class="model-intent-gate '+gateCls+'"><b>'+esc(gate)+'</b><small>corte '+pct(minProb)+' · margem '+minMargin+'</small></div>'+
+      '<div class="model-intent-foot"><span>Execução: <b>'+esc(s.execution)+'</b></span><span>Campeonato limpo: <b>'+esc(compText)+'</b></span></div>'+
+    '</div>';
+  }).join("");
+
+  for(const id of ["modelLiveBoard","modelLiveBoardFull"]){
+    if($(id))$(id).innerHTML='<div class="model-intent-grid">'+cards+'</div>';
+  }
+
+  const predictions=S.predictions
+    .filter(p=>!symbol||compact(p.symbol)===compact(symbol))
+    .slice()
+    .sort((a,b)=>new Date(b.predicted_at)-new Date(a.predicted_at))
+    .slice(0,25);
+
+  const tape=predictions.map(p=>{
+    const reg=modelRegistryByBase(p.model_key)||{slot:p.model_slot||"—",name:p.model_key,model_key:p.model_key};
+    const st=predictionOperationalState(p,reg);
+    const d=st.decision;
+    const slot=String(reg.slot||"").toLowerCase();
+    let exec=slot==="champion"?"AGUARDANDO":"NÃO · OBSERVAÇÃO";
+    if(d?.decision==="EXECUTED_DEMO")exec="SIM · EXECUTADA";
+    else if(d?.decision==="EXECUTE_DEMO")exec=d.executed_command_id?"SIM · ENVIADA":"ENVIANDO";
+    else if(d?.decision==="EXECUTION_FAILED")exec="FALHOU";
+    else if(d?.decision==="BLOCKED")exec="NÃO · "+blockReasonLabel(d.block_reason);
+    const outcome=outcomeForPrediction(p);
+    const q=st.qualified?"SIM":"NÃO";
+    return '<div class="model-tape-row '+(slot==="champion"?"champion":"")+'">'+
+      '<span class="tape-time">'+new Date(p.predicted_at).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+'</span>'+
+      '<div class="tape-model"><b>'+esc(reg.name||reg.model_key)+'</b><small>'+esc(reg.slot||"—")+'</small></div>'+
+      '<b class="'+(p.direction==="BUY"?"buy":"sell")+'">'+esc(p.direction)+'</b>'+
+      '<span>'+pct(Number(p.calibrated_probability??p.confidence_score||0))+'</span>'+
+      '<span class="'+(st.qualified?"buy":"")+'">'+q+'</span>'+
+      '<span>'+esc(exec)+'</span>'+
+      resultBadge(outcome)+
+    '</div>';
+  }).join("");
+
+  const header='<div class="model-tape-head"><span>Hora</span><span>Modelo</span><span>Opinião</span><span>Prob. oper.</span><span>Qualifica?</span><span>Executou?</span><span>Resultado +5m</span></div>';
+  const body=tape||'<div class="empty">Aguardando previsões deste ativo.</div>';
+  for(const id of ["modelDecisionTape","modelDecisionTapeFull"]){
+    if($(id))$(id).innerHTML='<div class="model-tape">'+header+body+'</div>';
+  }
+
+  if($("modelWarStatus")){
+    const champ=rows.find(r=>String(r.registry.slot).toLowerCase()==="champion");
+    const st=champ?.state;
+    const d=st?.decision;
+    $("modelWarStatus").textContent=d?.decision==="EXECUTED_DEMO"
+      ?"ORDEM EXECUTADA"
+      :d?.decision==="EXECUTE_DEMO"
+        ?"ORDEM EM CURSO"
+        :d?.decision==="BLOCKED"
+          ?"CHAMPION AGUARDANDO"
+          :"SINCRONIZADO";
+    $("modelWarStatus").className="pill "+((d?.decision==="EXECUTED_DEMO"||d?.decision==="EXECUTE_DEMO")?"ok":"");
+  }
+}
+function championDisplayForSymbol(symbol=currentSymbolValue()){
+  const reg=currentChampionRegistry();
+  if(!reg)return{pred:null,decision:null,label:"—",prob:null,direction:null,blocked:true};
+  const pred=latestPredictionFor(reg.model_key,symbol);
+  const decision=pred?decisionForPrediction(pred,reg.model_key):null;
+  const prob=decision?Number(decision.probability):Number(pred?.calibrated_probability??pred?.confidence_score);
+  const direction=String(decision?.direction||pred?.direction||"").toUpperCase();
+  const blocked=decision?.decision==="BLOCKED"||(!decision&&Number.isFinite(prob)&&prob<Number(S.settings?.min_probability??.62));
+  const label=blocked
+    ?("AGUARDAR"+(direction?" · "+direction:""))
+    :(direction||"—");
+  return{pred,decision,label,prob,direction,blocked};
+}
 async function loadLearningSummary(force=false){
   if(!S.session||S.learningLoading)return;
   if(!force&&S.learningSummary&&Date.now()-S.learningLoadedAt<20000){
@@ -1441,8 +1634,9 @@ function renderModels(){
       const acc=Number(s.accuracy_pct),n=Number(s.resolved||0),cls=Number.isFinite(acc)&&acc>=55?"strong":Number.isFinite(acc)&&acc>=50?"qualified":"watch";
       return '<div class="learning-symbol-row"><span class="learning-symbol-rank">'+String(i+1).padStart(2,"0")+'</span><strong>'+esc(s.symbol||"—")+'</strong><div><span>Resultados</span><b>'+n+'</b></div><div><span>Acertos / erros</span><b>'+Number(s.correct||0)+' / '+Number(s.wrong||0)+'</b></div><span class="signal-grade '+cls+'">'+(Number.isFinite(acc)?acc.toFixed(2)+"%":"—")+'</span></div>';
     }).join("")+'</div>':'<div class="empty">'+(S.learningLoading?"Carregando histórico completo…":"Ainda não há resultados resolvidos por ativo.")+'</div>';
-  }
+  }  renderModelWarRoom();
 }
+
 function modelStats(){
   const o={};
   if(Array.isArray(S.learningSummary?.by_model)&&S.learningSummary.by_model.length){
@@ -1557,14 +1751,15 @@ async function drawChart(force=false,healthOnly=false){
   S.marketAudit={symbol,source,direct,fetchedAt,observedAt,quality,error:errorText};
 
   const candles=S.chartTf===5?aggregateCandles(raw||[],5):(raw||[]).slice(-95);
-  const pred=S.predictions.find(p=>compact(p.symbol)===compact(symbol));
+  const championView=championDisplayForSymbol(symbol);
+  const pred=championView.pred;
   drawCandles($("chart"),candles,{prediction:pred,openTrade:openTradeInfo()});
 
   const ageLabel=quality.lastClosedTs?humanAge(Date.now()-quality.lastClosedTs):"sem candle fechado";
   $("chartMeta").textContent=(source||"MARKET DATA")+" · OHLC 1m · último fechado "+ageLabel;
   $("chartPrice").textContent=Number.isFinite(currentPrice)?formatPrice(currentPrice):"—";
-  $("chartSignal").textContent=pred?(pred.direction+" · "+pct(Number(pred.calibrated_probability||pred.confidence_score||0))):"—";
-  $("chartSignal").className=pred?(pred.direction==="BUY"?"signal-buy":pred.direction==="SELL"?"signal-sell":""):"";
+  $("chartSignal").textContent=championView.label+(Number.isFinite(championView.prob)?" · "+pct(championView.prob):"");
+  $("chartSignal").className=!championView.blocked&&championView.direction==="BUY"?"signal-buy":!championView.blocked&&championView.direction==="SELL"?"signal-sell":"";
   if($("chartSource"))$("chartSource").textContent=direct?"Hezilex · Agent":"Snapshot salvo";
   if($("chartClosedAt"))$("chartClosedAt").textContent=quality.lastClosedTs?new Date(quality.lastClosedTs).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
   if($("chartQuality")){$("chartQuality").textContent=quality.count?(quality.score+"%"):"—";$("chartQuality").className=quality.score>=90?"buy":quality.score>=70?"":"sell"}
