@@ -180,12 +180,12 @@
 
           <div class="chart-shell chart-shell-pro">
             <canvas id="chart" width="980" height="430"></canvas>
-            <div class="chart-watermark">FEED ANALÍTICO · NÃO É ESPELHO DA HEZILEX</div>
+            <div class="chart-watermark">HEZILEX LOCAL · FEED DO AGENT</div>
           </div>
 
           <div class="feed-audit" id="feedAudit">
-            <div><span class="audit-dot"></span><p><b>Twelve Data</b><small>OHLC base de 1 minuto usado pelo cérebro.</small></p></div>
-            <div><span class="audit-dot neutral"></span><p><b>Hezilex</b><small>Plataforma separada usada para execução DEMO.</small></p></div>
+            <div><span class="audit-dot"></span><p><b>Hezilex local</b><small>OHLC de 1 minuto capturado pelo Agent.</small></p></div>
+            <div><span class="audit-dot neutral"></span><p><b>Mesma Hezilex</b><small>Fonte de mercado e execução DEMO alinhadas no ativo aberto.</small></p></div>
             <div><span class="audit-dot neutral"></span><p><b id="chartSync">Ativo aguardando</b><small id="chartDataWarning">Aguardando auditoria do feed.</small></p></div>
           </div>
           <div class="chart-foot">
@@ -210,6 +210,13 @@
             <div><span>Mercado</span><b id="simpleFeedState">—</b></div>
             <div><span>Kronos</span><b id="simpleKronosState">—</b></div>
             <div><span>Próxima análise</span><b id="nextScan">—</b></div>
+          </div>
+
+          <div class="simple-status-grid simple-demo-scoreboard">
+            <div><span>Operações DEMO hoje</span><b id="simpleDemoTrades">0</b></div>
+            <div><span>WIN / LOSS</span><b id="simpleDemoRecord">0W · 0L</b></div>
+            <div><span>P/L DEMO</span><b id="simpleDemoPnl">R$ 0,00</b></div>
+            <div><span>Execução</span><b id="simpleDemoExec">AGUARDANDO</b></div>
           </div>
 
           <div class="system-actions simple-actions">
@@ -523,6 +530,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261006-1610"></script>
+<script type="module" src="./app.js?v=20261006-2245"></script>
 </body>
 </html>
