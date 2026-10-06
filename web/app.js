@@ -99,15 +99,7 @@ async function refresh(force=false){
   S.settings=set.data||S.settings||defaults();
   cacheSettings(S.settings);
   S.installations=(ins.data||[]).filter(x=>x.platform!=="cloud");
-  S.installation=S.installations.find(x=>x.active&&x.platform==="hezilex")||S.installations.find(x=>x.active)||null;
-
-  if(S.installation){
-    const st=await sb.from("mv_extension_status")
-      .select("running,is_demo,expiry_minutes,current_symbol,balance,metadata,updated_at")
-      .eq("install_id",S.installation.install_id).maybeSingle();
-    S.status=st.data||null;
-  }else S.status=null;
-
+  await resolveLiveInstallation(true);
   render();
 
   // Secondary/history data loads after the useful UI is already visible.
@@ -195,9 +187,12 @@ async function healthRefresh(forceChart=false){
   if(!S.session||document.hidden)return;
   S.lastHealthAt=Date.now();
   try{
-    if(S.installation){
+    const age=S.status?.updated_at?Date.now()-new Date(S.status.updated_at).getTime():Infinity;
+    if(!S.installation||age>15000){
+      await resolveLiveInstallation(true);
+    }else{
       const {data:st}=await sb.from("mv_extension_status")
-        .select("running,is_demo,expiry_minutes,current_symbol,balance,metadata,updated_at")
+        .select("install_id,running,is_demo,expiry_minutes,current_symbol,balance,metadata,updated_at")
         .eq("install_id",S.installation.install_id).maybeSingle();
       if(st)S.status=st;
     }
@@ -708,7 +703,7 @@ function rank(analyses){
   return analyses.map(a=>{const m=a.models.find(x=>x.key===champion)||a.best,h=stats[m.key],w=Math.min(.65,(h?.n||0)/150),prob=m.confidence*(1-w)+(h?.acc??.5)*w;return{symbol:a.symbol,direction:m.direction,prob,margin:m.margin,regime:a.regime,model:m.key,price:a.price,candles:a.candles}}).sort((a,b)=>(b.prob-.5)*100+b.margin/200-((a.prob-.5)*100+a.margin/200));
 }
 function agentOnline(){
-  return !!S.status?.updated_at && Date.now()-new Date(S.status.updated_at).getTime()<30000;
+  return !!S.status?.updated_at && Date.now()-new Date(S.status.updated_at).getTime()<60000;
 }
 function effectiveOperatingMode(){
   return sessionStorage.getItem("mv_demo_auto_session")==="1"?"DEMO_AUTO":"SIMULATION";
@@ -827,22 +822,55 @@ async function markDecisionExecution(id,decision,reason,commandId){
   const local=S.decisions.find(x=>x.id===id);if(local)Object.assign(local,patch);
   renderOperatingMode();
 }
-async function ensureActiveInstallation(){
-  if(S.installation)return S.installation;
+async function resolveLiveInstallation(force=false){
   if(!S.session)return null;
-  const {data}=await sb.from("mv_installations")
-    .select("install_id,label,platform,active,claimed_at,last_seen_at")
-    .eq("user_id",S.session.user.id)
-    .order("active",{ascending:false})
-    .order("claimed_at",{ascending:false})
-    .limit(20);
-  S.installations=(data||[]).filter(x=>x.platform!=="cloud");
-  S.installation=S.installations.find(x=>x.active&&x.platform==="hezilex")||S.installations.find(x=>x.active)||null;
-  if(S.installation){
-    const {data:st}=await sb.from("mv_extension_status").select("running,is_demo,expiry_minutes,current_symbol,balance,metadata,updated_at").eq("install_id",S.installation.install_id).maybeSingle();
-    if(st)S.status=st;
+
+  const currentAge=S.status?.updated_at?Date.now()-new Date(S.status.updated_at).getTime():Infinity;
+  if(!force&&S.installation&&currentAge<15000)return S.installation;
+
+  let installations=S.installations||[];
+  if(force||!installations.length){
+    const {data,error}=await sb.from("mv_installations")
+      .select("install_id,label,platform,active,claimed_at,last_seen_at")
+      .eq("user_id",S.session.user.id)
+      .eq("active",true)
+      .order("last_seen_at",{ascending:false})
+      .limit(20);
+    if(error)throw error;
+    installations=(data||[]).filter(x=>x.platform!=="cloud");
+    S.installations=installations;
   }
+
+  if(!installations.length){
+    S.installation=null;
+    S.status=null;
+    return null;
+  }
+
+  const ids=installations.map(x=>x.install_id);
+  const {data:statuses,error:statusError}=await sb.from("mv_extension_status")
+    .select("install_id,running,is_demo,expiry_minutes,current_symbol,balance,metadata,updated_at")
+    .in("install_id",ids);
+  if(statusError)throw statusError;
+
+  const byId=new Map((statuses||[]).map(x=>[x.install_id,x]));
+  const ranked=installations.map(inst=>{
+    const st=byId.get(inst.install_id)||null;
+    const statusTs=st?.updated_at?new Date(st.updated_at).getTime():0;
+    const seenTs=inst.last_seen_at?new Date(inst.last_seen_at).getTime():0;
+    return {inst,st,statusTs,seenTs};
+  }).sort((a,b)=>(b.statusTs-a.statusTs)||(b.seenTs-a.seenTs));
+
+  const chosen=ranked[0]||null;
+  S.installation=chosen?.inst||null;
+  S.status=chosen?.st||null;
   return S.installation;
+}
+
+async function ensureActiveInstallation(){
+  const age=S.status?.updated_at?Date.now()-new Date(S.status.updated_at).getTime():Infinity;
+  if(S.installation&&age<15000)return S.installation;
+  return resolveLiveInstallation(true);
 }
 async function sendCommand(type,extra={}){
   const install=await ensureActiveInstallation();
