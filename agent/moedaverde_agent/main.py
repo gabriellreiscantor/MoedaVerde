@@ -11,6 +11,7 @@ from .adapters import HezilexAdapter
 from .browser import BrowserSession
 from .cloud import CloudBridge
 from .config import Config
+from .kronos_runtime import KronosRuntime
 
 class Agent:
     def __init__(self, cfg: Config):
@@ -18,6 +19,8 @@ class Agent:
         self.browser = BrowserSession(cfg.cdp_url)
         self.adapter = HezilexAdapter(self.browser)
         self.cloud = CloudBridge(cfg)
+        self.kronos = KronosRuntime()
+        self.background_tasks: dict[str, asyncio.Task] = {}
         cached = self.cloud.cached_calibration()
         if cached:
             self.adapter.set_selectors(cached.get("selectors") or {})
@@ -26,6 +29,9 @@ class Agent:
         self.open_trade: dict | None = None
 
     async def close(self) -> None:
+        for task in list(self.background_tasks.values()):
+            if not task.done():
+                task.cancel()
         await self.browser.close()
         await self.cloud.close()
 
@@ -66,6 +72,7 @@ class Agent:
             "raw_core": raw_core,
             "expiry_debug": await self.adapter.debug_expiry_candidates() if health.connected else {},
             "asset_probe": asset_probe,
+            "kronos": self.kronos.status(),
             "operational_count": health.operational_count if asset_probe.get("ok") else min(7, health.operational_count),
         }
 
@@ -158,6 +165,70 @@ class Agent:
                 {"command_id": command_id},
             )
 
+    async def process_background_command(self, cmd: dict) -> None:
+        command_id = str(cmd.get("id") or "")
+        kind = str(cmd.get("command_type") or "")
+        try:
+            if kind == "INSTALL_KRONOS":
+                status = await self.kronos.install_async()
+                if command_id:
+                    await self.cloud.complete(command_id, True)
+                await self.cloud.telemetry(
+                    "kronos_runtime",
+                    "install",
+                    True,
+                    "Kronos Small pronto em Shadow Mode.",
+                    {
+                        "command_id": command_id,
+                        "model_id": status.get("model_id"),
+                        "model_revision": status.get("model_revision"),
+                        "shadow_only": True,
+                    },
+                )
+                return
+
+            if kind == "KRONOS_PREDICT":
+                payload = cmd.get("payload") or {}
+                if payload.get("source") != "kronos_shadow" or payload.get("shadow_only") is not True:
+                    raise RuntimeError("Job Kronos inválido: somente Shadow Mode é aceito.")
+                if not self.kronos.status().get("ready"):
+                    raise RuntimeError("Kronos ainda não está preparado neste computador.")
+                result = await self.kronos.predict_async(payload)
+                await self.cloud.kronos_result(command_id=command_id, result=result)
+                if command_id:
+                    await self.cloud.complete(command_id, True)
+                await self.cloud.telemetry(
+                    "kronos_prediction",
+                    "shadow",
+                    True,
+                    f"{cmd.get('symbol') or payload.get('symbol') or 'ativo'} {result.get('direction') or '—'}",
+                    {
+                        "command_id": command_id,
+                        "symbol": cmd.get("symbol") or payload.get("symbol"),
+                        "direction": result.get("direction"),
+                        "confidence": result.get("confidence"),
+                        "vote_ratio": result.get("vote_ratio"),
+                        "final_return": result.get("final_return"),
+                        "shadow_only": True,
+                    },
+                )
+                return
+
+            raise RuntimeError(f"Comando de background não suportado: {kind}")
+        except Exception as exc:
+            if command_id:
+                await self.cloud.complete(command_id, False, str(exc))
+            await self.cloud.telemetry(
+                "kronos_runtime" if kind == "INSTALL_KRONOS" else "kronos_prediction",
+                "install" if kind == "INSTALL_KRONOS" else "shadow",
+                False,
+                str(exc),
+                {"command_id": command_id, "shadow_only": True},
+            )
+        finally:
+            if command_id:
+                self.background_tasks.pop(command_id, None)
+
     async def refresh_available(self) -> None:
         symbols = list((self.cloud.settings or {}).get("symbols") or [])
         if not symbols:
@@ -190,6 +261,7 @@ class Agent:
                     armed=self.armed,
                     available_symbols=self.available,
                     open_trade=self.open_trade,
+                    kronos_status=self.kronos.status(),
                 )
 
                 settlement = data.get("settlement") or {}
@@ -226,6 +298,7 @@ class Agent:
                             "available_symbols": list(self.available),
                             "open_trade": self.open_trade,
                             "settlement": settlement,
+                            "kronos": self.kronos.status(),
                         })
                     except Exception:
                         pass
@@ -243,7 +316,14 @@ class Agent:
                     )
 
                 for cmd in data.get("commands") or []:
-                    await self.process_command(cmd)
+                    kind = str(cmd.get("command_type") or "")
+                    if kind in {"INSTALL_KRONOS", "KRONOS_PREDICT"}:
+                        command_id = str(cmd.get("id") or "")
+                        current = self.background_tasks.get(command_id)
+                        if not current or current.done():
+                            self.background_tasks[command_id] = asyncio.create_task(self.process_background_command(cmd))
+                    else:
+                        await self.process_command(cmd)
 
             except KeyboardInterrupt:
                 raise
