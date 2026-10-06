@@ -764,3 +764,22 @@ label{display:grid;gap:6px;color:#9badA2;font-size:11px}.form-card form{margin-t
 .learning-persistence b{font-size:6.7px;letter-spacing:.07em;white-space:nowrap}.learning-persistence span{font-size:7px;line-height:1.45;color:#55695e}
 .learning-persistence.ok{border-color:rgba(88,239,145,.09)}.learning-persistence.ok b{color:#65e993}.learning-persistence.warn{border-color:rgba(190,164,91,.11)}.learning-persistence.warn b{color:#c0a96a}.learning-persistence.bad{border-color:rgba(255,111,128,.12)}.learning-persistence.bad b{color:#ff8392}
 @media(max-width:760px){.learning-symbol-row{grid-template-columns:28px 1fr 70px}.learning-symbol-row>div:nth-of-type(2){display:none}.learning-symbol-row>.signal-grade{grid-column:3}}
+
+
+/* ===== Kronos Shadow Mode · 20261006-1245 ===== */
+.kronos-runtime-card{margin:12px 0}
+.kronos-runtime-body{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(260px,.8fr);gap:18px;align-items:start}
+.kronos-runtime-body>div:first-child{display:flex;flex-direction:column;gap:6px}
+.kronos-runtime-body strong{font-size:15px;color:#dce8e0}
+.kronos-runtime-body small{font-size:8px;line-height:1.55;color:#64786d;max-width:760px}
+.kronos-runtime-state{display:inline-flex;align-items:center;gap:7px;width:max-content;padding:6px 8px;border:1px solid rgba(255,255,255,.05);border-radius:999px;font-size:6.7px;letter-spacing:.08em;font-weight:900;color:#74877d}
+.kronos-runtime-state i{width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor}
+.kronos-runtime-state.ok{color:#63e892;border-color:rgba(99,232,146,.14);background:rgba(99,232,146,.035)}
+.kronos-runtime-state.warn{color:#cfb35f;border-color:rgba(207,179,95,.14);background:rgba(207,179,95,.035)}
+.kronos-runtime-state.bad{color:#ff8291;border-color:rgba(255,130,145,.15);background:rgba(255,130,145,.035)}
+.kronos-runtime-state.idle{color:#7f9187}
+.kronos-runtime-meta{display:grid;grid-template-columns:1fr auto;gap:7px 14px;padding:12px;border:1px solid rgba(255,255,255,.045);border-radius:10px;background:rgba(255,255,255,.01)}
+.kronos-runtime-meta span{font-size:6.6px;color:#53675c;text-transform:uppercase;letter-spacing:.06em}
+.kronos-runtime-meta b{font-size:7.4px;color:#91a69a;text-align:right}
+.kronos-error{grid-column:1/-1;margin:0;padding:9px 10px;border:1px solid rgba(255,111,128,.12);border-radius:9px;background:rgba(255,90,110,.03);font-size:7px;color:#ff8b98;line-height:1.45}
+@media(max-width:850px){.kronos-runtime-body{grid-template-columns:1fr}.kronos-runtime-meta{max-width:none}}
