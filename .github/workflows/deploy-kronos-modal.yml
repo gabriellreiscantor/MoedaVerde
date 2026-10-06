@@ -2,6 +2,12 @@ name: Deploy Kronos to Modal
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "services/kronos/modal_app.py"
+      - ".github/workflows/deploy-kronos-modal.yml"
 
 permissions:
   contents: read
