@@ -84,6 +84,17 @@ class Agent:
                 self.armed = False
             elif kind == "SCAN_NOW":
                 await self.adapter.health()
+            elif kind == "PROBE_MARKET_FEED":
+                payload = cmd.get("payload") or {}
+                seconds = max(5, min(int(payload.get("seconds") or 15), 30))
+                result = await self.adapter.probe_market_transport(seconds)
+                await self.cloud.telemetry(
+                    "hezilex_market_probe",
+                    "network",
+                    True,
+                    "Captura passiva da Traderoom concluída.",
+                    result,
+                )
             elif kind == "SWITCH_ASSET":
                 symbol = str(cmd.get("symbol") or "").strip()
                 if not symbol:
