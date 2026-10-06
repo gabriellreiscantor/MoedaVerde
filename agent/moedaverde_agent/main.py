@@ -28,6 +28,7 @@ class Agent:
         self.market_candles: list[dict] = []
         self.market_last_price: float | None = None
         self.market_observed_at: str | None = None
+        self.market_rejected_ticks: int = 0
 
     async def close(self) -> None:
         await self.browser.close()
@@ -43,6 +44,22 @@ class Agent:
             return
         if not symbol or price <= 0:
             return
+
+        # Reject UI numbers accidentally mistaken for market price.
+        # For the same asset, a single observed tick jumping more than 2%
+        # from the previous valid quote is not plausible for this 5-second DOM poll.
+        if self.market_symbol == symbol and self.market_last_price is not None:
+            prev = float(self.market_last_price)
+            if prev > 0 and abs(price - prev) / prev > 0.02:
+                self.market_rejected_ticks += 1
+                details["market_feed_reject"] = {
+                    "candidate_price": price,
+                    "previous_price": prev,
+                    "reason": "implausible_tick_jump",
+                    "rejected_ticks": self.market_rejected_ticks,
+                }
+                health.details = details
+                return
 
         now = datetime.now(timezone.utc)
         bucket_ms = int(now.timestamp() // 60 * 60 * 1000)
@@ -78,6 +95,7 @@ class Agent:
             "observed_at": self.market_observed_at,
             "candles": self.market_candles[-120:],
             "candle_count": len(self.market_candles),
+            "rejected_ticks": self.market_rejected_ticks,
         }
         health.details = details
 
