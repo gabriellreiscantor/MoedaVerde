@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-2100";
+const APP_BUILD="20261006-2235";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -162,10 +162,6 @@ async function bootstrap(){
   ensureProfile().catch(()=>{});
   await refresh(false);
   loadLearningSummary(false).catch(e=>console.warn("learning summary boot",e));
-  if(S.settings?.operating_mode==="DEMO_AUTO"){
-    S.settings.operating_mode="SIMULATION";
-    sb.from("mv_settings").update({operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id).then(()=>{});
-  }
   startAutoRefresh();
   if(localStorage.getItem("mv_running")===null)localStorage.setItem("mv_running","1");
   if(localStorage.getItem("mv_running")==="1")startCentral(false);
@@ -319,6 +315,7 @@ async function healthRefresh(forceChart=false){
       await drawChart(forceChart||false,true);
     }
     renderLiveState();
+    ensurePersistentDemoAutoArmed().catch(()=>{});
   }catch(e){console.warn("health refresh",e)}
 }
 function localClientLabel(status=S.status){
@@ -1495,26 +1492,38 @@ function fillChartSymbols(){
 }
 async function drawChart(force=false,healthOnly=false){
   if(!$("page-dashboard")?.classList.contains("active"))return;
-  const symbol=$("chartSymbol")?.value;if(!symbol)return;
-  const cached=S.chartCache.get(symbol);
-  let raw=null,observedAt=null,source="SNAPSHOT SUPABASE",currentPrice=null,direct=false,fetchedAt=null,errorText="";
+  const hf=hezilexMarketFeed();
+  let symbol=hf?.symbol||$("chartSymbol")?.value;
+  if(!symbol)return;
 
-  // The chart is visualization only. It never spends Twelve Data REST credits.
-  // Fresh market requests are owned exclusively by the scanner.
-  if(cached&&Date.now()-cached.at<6*60000){
-    ({raw,observedAt,source,currentPrice,direct,fetchedAt}=cached);
+  if(hf?.symbol&&$("chartSymbol")){
+    const opt=[...$("chartSymbol").options].find(o=>compact(o.value)===compact(hf.symbol));
+    if(opt)$("chartSymbol").value=opt.value;
   }
 
-  if(!raw){
-    const {data}=await sb.from("lab_market_snapshots")
-      .select("candles,observed_at,market_source,current_price")
-      .eq("symbol",symbol).order("observed_at",{ascending:false}).limit(1).maybeSingle();
-    raw=(data?.candles||[]).slice(-180).map(x=>({...x,closed:Number(x.ts)+60000<=Date.now()-1500}));
-    observedAt=data?.observed_at?new Date(data.observed_at).getTime():null;
-    source=String(data?.market_source||"").toLowerCase()==="twelvedata"?"TWELVE DATA · SNAPSHOT":"SNAPSHOT SUPABASE";
-    currentPrice=Number(data?.current_price||raw.at(-1)?.c);
-    direct=false;fetchedAt=Date.now();
-    if(raw.length)S.chartCache.set(symbol,{at:Date.now(),raw,observedAt,source,currentPrice,direct,fetchedAt});
+  let raw=null,observedAt=null,source="SNAPSHOT SUPABASE",currentPrice=null,direct=false,fetchedAt=null,errorText="";
+  if(hf&&compact(hf.symbol)===compact(symbol)&&hf.candles.length){
+    raw=hf.candles.slice(-120);
+    observedAt=hf.observedAt;
+    source="HEZILEX · LOCAL";
+    currentPrice=hf.price;
+    direct=true;
+    fetchedAt=hf.observedAt||Date.now();
+  }else{
+    const cached=S.chartCache.get(symbol);
+    if(cached&&Date.now()-cached.at<6*60000){
+      ({raw,observedAt,source,currentPrice,direct,fetchedAt}=cached);
+    }
+    if(!raw){
+      const {data}=await sb.from("lab_market_snapshots")
+        .select("candles,observed_at,market_source,current_price")
+        .eq("symbol",symbol).order("observed_at",{ascending:false}).limit(1).maybeSingle();
+      raw=(data?.candles||[]).slice(-180).map(x=>({...x,closed:Number(x.ts)+60000<=Date.now()-1500}));
+      observedAt=data?.observed_at?new Date(data.observed_at).getTime():null;
+      source=String(data?.market_source||"").toLowerCase()==="hezilex_dom"?"HEZILEX · SNAPSHOT":"SNAPSHOT SALVO";
+      currentPrice=Number(data?.current_price||raw.at(-1)?.c);
+      direct=false;fetchedAt=Date.now();
+    }
   }
 
   const quality=candleQuality(raw||[]);
@@ -1522,7 +1531,7 @@ async function drawChart(force=false,healthOnly=false){
   S.marketAudit={symbol,source,direct,fetchedAt,observedAt,quality,error:errorText};
 
   const candles=S.chartTf===5?aggregateCandles(raw||[],5):(raw||[]).slice(-95);
-  const pred=S.predictions.find(p=>p.symbol===symbol);
+  const pred=S.predictions.find(p=>compact(p.symbol)===compact(symbol));
   drawCandles($("chart"),candles,{prediction:pred,openTrade:openTradeInfo()});
 
   const ageLabel=quality.lastClosedTs?humanAge(Date.now()-quality.lastClosedTs):"sem candle fechado";
@@ -1530,14 +1539,13 @@ async function drawChart(force=false,healthOnly=false){
   $("chartPrice").textContent=Number.isFinite(currentPrice)?formatPrice(currentPrice):"—";
   $("chartSignal").textContent=pred?(pred.direction+" · "+pct(Number(pred.calibrated_probability||pred.confidence_score||0))):"—";
   $("chartSignal").className=pred?(pred.direction==="BUY"?"signal-buy":pred.direction==="SELL"?"signal-sell":""):"";
-  if($("chartSource"))$("chartSource").textContent=direct?"Twelve Data · scanner":"Snapshot salvo";
+  if($("chartSource"))$("chartSource").textContent=direct?"Hezilex · Agent":"Snapshot salvo";
   if($("chartClosedAt"))$("chartClosedAt").textContent=quality.lastClosedTs?new Date(quality.lastClosedTs).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"—";
   if($("chartQuality")){$("chartQuality").textContent=quality.count?(quality.score+"%"):"—";$("chartQuality").className=quality.score>=90?"buy":quality.score>=70?"":"sell"}
-  const aligned=symbolMatchesPlatform(symbol,S.status?.current_symbol);
-  if($("chartSync"))$("chartSync").textContent=aligned?"Ativo alinhado com a Hezilex":"Feed e Hezilex em ativos diferentes";
+  if($("chartSync"))$("chartSync").textContent=direct?"Feed e execução na mesma Hezilex":"Snapshot salvo";
   if($("chartDataWarning")){
     const gap=quality.missingBars?quality.missingBars+" candle(s) de 1m ausente(s).":"Sequência de 1m sem lacunas detectadas.";
-    $("chartDataWarning").textContent=gap+" O gráfico reutiliza snapshots do scanner para preservar a cota da Twelve Data. Não é espelhamento dos candles da Hezilex.";
+    $("chartDataWarning").textContent=gap+" Feed capturado localmente da Hezilex pelo Agent.";
   }
   renderHealth();
 }
@@ -1631,6 +1639,28 @@ async function stopCentral(){
   pushActivity("central","Aprendizado pausado","Novas análises foram pausadas.","warn");
   toast("Central pausada","Nenhuma nova análise automática será iniciada.","warn");render();
 }
+let demoAutoArmBusy=false;
+let demoAutoArmLastAt=0;
+async function ensurePersistentDemoAutoArmed(){
+  if(demoAutoArmBusy)return;
+  if(!S.settings?.operating_enabled||effectiveOperatingMode()!=="DEMO_AUTO")return;
+  if(!agentOnline()||S.status?.running)return;
+  if(!S.status?.is_demo||Number(S.status?.expiry_minutes||0)!==5)return;
+  if(Date.now()-demoAutoArmLastAt<15000)return;
+  demoAutoArmBusy=true;
+  demoAutoArmLastAt=Date.now();
+  try{
+    const {error}=await sendCommand("START_DEMO");
+    if(error)throw error;
+    pushActivity("central","Agent DEMO armando","DEMO AUTO ativo · aguardando confirmação.","ok");
+    setTimeout(()=>healthRefresh(false),1400);
+  }catch(e){
+    console.warn("auto-arm DEMO",e);
+  }finally{
+    demoAutoArmBusy=false;
+  }
+}
+
 async function armAgent(){
   await ensureActiveInstallation();await healthRefresh(false);
   if(!S.installation){toast("Agent não disponível","O vínculo ainda não carregou. Aguarde um instante.","error");return}
@@ -1994,7 +2024,7 @@ function agentOnline(){
   return !!S.status?.updated_at && Date.now()-new Date(S.status.updated_at).getTime()<60000;
 }
 function effectiveOperatingMode(){
-  return sessionStorage.getItem("mv_demo_auto_session")==="1"?"DEMO_AUTO":"SIMULATION";
+  return String(S.settings?.operating_mode||"SIMULATION").toUpperCase()==="DEMO_AUTO"?"DEMO_AUTO":"SIMULATION";
 }
 function openTradeInfo(){
   const fromStatus=S.status?.metadata?.openTrade;
@@ -2116,7 +2146,7 @@ async function processOperatingDecision(o){
     direction:o.direction,
     expiry_seconds:300,
     confidence_score:o.prob,
-    payload:{source:"moedaverde_operate",model:o.model,regime:o.regime,reference_price:o.price,decision_event_id:decision?.client_event_id||null}
+    payload:{source:"moedaverde_operate",model:o.model,regime:o.regime,reference_price:o.price,decision_event_id:decision?.client_event_id||null,demo_stake_observed:160}
   });
   if(cmd?.error){
     await markDecisionExecution(decision?.id,"EXECUTION_FAILED",cmd.error.message||String(cmd.error),null);
@@ -2491,9 +2521,9 @@ function renderActivity(){
 function renderReadiness(){
   const el=$("readiness");if(!el)return;
   const ext=S.status?.updated_at&&Date.now()-new Date(S.status.updated_at).getTime()<90000;
-  const api=!!localStorage.getItem("mv_td_key");
   const issues=[];
-  if(!api)issues.push(["Feed de mercado","Configurar chave Twelve Data","bad"]);
+  const hf=hezilexMarketFeed();
+  if(!hf?.candles?.length)issues.push(["Feed de mercado","Aguardando Hezilex local","warn"]);
   if(!ext)issues.push(["Agent local","Abrir o MoedaVerde Agent","warn"]);
 
   const fs=S.feedState||{};
