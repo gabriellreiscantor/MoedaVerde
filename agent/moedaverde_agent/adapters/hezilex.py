@@ -101,16 +101,22 @@ class HezilexAdapter(PlatformAdapter):
         return page.locator("input[data-moedaverde-never='1']")
 
     async def _current_asset(self, page: Page) -> str | None:
-        cloud = self._cloud(page, "assetDisplay")
-        if cloud is not None:
-            value = await self._text(cloud)
-            if value:
-                return value
+        # Prefer the semantic selector used by the proven browser calibration.
+        # This tracks the active chart tab instead of a previously calibrated static tab.
         for loc in [
+            page.locator("section.theme-default > section:nth-of-type(1) .item.active .title"),
             page.locator(".item.active .title"),
             page.locator(".item.active [class*='title']"),
         ]:
             value = await self._text(loc)
+            if value:
+                return value
+
+        # Cloud selector is only a fallback because a positional selector can become stale
+        # after the user changes the active chart.
+        cloud = self._cloud(page, "assetDisplay")
+        if cloud is not None:
+            value = await self._text(cloud)
             if value:
                 return value
         return None
@@ -128,58 +134,8 @@ class HezilexAdapter(PlatformAdapter):
         return value if value > 0 else None
 
     async def _current_price(self, page: Page, current_symbol: str | None) -> tuple[float | None, str]:
-        aliases = []
-        raw_symbol = str(current_symbol or "").strip()
-        if raw_symbol:
-            aliases.append(raw_symbol)
-        compact = re.sub(r"[^A-Z0-9]", "", raw_symbol.upper())
-        for canonical, known in ALIASES.items():
-            candidates = [canonical, *known]
-            if any(
-                compact and (
-                    compact == re.sub(r"[^A-Z0-9]", "", str(x).upper())
-                    or compact in re.sub(r"[^A-Z0-9]", "", str(x).upper())
-                    or re.sub(r"[^A-Z0-9]", "", str(x).upper()) in compact
-                )
-                for x in candidates
-            ):
-                aliases.extend(candidates)
-
-        seen_aliases = []
-        for alias in aliases:
-            alias = str(alias or "").strip()
-            if alias and alias.lower() not in [x.lower() for x in seen_aliases]:
-                seen_aliases.append(alias)
-
-        # Best source: the visible asset row at the right side of the Traderoom.
-        for alias in seen_aliases:
-            try:
-                loc = page.get_by_text(re.compile(re.escape(alias), re.I))
-                count = min(await loc.count(), 20)
-                for i in range(count):
-                    item = loc.nth(i)
-                    if not await item.is_visible():
-                        continue
-                    node = item
-                    for _ in range(5):
-                        text_value = await self._text(node)
-                        if text_value and len(text_value) <= 180:
-                            numbers = re.findall(r"(?<!\d)(\d{1,8}(?:[.,]\d{1,8})?)(?!\d)", text_value)
-                            for token in numbers:
-                                value = self._parse_price(token)
-                                if value is None:
-                                    continue
-                                if re.search(rf"{re.escape(token)}\s*%", text_value):
-                                    continue
-                                # Ignore obvious UI values such as the 5-minute expiry.
-                                if value in {1.0, 5.0}:
-                                    continue
-                                return value, "asset_row"
-                        node = node.locator("xpath=..")
-            except Exception:
-                continue
-
-        # Fallback: Hezilex exposes the active candle OHLC as text above the chart.
+        # Best source for the currently displayed chart: the visible OHLC header.
+        # Hezilex renders values such as "Abr ... Máx ... Mín ... Fch 178.06900".
         try:
             body_text = await page.locator("body").inner_text(timeout=2500)
             match = re.search(
@@ -193,6 +149,50 @@ class HezilexAdapter(PlatformAdapter):
                     return value, "chart_ohlc_close"
         except Exception:
             pass
+
+        aliases = []
+        raw_symbol = str(current_symbol or "").strip()
+        if raw_symbol:
+            aliases.append(raw_symbol)
+        compact_symbol = re.sub(r"[^A-Z0-9]", "", raw_symbol.upper())
+        for canonical, known in ALIASES.items():
+            candidates = [canonical, *known]
+            if any(
+                compact_symbol and compact_symbol == re.sub(r"[^A-Z0-9]", "", str(x).upper())
+                for x in candidates
+            ):
+                aliases.extend(candidates)
+
+        seen_aliases = []
+        for alias in aliases:
+            alias = str(alias or "").strip()
+            if alias and alias.lower() not in [x.lower() for x in seen_aliases]:
+                seen_aliases.append(alias)
+
+        # Fallback: visible watchlist row for the same asset. Only accept compact rows
+        # where the symbol and price appear together; never climb into large containers.
+        for alias in seen_aliases:
+            try:
+                loc = page.get_by_text(re.compile(r"^\s*"+re.escape(alias)+r"\s*$", re.I))
+                count = min(await loc.count(), 20)
+                for i in range(count):
+                    item = loc.nth(i)
+                    if not await item.is_visible():
+                        continue
+                    parent = item.locator("xpath=..")
+                    for _ in range(2):
+                        text_value = await self._text(parent)
+                        if text_value and len(text_value) <= 90:
+                            tokens = re.findall(r"(?<!\d)(\d{1,8}(?:[.,]\d{1,8})?)(?!\d)", text_value)
+                            for token in tokens:
+                                if re.search(rf"{re.escape(token)}\s*%", text_value):
+                                    continue
+                                value = self._parse_price(token)
+                                if value is not None and value not in {1.0, 5.0}:
+                                    return value, "watchlist_row"
+                        parent = parent.locator("xpath=..")
+            except Exception:
+                continue
 
         return None, "unavailable"
 
