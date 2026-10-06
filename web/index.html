@@ -13,7 +13,7 @@
 <link rel="modulepreload" href="./config.js">
 <link rel="modulepreload" href="./engine.js">
 <link rel="modulepreload" href="https://esm.sh/@supabase/supabase-js@2.95.0?bundle" crossorigin>
-<link rel="stylesheet" href="./styles.css?v=20261006-1222">
+<link rel="stylesheet" href="./styles.css?v=20261006-1600">
 </head>
 <body>
 <div class="ambient ambient-a"></div>
@@ -55,16 +55,22 @@
       <div class="brand-copy"><b>MoedaVerde</b><small>Market Intelligence</small></div>
     </div>
 
-    <div class="sidebar-label">Workspace</div>
+    <div class="sidebar-label">MoedaVerde</div>
     <nav>
-      <button class="nav active" data-page="dashboard"><span class="nav-icon">⌂</span><span>Visão geral</span></button>
-      <button class="nav" data-page="opportunities"><span class="nav-icon">⌁</span><span>Oportunidades</span></button>
+      <button class="nav active" data-page="dashboard"><span class="nav-icon">⌂</span><span>Início</span></button>
       <button class="nav" data-page="models"><span class="nav-icon">◇</span><span>Aprendizado</span></button>
-      <button class="nav" data-page="journal"><span class="nav-icon">≡</span><span>Diário</span></button>
-      <button class="nav" data-page="connection"><span class="nav-icon">⌘</span><span>Conexão</span></button>
-      <button class="nav" data-page="diagnostics"><span class="nav-icon">◎</span><span>Diagnóstico</span></button>
-      <button class="nav" data-page="settings"><span class="nav-icon">⚙</span><span>Configurações</span></button>
+      <button class="nav" data-page="journal"><span class="nav-icon">≡</span><span>Histórico</span></button>
     </nav>
+
+    <details class="technical-nav">
+      <summary>Técnico</summary>
+      <div>
+        <button class="nav" data-page="opportunities"><span class="nav-icon">⌁</span><span>Oportunidades</span></button>
+        <button class="nav" data-page="connection"><span class="nav-icon">⌘</span><span>Conexão</span></button>
+        <button class="nav" data-page="diagnostics"><span class="nav-icon">◎</span><span>Diagnóstico</span></button>
+        <button class="nav" data-page="settings"><span class="nav-icon">⚙</span><span>Configurações</span></button>
+      </div>
+    </details>
 
     <div class="sidebar-card">
       <div class="sidebar-card-top"><span class="status-dot"></span><span>Cloud memory</span></div>
@@ -93,7 +99,7 @@
     </header>
 
     <section id="page-dashboard" class="page active">
-      <div class="metrics pro-metrics">
+      <div class="metrics pro-metrics phase-later">
         <article class="metric metric-balance">
           <div class="metric-top"><span>Banca DEMO</span><span class="metric-glyph">R$</span></div>
           <strong id="balance">R$ —</strong><small id="balanceMeta">aguardando Agent</small>
@@ -112,7 +118,7 @@
         </article>
       </div>
 
-      <article class="card bank-card">
+      <article class="card bank-card phase-later">
         <div class="card-head">
           <div>
             <div class="section-kicker">DEMO BANK · PERFORMANCE</div>
@@ -188,58 +194,44 @@
           </div>
         </article>
 
-        <article class="card control-card system-card">
+        <article class="card control-card system-card simple-robot-card">
           <div class="card-head">
-            <div><div class="section-kicker">SYSTEM CONTROL</div><h3>Scanner + Agent</h3><small>Leitura, conexão e execução são estados separados.</small></div>
+            <div><div class="section-kicker">ROBÔ MOEDAVERDE</div><h3>Aprendizado automático</h3><small>O sistema coleta mercado, testa os modelos e registra o resultado sozinho.</small></div>
             <span id="enginePill" class="pill">PARADO</span>
           </div>
 
           <div id="centralHero" class="central-hero">
             <div class="central-orb"><i></i></div>
-            <div><strong id="centralTitle">Scanner parado</strong><small id="centralMeta">Nenhuma análise automática em andamento.</small></div>
+            <div><strong id="centralTitle">Aprendizado pausado</strong><small id="centralMeta">Nenhuma análise automática em andamento.</small></div>
           </div>
 
-          <div class="quick-status">
-            <div><span>Agent</span><b id="bridgeState">—</b></div>
-            <div><span>Conta</span><b id="demoState">—</b></div>
-            <div><span>Hezilex</span><b id="currentSymbol">—</b></div>
-            <div><span>Expiração</span><b id="expiry">5 min</b></div>
-            <div><span>Execução</span><b id="agentExecutionState">PARADO</b></div>
-            <div><span>Último scan</span><b id="lastScan">—</b></div>
+          <div class="simple-status-grid">
+            <div><span>Aprendizado</span><b id="learningState">—</b></div>
+            <div><span>Mercado</span><b id="simpleFeedState">—</b></div>
+            <div><span>Kronos</span><b id="simpleKronosState">—</b></div>
+            <div><span>Próxima análise</span><b id="nextScan">—</b></div>
           </div>
 
-          <div class="system-actions">
-            <button type="button" id="start" class="btn primary"><span class="btn-dot"></span><span id="startLabel">Iniciar scanner</span></button>
-            <button type="button" id="scan" class="btn secondary">Analisar agora</button>
-            <button type="button" id="stop" class="btn danger">Pausar scanner</button>
+          <div class="system-actions simple-actions">
+            <button type="button" id="start" class="btn primary"><span class="btn-dot"></span><span id="startLabel">Iniciar aprendizado</span></button>
+            <button type="button" id="stop" class="btn danger">Pausar aprendizado</button>
           </div>
 
-          <div class="agent-actions">
-            <button type="button" id="armAgent" class="btn secondary">Armar Agent DEMO</button>
-            <button type="button" id="disarmAgent" class="btn danger">Desarmar Agent</button>
-          </div>
-
-          <div class="asset-control">
-            <label><span>Ativo executável na Hezilex</span><select id="agentAssetSymbol" class="compact-select"></select></label>
-            <button type="button" id="switchAgentAsset" class="btn secondary">Sincronizar ativo</button>
-          </div>
-
-          <details class="advanced-controls">
-            <summary>Controles técnicos de teste</summary>
-            <small>Use apenas para diagnóstico manual. Não faz parte do Modo Operar.</small>
-            <div class="buttons">
-              <button type="button" id="testBuyDemo" class="btn secondary">Testar 1 COMPRA DEMO</button>
-              <button type="button" id="testSellDemo" class="btn secondary">Testar 1 VENDA DEMO</button>
-            </div>
-          </details>
-
-          <div class="status-list compact-status">
-            <div><span>Próximo scan</span><b id="nextScan">—</b></div>
+          <div class="internal-controls">
+            <button type="button" id="scan">Analisar agora</button>
+            <span id="bridgeState">—</span><span id="demoState">—</span><span id="currentSymbol">—</span>
+            <span id="expiry">5 min</span><span id="agentExecutionState">PARADO</span><span id="lastScan">—</span>
+            <button type="button" id="armAgent">Armar Agent DEMO</button>
+            <button type="button" id="disarmAgent">Desarmar Agent</button>
+            <select id="agentAssetSymbol"></select>
+            <button type="button" id="switchAgentAsset">Sincronizar ativo</button>
+            <button type="button" id="testBuyDemo">Testar compra</button>
+            <button type="button" id="testSellDemo">Testar venda</button>
           </div>
         </article>
       </div>
 
-      <article class="card operate-card operate-card-pro">
+      <article class="card operate-card operate-card-pro phase-later">
         <div class="card-head">
           <div>
             <div class="section-kicker">MARKET BRAIN · OPERATING MODE</div>
@@ -282,7 +274,7 @@
           <div id="activityFeed" class="activity-feed"></div>
         </article>
         <article class="card readiness-card">
-          <div class="card-head"><div><div class="section-kicker">SYSTEM CHECK</div><h3>Prontidão</h3><small>Itens necessários para estudar e operar em DEMO.</small></div></div>
+          <div class="card-head"><div><div class="section-kicker">ATENÇÃO</div><h3>O que precisa de você</h3><small>Se estiver tudo certo, o robô continua sozinho.</small></div></div>
           <div id="readiness"></div>
         </article>
       </div>
@@ -531,25 +523,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<div id="frontendDiag" style="position:fixed;left:8px;bottom:6px;z-index:10000;padding:5px 8px;border-radius:7px;background:#111;color:#fff;font:11px/1.2 monospace;opacity:.85">HTML OK · módulo aguardando</div>
-<script>
-(function(){
-  window.__mvHtmlBoot=Date.now();
-  document.addEventListener("click",function(e){
-    var btn=e.target&&e.target.closest?e.target.closest("#scan"):null;
-    if(!btn)return;
-    var d=document.getElementById("frontendDiag");
-    if(d)d.textContent="CLIQUE OK · aguardando scanner";
-    setTimeout(function(){
-      var d2=document.getElementById("frontendDiag");
-      if(!d2)return;
-      if(!window.__mvModuleReady)d2.textContent="CLIQUE OK · APP.JS NÃO INICIOU";
-      else if(!window.__mvScanEntered)d2.textContent="APP OK · CLIQUE NÃO ENTROU NO SCAN";
-    },1200);
-  },true);
-})();
-</script>
-<script type="module" src="./app.js?v=20261006-1520"></script>
-<div id="buildStamp" style="position:fixed;right:8px;bottom:6px;z-index:9999;font:11px/1.2 monospace;opacity:.45;pointer-events:none">build 20261006-1520</div>
+<script type="module" src="./app.js?v=20261006-1600></script>
 </body>
 </html>

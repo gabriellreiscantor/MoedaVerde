@@ -4,14 +4,9 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-152
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-1520";
-window.__mvModuleReady=true;
-queueMicrotask(()=>{
-  const d=document.getElementById("frontendDiag");
-  if(d)d.textContent="APP OK · build "+APP_BUILD;
-});
+const APP_BUILD="20261006-1600";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -172,6 +167,7 @@ async function bootstrap(){
     sb.from("mv_settings").update({operating_mode:"SIMULATION",updated_at:new Date().toISOString()}).eq("user_id",S.session.user.id).then(()=>{});
   }
   startAutoRefresh();
+  if(localStorage.getItem("mv_running")===null)localStorage.setItem("mv_running","1");
   if(localStorage.getItem("mv_running")==="1")startCentral(false);
 }
 async function ensureProfile(){
@@ -346,7 +342,7 @@ function renderHealth(){
       ?"FEED "+(Number.isFinite(score)?score+"% · ":"")+"ATUAL"
       :"FEED DESATUALIZADO";
   $("marketPill").className="pill "+(fresh?"ok":"warn");
-  $("autoPill").textContent="AUTO · AO VIVO";
+  $("autoPill").textContent="APRENDIZADO · AUTO";
   $("autoPill").className="pill ok";
 }
 function defaults(){return{daily_target:100,daily_stop:60,max_consecutive_losses:3,max_trades_per_day:12,min_probability:.62,min_margin:12,scan_interval_seconds:65,assets_per_round:2,operating_enabled:false,operating_mode:"SIMULATION",symbols:["BTC/USD","ETH/USD","EUR/USD","GBP/USD","USD/JPY","EUR/JPY","XAU/USD","XAG/USD"]}}
@@ -1625,14 +1621,14 @@ async function startCentral(send=true){
   const already=localStorage.getItem("mv_running")==="1";
   if(already&&send)return;
   localStorage.setItem("mv_running","1");
-  if(!already)pushActivity("central","Central iniciada","Scanner ligado; preparando primeira análise.","ok");
+  if(!already)pushActivity("central","Aprendizado iniciado","O robô começou a analisar o mercado automaticamente.","ok");
   if(!S.timer)schedule(already?1000:350);
-  if(send)toast("Central ativa","O scanner está rodando. A execução DEMO continua separada e só opera se o Agent estiver ARMADO.","success");
+  if(send)toast("Aprendizado ativo","O robô vai analisar e registrar resultados automaticamente.","success");
   render();
 }
 async function stopCentral(){
   localStorage.setItem("mv_running","0");clearTimeout(S.timer);S.timer=null;S.nextScanAt=null;
-  pushActivity("central","Central pausada","Scanner interrompido pelo usuário.","warn");
+  pushActivity("central","Aprendizado pausado","Novas análises foram pausadas.","warn");
   toast("Central pausada","Nenhuma nova análise automática será iniciada.","warn");render();
 }
 async function armAgent(){
@@ -1679,9 +1675,6 @@ function schedule(ms){
   if(localStorage.getItem("mv_running")==="1"){S.nextScanAt=Date.now()+ms;S.timer=setTimeout(()=>scan(false),ms)}
 }
 async function scan(manual=false){
-  window.__mvScanEntered=Date.now();
-  const diag=document.getElementById("frontendDiag");
-  if(diag)diag.textContent="SCAN ENTROU · processando";
   if(S.engineBusy){
     const busyAge=S.engineBusySince?Date.now()-S.engineBusySince:0;
     if(busyAge>45000){
@@ -1696,6 +1689,7 @@ async function scan(manual=false){
   }
   S.engineBusy=true;
   S.engineBusySince=Date.now();
+  S.feedState={kind:"checking",message:"Consultando mercado",retryAt:null};
   pushActivity("scan","Preparando análise","Validando Agent, feed e modelos…","ok");
   renderActivity();
   renderControlState();
@@ -1760,7 +1754,15 @@ async function scan(manual=false){
             :String(e?.message||e);
         if(isLimit){
           rateLimited=true;
-          maxRetryMs=Math.max(maxRetryMs,Number(e?.retryAfterMs||60000));
+          const retry=Number(e?.retryAfterMs||60000);
+          maxRetryMs=Math.max(maxRetryMs,retry);
+          S.feedState={
+            kind:isDailyLimit?"daily_limit":"minute_limit",
+            message:isDailyLimit?"Aguardando renovação automática":"Aguardando próxima janela",
+            retryAt:Date.now()+retry
+          };
+        }else{
+          S.feedState={kind:"error",message:msg,retryAt:null};
         }
         failures.push(symbol+": "+msg);
         console.warn(symbol,e);
@@ -1771,14 +1773,10 @@ async function scan(manual=false){
     S.ranking=rank(analyses);
     renderPredictions();
 
-    const diag=document.getElementById("frontendDiag");
-    if(diag){
-      if(analyses.length){
-        diag.textContent="SCAN OK · "+analyses.map(x=>x.symbol).join(" · ");
-      }else{
-        const detail=(failures[0]||"nenhum ativo válido").replace(/^([^:]+):\s*/,"$1 · ");
-        diag.textContent="SCAN SEM DADOS · "+detail.slice(0,110);
-      }
+    if(analyses.length){
+      S.feedState={kind:"online",message:"Online",retryAt:null};
+    }else if(!rateLimited){
+      S.feedState={kind:"stale",message:failures[0]||"Sem dados novos",retryAt:null};
     }
 
     if(S.settings?.operating_enabled){
@@ -2375,6 +2373,16 @@ function renderControlState(){
   $("start").classList.toggle("is-running",running);
   $("startLabel").textContent=running?"CENTRAL ATIVA ✓":"Iniciar central";
   $("stop").disabled=!running;
+  $("start").classList.toggle("hidden",running);
+  $("stop").classList.toggle("hidden",!running);
+  $("startLabel").textContent="Iniciar aprendizado";
+  if($("learningState"))$("learningState").textContent=running?"ATIVO":"PAUSADO";
+  if($("simpleKronosState"))$("simpleKronosState").textContent=kronosShadowReady()?"CONECTADO · SOMBRA":"AGUARDANDO";
+  if($("simpleFeedState")){
+    const fs=S.feedState||{kind:"unknown",message:"Aguardando"};
+    $("simpleFeedState").textContent=fs.message||"Aguardando";
+    $("simpleFeedState").className=["error","daily_limit"].includes(fs.kind)?"sell":fs.kind==="online"?"buy":"";
+  }
   if(S.engineBusy&&S.engineBusySince&&Date.now()-S.engineBusySince>45000){
     S.engineBusy=false;
     S.engineBusySince=0;
@@ -2411,21 +2419,23 @@ function renderActivity(){
 function renderReadiness(){
   const el=$("readiness");if(!el)return;
   const ext=S.status?.updated_at&&Date.now()-new Date(S.status.updated_at).getTime()<90000;
-  const market=S.marketAudit?.quality?!!S.marketAudit.quality.fresh:(S.lastMarketAt&&Date.now()-S.lastMarketAt<180000);
-  const cal=Number(S.status?.metadata?.calibrated||0)===8;
-  const demo=!!S.status?.is_demo&&Number(S.status?.expiry_minutes||0)===5;
   const api=!!localStorage.getItem("mv_td_key");
-  const scannerRunning=localStorage.getItem("mv_running")==="1";
-  const operate=!!S.settings?.operating_enabled;
-  const items=[
-    ["Agent / ponte local",!!ext,ext?"online":"offline",ext?"ok":"bad"],
-    ["Conta DEMO + 5 min",demo,demo?"protegida":"verificar",demo?"ok":"bad"],
-    ["Calibração Hezilex",cal,cal?"8/8":"incompleta",cal?"ok":"bad"],
-    ["Feed Twelve Data",api&&market,api?(market?"atual":"desatualizado"):"chave faltando",api&&market?"ok":api?"warn":"bad"],
-    ["Scanner de mercado",scannerRunning,scannerRunning?"ativo":"pausado",scannerRunning?"ok":"warn"],
-    ["Modo Operar",operate,operate?(effectiveOperatingMode()==="DEMO_AUTO"?"demo auto":"simulação"):"pausado",operate?"ok":"warn"]
-  ];
-  el.innerHTML='<div class="ready-list">'+items.map(([name,ok,state,severity])=>'<div class="ready-row '+severity+'"><i></i><span>'+esc(name)+'</span><b>'+esc(state)+'</b></div>').join("")+'</div>';
+  const issues=[];
+  if(!api)issues.push(["Feed de mercado","Configurar chave Twelve Data","bad"]);
+  if(!ext)issues.push(["Agent local","Abrir o MoedaVerde Agent","warn"]);
+
+  const fs=S.feedState||{};
+  if(fs.kind==="daily_limit"){
+    issues.push(["Feed de mercado","Cota de hoje esgotada · retoma sozinho","info"]);
+  }else if(fs.kind==="error"){
+    issues.push(["Feed de mercado",String(fs.message||"Falha no feed").slice(0,70),"warn"]);
+  }
+
+  if(!issues.length){
+    el.innerHTML='<div class="no-action-needed"><i></i><div><b>Nenhuma ação necessária</b><small>O MoedaVerde continua aprendendo sozinho.</small></div></div>';
+    return;
+  }
+  el.innerHTML='<div class="ready-list">'+issues.map(([name,state,severity])=>'<div class="ready-row '+severity+'"><i></i><span>'+esc(name)+'</span><b>'+esc(state)+'</b></div>').join("")+'</div>';
 }
 function todayTrades(){const d=localDayKey(new Date());return S.trades.filter(x=>localDayKey(x.opened_at)===d)}
 function consecutiveLosses(rows){let n=0;for(const x of rows){if(Number(x.pnl||0)<0||String(x.result).toUpperCase()==="LOSS")n++;else break}return n}
