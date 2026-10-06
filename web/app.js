@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-2255";
+const APP_BUILD="20261006-2305";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1734,6 +1734,11 @@ function hezilexMarketFeed(){
   const feed=S.status?.metadata?.marketFeed;
   if(!feed||String(feed.provider||"").toLowerCase()!=="hezilex_dom")return null;
   const symbol=String(feed.symbol||S.status?.current_symbol||"").trim();
+  const livePrice=Number(feed.price);
+  const symbol=String(feed.symbol||S.status?.current_symbol||"").trim();
+  const compactSymbol=compact(symbol);
+  const tolerance=(compactSymbol.includes("BTC")||compactSymbol.includes("ETH"))?.20:
+    (compactSymbol.includes("XAU")||compactSymbol.includes("XAG"))?.10:.05;
   const rows=(Array.isArray(feed.candles)?feed.candles:[])
     .map(x=>({
       ts:Number(x.ts),
@@ -1744,7 +1749,12 @@ function hezilexMarketFeed(){
       samples:Number(x.samples||0),
       closed:Number(x.ts)+60000<=Date.now()-1200
     }))
-    .filter(x=>Number.isFinite(x.ts)&&Number.isFinite(x.o)&&Number.isFinite(x.h)&&Number.isFinite(x.l)&&Number.isFinite(x.c))
+    .filter(x=>{
+      if(!Number.isFinite(x.ts)||![x.o,x.h,x.l,x.c].every(Number.isFinite))return false;
+      if(!Number.isFinite(livePrice)||livePrice<=0)return true;
+      const vals=[x.o,x.h,x.l,x.c];
+      return vals.every(v=>Math.abs(v-livePrice)/livePrice<=tolerance);
+    })
     .sort((a,b)=>a.ts-b.ts);
   const closed=rows.filter(x=>x.closed);
   const tail=closed.slice(-6);
@@ -1755,7 +1765,7 @@ function hezilexMarketFeed(){
   });
   return {
     symbol,
-    price:Number(feed.price),
+    price:livePrice,
     observedAt:feed.observed_at?new Date(feed.observed_at).getTime():null,
     source:String(feed.price_source||"hezilex_dom"),
     candles:rows,
