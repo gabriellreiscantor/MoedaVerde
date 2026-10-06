@@ -4,9 +4,16 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-033
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagLoadedAt:0,diagError:null,diagLoading:false,diagTimer:null};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[]};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-0416";
+const APP_BUILD="20261006-0448";
+
+function recordClientError(type,message){
+  const text=String(message||"erro desconhecido").slice(0,500);
+  S.clientErrors.unshift({type:String(type||"error"),message:text,at:Date.now()});
+  S.clientErrors=S.clientErrors.slice(0,20);
+  if($("page-diagnostics")?.classList.contains("active"))renderDiagnostics();
+}
 
 boot();
 
@@ -63,6 +70,8 @@ function handleAuthEvent(event,session){
 
 async function boot(){
   bind();
+  window.addEventListener("error",e=>recordClientError("window",e?.message||e?.error?.message||"Erro JavaScript"));
+  window.addEventListener("unhandledrejection",e=>recordClientError("promise",e?.reason?.message||e?.reason||"Promise rejeitada"));
 
   // IMPORTANT: never await Supabase API calls inside onAuthStateChange.
   // Supabase documents that doing so can deadlock the client and make later API calls hang.
@@ -251,7 +260,11 @@ function startAutoRefresh(){
       .on("postgres_changes",{event:"*",schema:"public",table:"lab_predictions"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"lab_prediction_outcomes"},()=>refresh(false))
       .on("postgres_changes",{event:"*",schema:"public",table:"mv_settings"},()=>refresh(false))
-      .subscribe();
+      .subscribe(status=>{
+        S.realtimeStatus=String(status||"UNKNOWN");
+        S.realtimeChangedAt=Date.now();
+        if($("page-diagnostics")?.classList.contains("active"))renderDiagnostics();
+      });
   }catch(e){console.warn("realtime",e)}
 }
 function stopAutoRefresh(){
@@ -291,7 +304,7 @@ async function healthRefresh(forceChart=false){
       await resolveLiveInstallation(true);
     }else{
       const {data:st}=await sb.from("mv_extension_status")
-        .select("install_id,running,is_demo,expiry_minutes,current_symbol,balance,metadata,updated_at")
+        .select("install_id,extension_version,running,api_connected,supabase_connected,is_demo,expiry_minutes,current_symbol,balance,pending_predictions,resolved_predictions,synced_events,queue_size,last_message,metadata,updated_at")
         .eq("install_id",S.installation.install_id).maybeSingle();
       if(st)S.status=st;
     }
@@ -391,29 +404,94 @@ function diagRecentCommands(minutes=60){
   const max=minutes*60000;
   return (S.diagCommands||[]).filter(x=>diagAge(x.created_at)<=max);
 }
+function diagLatestSnapshotAge(){
+  const row=S.diagSnapshots?.[0];
+  return row?.observed_at?diagAge(row.observed_at):Infinity;
+}
+function diagCurrentCalibrationRevision(){
+  return Number(S.diagCalibration?.revision||0);
+}
+function diagAgentCalibrationRevision(){
+  return Number(S.status?.metadata?.calibration_revision||0);
+}
+function diagAvailableSymbols(){
+  return (S.status?.metadata?.availableSymbols||[]).map(x=>String(x).toUpperCase());
+}
+function diagCommandById(id){
+  return id?(S.diagCommands||[]).find(x=>x.id===id)||null:null;
+}
+function diagHealthScore(nodes){
+  const weights={site:1,supabase:2,agent:2,hezilex:3,feed:2,brain:1.5,commands:2,demo:2};
+  const values={ok:100,warn:55,idle:100,bad:0};
+  let total=0,points=0;
+  for(const n of nodes){
+    const w=weights[n.key]||1;
+    total+=w;
+    points+=w*(values[n.state]??50);
+  }
+  return total?Math.round(points/total):0;
+}
+function diagnosticReadiness(){
+  const st=S.status||{};
+  const issues=diagnosticIssues();
+  const critical=issues.some(x=>x.severity==="bad");
+  const agentOnline=diagAge(st.updated_at)<45000;
+  const scanner=localStorage.getItem("mv_running")==="1";
+  const mode=effectiveOperatingMode();
+  if(critical)return"BLOQUEADO";
+  if(!navigator.onLine)return"SEM INTERNET";
+  if(!agentOnline)return"AGENT OFFLINE";
+  if(!st.running)return"AGENT DESARMADO";
+  if(!st.is_demo||Number(st.expiry_minutes||0)!==5||Number(st.metadata?.calibrated||0)<8)return"HEZILEX NÃO PRONTA";
+  if(!scanner)return"SCANNER PAUSADO";
+  if(!S.settings?.operating_enabled)return"MODO OPERAR PAUSADO";
+  if(mode==="SIMULATION")return"SIMULAÇÃO";
+  const open=!!openTradeInfo();
+  return open?"DEMO AUTO · OPERANDO":"DEMO AUTO · PRONTO";
+}
 function diagnosticIssues(){
   const issues=[];
   const st=S.status||{};
   const agentAge=diagAge(st.updated_at);
+  const installAge=diagAge(S.installation?.last_seen_at);
   const cal=Number(st.metadata?.calibrated||0);
   const scanner=localStorage.getItem("mv_running")==="1";
-  const operating=!!S.settings?.operating_enabled;
   const scanMs=Math.max(60000,Number(S.settings?.scan_interval_seconds||240)*1000);
+  const mode=effectiveOperatingMode();
+
+  if(navigator.onLine===false){
+    issues.push({severity:"bad",code:"BROWSER_OFFLINE",title:"Navegador sem internet",detail:"O site perdeu conectividade de rede; Supabase e feed não podem ser considerados confiáveis até a conexão voltar."});
+  }
 
   if(S.diagError){
-    issues.push({severity:"bad",code:"SUPABASE_DIAGNOSTICS",title:"Telemetria incompleta",detail:"A central não conseguiu carregar todos os dados do Supabase: "+String(S.diagError)});
+    issues.push({severity:"bad",code:"SUPABASE_DIAGNOSTICS",title:"Telemetria incompleta",detail:"A central não conseguiu carregar todas as fontes do Supabase: "+String(S.diagError)});
   }
-  if(agentAge>60000){
-    issues.push({severity:"bad",code:"AGENT_OFFLINE",title:"Agent sem heartbeat",detail:"Última sincronização há "+humanAge(agentAge)+". O fluxo Site → Agent está interrompido."});
+  if(Number.isFinite(S.diagDbRttMs)&&S.diagDbRttMs>5000){
+    issues.push({severity:"bad",code:"SUPABASE_LATENCY",title:"Supabase muito lento",detail:"A rodada de diagnóstico levou "+diagDuration(S.diagDbRttMs)+". Estados podem chegar atrasados."});
+  }else if(Number.isFinite(S.diagDbRttMs)&&S.diagDbRttMs>2200){
+    issues.push({severity:"warn",code:"SUPABASE_LATENCY",title:"Supabase com latência elevada",detail:"A rodada de diagnóstico levou "+diagDuration(S.diagDbRttMs)+"."});
+  }
+
+  if(S.realtimeStatus&&S.realtimeStatus!=="UNKNOWN"&&S.realtimeStatus!=="SUBSCRIBED"){
+    const age=Date.now()-Number(S.realtimeChangedAt||Date.now());
+    if(age>12000||["CHANNEL_ERROR","TIMED_OUT","CLOSED"].includes(S.realtimeStatus)){
+      issues.push({severity:"warn",code:"REALTIME_"+S.realtimeStatus,title:"Realtime do Supabase não está inscrito",detail:"Canal atual: "+S.realtimeStatus+". O polling continua ativo, mas eventos podem demorar mais para aparecer."});
+    }
+  }
+
+  if(agentAge>45000){
+    issues.push({severity:"bad",code:"AGENT_OFFLINE",title:"Agent sem heartbeat",detail:"Última atualização do status "+humanAge(agentAge)+". O fluxo Site → Agent está interrompido."});
   }else if(agentAge>15000){
-    issues.push({severity:"warn",code:"AGENT_DELAY",title:"Heartbeat do Agent atrasado",detail:"A última sincronização do Agent está mais lenta que o esperado."});
+    issues.push({severity:"warn",code:"AGENT_DELAY",title:"Heartbeat do Agent atrasado",detail:"O status do Agent está chegando mais lentamente que o esperado."});
   }
-  if(st.supabase_connected===false){
-    issues.push({severity:"bad",code:"AGENT_SUPABASE",title:"Agent sem Supabase",detail:"O Agent informou perda de conexão com o Supabase."});
+  if(Number.isFinite(installAge)&&Math.abs(installAge-agentAge)>45000){
+    issues.push({severity:"warn",code:"HEARTBEAT_MISMATCH",title:"Fontes de heartbeat divergentes",detail:"mv_installations.last_seen_at e mv_extension_status.updated_at não estão avançando juntos."});
   }
-  if(st.api_connected===false){
-    issues.push({severity:"bad",code:"HEZILEX_LINK",title:"Hezilex não conectada",detail:"O Agent não confirma conexão operacional com a Hezilex."});
+
+  if(st.supabase_connected!==true&&agentAge<45000){
+    issues.push({severity:"warn",code:"AGENT_SUPABASE_FLAG",title:"Agent não confirma Supabase",detail:"O heartbeat está chegando, mas o campo supabase_connected não está confirmado como true."});
   }
+
   if(!st.is_demo){
     issues.push({severity:"bad",code:"NOT_DEMO",title:"Conta DEMO não confirmada",detail:"Execução automática deve permanecer bloqueada até a Hezilex estar em Conta Demo."});
   }
@@ -421,7 +499,39 @@ function diagnosticIssues(){
     issues.push({severity:"bad",code:"EXPIRY_NOT_5",title:"Expiração diferente de 5 minutos",detail:"A proteção operacional exige exatamente 5 minutos."});
   }
   if(cal<8){
-    issues.push({severity:"warn",code:"CALIBRATION",title:"Calibração incompleta",detail:"Hezilex reporta "+cal+"/8 pontos operacionais calibrados."});
+    issues.push({severity:mode==="DEMO_AUTO"?"bad":"warn",code:"HEZILEX_HEALTH",title:"Hezilex não está 8/8",detail:"O health check passivo do Agent confirmou "+cal+"/8 requisitos operacionais nesta rodada."});
+  }
+
+  const cloudRev=diagCurrentCalibrationRevision(),agentRev=diagAgentCalibrationRevision();
+  if(cloudRev&&agentRev&&cloudRev!==agentRev){
+    issues.push({severity:"bad",code:"CALIBRATION_REVISION_MISMATCH",title:"Agent e cloud usam calibrações diferentes",detail:"Agent está na revisão "+agentRev+" e o Supabase na revisão "+cloudRev+"."});
+  }
+
+  const currentVersion=String(st.metadata?.agent_version||"").replace(/^agent-/,"");
+  const latestVersion=String(S.diagRelease?.version||"");
+  if(currentVersion&&latestVersion&&currentVersion!==latestVersion){
+    issues.push({severity:S.diagRelease?.mandatory?"bad":"warn",code:"AGENT_OUTDATED",title:"Agent não está na versão estável atual",detail:"Instalado "+currentVersion+" · estável "+latestVersion+"."});
+  }
+
+  const snapshotAge=diagLatestSnapshotAge();
+  if(scanner){
+    if(!Number.isFinite(snapshotAge)){
+      issues.push({severity:"warn",code:"FEED_NO_SNAPSHOT",title:"Scanner sem snapshot de mercado",detail:"O scanner está ativo, mas nenhum snapshot recente foi encontrado no Supabase."});
+    }else if(snapshotAge>Math.max(600000,scanMs*2.5)){
+      issues.push({severity:"warn",code:"FEED_STALE",title:"Feed sem atualização recente",detail:"Último snapshot Twelve Data "+humanAge(snapshotAge)+"."});
+    }
+  }
+  const latestSnapshot=S.diagSnapshots?.[0];
+  if(latestSnapshot&&String(latestSnapshot.market_source||"").toLowerCase()!=="twelvedata"){
+    issues.push({severity:"warn",code:"FEED_SOURCE",title:"Fonte de mercado inesperada",detail:"O snapshot mais recente informa fonte "+String(latestSnapshot.market_source||"desconhecida")+"."});
+  }
+
+  const feedError=String(S.marketAudit?.error||"");
+  if(feedError&&/twelve|janela|rate|limit|crédito|credito/i.test(feedError)){
+    issues.push({severity:"warn",code:"FEED_THROTTLE",title:"Feed em janela de espera",detail:"A Twelve Data está temporariamente limitada; o broker está preservando a cota e aguardando nova janela."});
+  }
+  if(!localStorage.getItem("mv_td_key")){
+    issues.push({severity:"bad",code:"NO_FEED_KEY",title:"Chave da Twelve Data ausente",detail:"O cérebro não consegue consultar novos candles sem a chave do feed neste navegador."});
   }
 
   const recent=diagRecentCommands(60);
@@ -435,16 +545,19 @@ function diagnosticIssues(){
   for(const c of prep){
     const failed=String(c.status||"").toUpperCase()==="FAILED";
     const selecting=String(c.error_message||"").toLowerCase().includes("selecion");
-    if(failed&&selecting)selectionFailures.push(c);
-    else break;
+    if(failed&&selecting)selectionFailures.push(c);else break;
   }
   if(selectionFailures.length>=2){
-    const symbols=[...new Set(selectionFailures.map(x=>x.symbol).filter(Boolean))].join(", ");
+    const available=diagAvailableSymbols();
+    const failedSymbols=[...new Set(selectionFailures.map(x=>String(x.symbol||"").toUpperCase()).filter(Boolean))];
+    const advertised=failedSymbols.every(s=>available.some(a=>compact(a)===compact(s)));
     issues.push({
       severity:"bad",
-      code:"ASSET_SWITCH_FAIL",
-      title:"Troca automática de ativo está falhando",
-      detail:selectionFailures.length+" falhas consecutivas ao preparar trade"+(symbols?" em "+symbols:"")+". O cérebro decidiu operar, mas o Agent não conseguiu selecionar o ativo na Hezilex."
+      code:advertised?"HEZILEX_ASSET_SELECTOR_DRIFT":"ASSET_UNAVAILABLE",
+      title:advertised?"Seletor de ativos da Hezilex está divergindo":"Ativos escolhidos não estão disponíveis",
+      detail:advertised
+        ? "O Agent anunciou "+failedSymbols.join(", ")+" como disponíveis, mas falhou ao selecioná-los em "+selectionFailures.length+" tentativas consecutivas. Isso aponta para busca/seletor da interface, não para o cérebro."
+        : "Falhas consecutivas ao preparar "+failedSymbols.join(", ")+". Verifique disponibilidade atual na Hezilex."
     });
   }else{
     const failed=recent.find(c=>String(c.status||"").toUpperCase()==="FAILED");
@@ -453,25 +566,51 @@ function diagnosticIssues(){
     }
   }
 
-  const open=S.trades?.find(x=>!x.settled_at&&!x.result);
-  if(open&&open.expires_at&&diagAge(open.expires_at)>120000){
-    issues.push({severity:"bad",code:"SETTLEMENT_DELAY",title:"Liquidação DEMO atrasada",detail:"Existe uma operação cujo vencimento passou há mais de 2 minutos sem liquidação registrada."});
-  }
-
-  if(scanner){
-    const predAge=diagLatestPredictionAge();
-    if(predAge>Math.max(600000,scanMs*2.5)){
-      issues.push({severity:"warn",code:"BRAIN_STALE",title:"Scanner ativo sem previsão recente",detail:"Nenhuma previsão nova foi registrada dentro da janela esperada do scanner."});
+  for(const d of (S.decisions||[]).filter(x=>x.executed_command_id).slice(0,20)){
+    const cmd=diagCommandById(d.executed_command_id);
+    if(!cmd)continue;
+    const status=String(cmd.status||"").toUpperCase();
+    if(status==="FAILED"&&d.decision!=="EXECUTION_FAILED"){
+      issues.push({severity:"bad",code:"DECISION_COMMAND_MISMATCH",title:"Decisão e comando discordam",detail:(d.symbol||"—")+" está marcado "+d.decision+", mas o Agent devolveu FAILED: "+(cmd.error_message||"sem detalhe")});
+      break;
+    }
+    if(status==="COMPLETED"&&d.decision==="EXECUTE_DEMO"&&diagAge(cmd.completed_at)>12000){
+      issues.push({severity:"warn",code:"DECISION_CONFIRMATION_LAG",title:"Comando concluído sem confirmação na decisão",detail:(d.symbol||"—")+" foi concluído pelo Agent, mas a decisão ainda está aguardando confirmação."});
+      break;
     }
   }
 
-  const feedError=String(S.marketAudit?.error||"");
-  if(feedError&&/twelve|janela|rate|limit|crédito|credito/i.test(feedError)){
-    issues.push({severity:"warn",code:"FEED_THROTTLE",title:"Feed em janela de espera",detail:"A Twelve Data está temporariamente limitada; o broker está preservando a cota e aguardando a próxima janela."});
+  const agentOpen=st.metadata?.openTrade||null;
+  const dbOpen=(S.trades||[]).find(x=>!x.settled_at&&!x.result)||null;
+  if(agentOpen&&!dbOpen&&diagAge(agentOpen.openedAt||agentOpen.opened_at)>30000){
+    issues.push({severity:"warn",code:"OPEN_TRADE_NOT_PERSISTED",title:"Trade aberto no Agent sem registro DEMO",detail:"O Agent reporta uma operação aberta que ainda não apareceu em lab_demo_actions."});
+  }
+  if(!agentOpen&&dbOpen&&diagAge(dbOpen.opened_at)>90000){
+    issues.push({severity:"warn",code:"OPEN_TRADE_AGENT_MISMATCH",title:"Banco mostra trade aberto, Agent não",detail:"Existe operação DEMO aberta no Supabase sem openTrade correspondente no heartbeat do Agent."});
   }
 
-  if(!localStorage.getItem("mv_td_key")){
-    issues.push({severity:"bad",code:"NO_FEED_KEY",title:"Chave da Twelve Data ausente",detail:"O cérebro não consegue consultar novos candles sem a chave do feed neste navegador."});
+  if(dbOpen?.expires_at&&diagAge(dbOpen.expires_at)>120000){
+    issues.push({severity:"bad",code:"SETTLEMENT_DELAY",title:"Liquidação DEMO atrasada",detail:"Existe uma operação cujo vencimento passou há mais de 2 minutos sem liquidação registrada."});
+  }
+
+  const latestSettled=(S.trades||[]).find(x=>x.settled_at&&Number.isFinite(Number(x.after_balance)));
+  if(latestSettled&&Number.isFinite(Number(st.balance))&&diagAge(latestSettled.settled_at)<3600000){
+    const diff=Math.abs(Number(st.balance)-Number(latestSettled.after_balance));
+    if(diff>.02&&new Date(st.updated_at).getTime()>new Date(latestSettled.settled_at).getTime()){
+      issues.push({severity:"warn",code:"BALANCE_MISMATCH",title:"Saldo do Agent difere da última liquidação",detail:"Diferença detectada: "+money(diff)+". Pode indicar operação externa, atraso de settlement ou leitura divergente."});
+    }
+  }
+
+  if(scanner){
+    const decisionAge=diagLatestDecisionAge();
+    if(decisionAge>Math.max(900000,scanMs*3)){
+      issues.push({severity:"warn",code:"BRAIN_STALE",title:"Scanner ativo sem decisão recente",detail:"Nenhuma decisão nova foi registrada dentro de três ciclos esperados."});
+    }
+  }
+
+  const recentClient=(S.clientErrors||[]).filter(x=>Date.now()-x.at<300000);
+  if(recentClient.length){
+    issues.push({severity:"warn",code:"CLIENT_JS_ERROR",title:"Erro recente no navegador",detail:recentClient[0].message});
   }
 
   return issues.sort((a,b)=>diagStateRank(b.severity)-diagStateRank(a.severity));
@@ -482,23 +621,34 @@ function diagnosticNodes(){
   const dbAge=S.diagLoadedAt?Date.now()-S.diagLoadedAt:Infinity;
   const cal=Number(st.metadata?.calibrated||0);
   const scanMs=Math.max(60000,Number(S.settings?.scan_interval_seconds||240)*1000);
-  const predAge=diagLatestPredictionAge();
+  const snapAge=diagLatestSnapshotAge();
   const decAge=diagLatestDecisionAge();
   const scanner=localStorage.getItem("mv_running")==="1";
   const recent=diagRecentCommands(30);
   const failedRecent=recent.filter(c=>String(c.status||"").toUpperCase()==="FAILED");
   const stuck=recent.filter(c=>!["COMPLETED","FAILED"].includes(String(c.status||"").toUpperCase())&&diagAge(c.created_at)>30000);
   const open=openTradeInfo();
+  const issues=diagnosticIssues();
 
-  const siteOk=!!S.session;
-  const dbOk=!S.diagError&&dbAge<30000;
-  const agentState=agentAge<15000?"ok":agentAge<60000?"warn":"bad";
-  const hezOk=agentAge<60000&&st.api_connected!==false&&!!st.current_symbol&&!!st.is_demo&&Number(st.expiry_minutes||0)===5&&cal===8;
-  const hezState=hezOk?"ok":agentAge>=60000?"bad":"warn";
+  const siteBad=navigator.onLine===false;
+  const siteWarn=(S.clientErrors||[]).some(x=>Date.now()-x.at<300000);
+  const siteState=siteBad?"bad":siteWarn?"warn":"ok";
+
+  let dbState="ok";
+  if(S.diagError)dbState="bad";
+  else if(dbAge>=30000||Number(S.diagDbRttMs)>2200||(["CHANNEL_ERROR","TIMED_OUT","CLOSED"].includes(S.realtimeStatus)))dbState="warn";
+
+  const agentState=agentAge<15000?"ok":agentAge<45000?"warn":"bad";
+
+  const cloudRev=diagCurrentCalibrationRevision(),agentRev=diagAgentCalibrationRevision();
+  const revisionOk=!cloudRev||!agentRev||cloudRev===agentRev;
+  const hezOk=agentAge<45000&&!!st.is_demo&&Number(st.expiry_minutes||0)===5&&!!st.current_symbol&&cal===8&&revisionOk;
+  const hezState=hezOk?"ok":agentAge>=45000?"bad":"warn";
+
   let feedState="ok",feedLabel="ATUAL";
   if(!localStorage.getItem("mv_td_key")){feedState="bad";feedLabel="SEM CHAVE"}
-  else if(predAge>Math.max(600000,scanMs*2.5)){feedState="warn";feedLabel="SEM DADO RECENTE"}
-  if(String(S.marketAudit?.error||"").match(/twelve|janela|rate|limit/i)){feedState="warn";feedLabel="AGUARDANDO JANELA"}
+  else if(!Number.isFinite(snapAge)){feedState=scanner?"warn":"idle";feedLabel="SEM SNAPSHOT"}
+  else if(snapAge>Math.max(600000,scanMs*2.5)){feedState="warn";feedLabel="DESATUALIZADO"}
 
   let brainState="ok",brainLabel=S.settings?.operating_enabled?(effectiveOperatingMode()==="DEMO_AUTO"?"DEMO AUTO":"SIMULAÇÃO"):"PRONTO";
   if(scanner&&decAge>Math.max(900000,scanMs*3)){brainState="warn";brainLabel="SEM DECISÃO RECENTE"}
@@ -506,19 +656,17 @@ function diagnosticNodes(){
 
   let commandState=failedRecent.length?"warn":"ok",commandLabel=failedRecent.length?failedRecent.length+" FALHA(S)":"FLUXO OK";
   if(stuck.length){commandState="bad";commandLabel="COMANDO PRESO"}
-  const assetFail=diagnosticIssues().some(x=>x.code==="ASSET_SWITCH_FAIL");
-  if(assetFail){commandState="bad";commandLabel="TROCA DE ATIVO FALHANDO"}
+  if(issues.some(x=>["HEZILEX_ASSET_SELECTOR_DRIFT","ASSET_UNAVAILABLE","DECISION_COMMAND_MISMATCH"].includes(x.code))){commandState="bad";commandLabel="PIPELINE DIVERGENTE"}
 
   let demoState="ok",demoLabel=open?"OPERAÇÃO ABERTA":"PRONTO";
-  const openTrade=S.trades?.find(x=>!x.settled_at&&!x.result);
-  if(openTrade?.expires_at&&diagAge(openTrade.expires_at)>120000){demoState="bad";demoLabel="LIQUIDAÇÃO ATRASADA"}
+  if(issues.some(x=>["SETTLEMENT_DELAY","OPEN_TRADE_NOT_PERSISTED","OPEN_TRADE_AGENT_MISMATCH"].includes(x.code))){demoState="bad";demoLabel="VERIFICAR"}
 
   return[
-    {key:"site",name:"Site",state:siteOk?"ok":"bad",label:siteOk?"SESSÃO OK":"SEM SESSÃO",detail:"Build "+APP_BUILD,meta:"Browser + UI"},
-    {key:"supabase",name:"Supabase",state:dbOk?"ok":S.diagError?"bad":"warn",label:dbOk?"SINCRONIZADO":S.diagError?"ERRO":"ATUALIZANDO",detail:dbOk?"Telemetria lida "+humanAge(dbAge):"Aguardando leitura",meta:"Cérebro / memória"},
-    {key:"agent",name:"Agent",state:agentState,label:agentAge<60000?(st.running?"ONLINE · ARMADO":"ONLINE · PARADO"):"OFFLINE",detail:"Heartbeat "+(Number.isFinite(agentAge)?humanAge(agentAge):"indisponível"),meta:st.metadata?.agent_version?"v"+String(st.metadata.agent_version).replace(/^agent-/,""):"versão —"},
-    {key:"hezilex",name:"Hezilex",state:hezState,label:hezOk?"OPERACIONAL":"VERIFICAR",detail:(st.is_demo?"DEMO":"conta ?")+" · "+(st.expiry_minutes||"—")+" min · "+(st.current_symbol||"sem ativo"),meta:"Calibração "+cal+"/8"},
-    {key:"feed",name:"Twelve Data",state:feedState,label:feedLabel,detail:Number.isFinite(predAge)?"Última previsão "+humanAge(predAge):"Sem previsão",meta:"Broker de dados"},
+    {key:"site",name:"Site",state:siteState,label:siteBad?"OFFLINE":siteWarn?"ERRO RECENTE":"SESSÃO OK",detail:"Build "+APP_BUILD,meta:"Browser + UI"},
+    {key:"supabase",name:"Supabase",state:dbState,label:dbState==="bad"?"ERRO":S.realtimeStatus==="SUBSCRIBED"?"REALTIME OK":"POLLING OK",detail:dbAge<Infinity?"Telemetria "+humanAge(dbAge):"Aguardando leitura",meta:Number.isFinite(S.diagDbRttMs)?"RTT "+diagDuration(S.diagDbRttMs):"RTT —"},
+    {key:"agent",name:"Agent",state:agentState,label:agentAge<45000?(st.running?"ONLINE · ARMADO":"ONLINE · DESARMADO"):"OFFLINE",detail:"Heartbeat "+(Number.isFinite(agentAge)?humanAge(agentAge):"indisponível"),meta:st.metadata?.agent_version?"v"+String(st.metadata.agent_version).replace(/^agent-/,""):"versão —"},
+    {key:"hezilex",name:"Hezilex",state:hezState,label:hezOk?"8/8 · OPERACIONAL":"VERIFICAR",detail:(st.is_demo?"DEMO":"conta ?")+" · "+(st.expiry_minutes||"—")+" min · "+(st.current_symbol||"sem ativo"),meta:"calibração r"+(agentRev||"—")},
+    {key:"feed",name:"Twelve Data",state:feedState,label:feedLabel,detail:Number.isFinite(snapAge)?"Snapshot "+humanAge(snapAge):"Sem snapshot",meta:S.diagSnapshots?.[0]?.symbol||"broker de dados"},
     {key:"brain",name:"Cérebro",state:brainState,label:brainLabel,detail:Number.isFinite(decAge)?"Última decisão "+humanAge(decAge):"Sem decisão",meta:scanner?"Scanner ativo":"Scanner parado"},
     {key:"commands",name:"Comandos",state:commandState,label:commandLabel,detail:recent.length?recent.length+" comando(s) nos últimos 30 min":"Sem comandos recentes",meta:"Site → Agent"},
     {key:"demo",name:"Execução DEMO",state:demoState,label:demoLabel,detail:open?((open.symbol||"operação")+" · "+(open.direction||"")):"Nenhuma operação aberta",meta:"Liquidação + Diário"}
@@ -529,6 +677,7 @@ async function loadDiagnostics(force=false){
   if(!force&&S.diagLoadedAt&&Date.now()-S.diagLoadedAt<3500){renderDiagnostics();return}
   S.diagLoading=true;
   if($("refreshDiagnostics")){$("refreshDiagnostics").disabled=true;$("refreshDiagnostics").textContent="Atualizando…";}
+  const started=performance.now();
   try{
     const uid=S.session.user.id;
     const installId=S.installation?.install_id||null;
@@ -537,7 +686,7 @@ async function loadDiagnostics(force=false){
       .eq("user_id",uid).order("created_at",{ascending:false}).limit(80);
     const commandsQ=sb.from("mv_commands")
       .select("id,install_id,command_type,symbol,direction,status,error_message,created_at,acknowledged_at,completed_at")
-      .eq("user_id",uid).order("created_at",{ascending:false}).limit(80);
+      .eq("user_id",uid).order("created_at",{ascending:false}).limit(100);
     const statusQ=installId
       ? sb.from("mv_extension_status")
           .select("install_id,extension_version,running,api_connected,supabase_connected,is_demo,expiry_minutes,current_symbol,balance,pending_predictions,resolved_predictions,synced_events,queue_size,last_message,metadata,updated_at")
@@ -548,17 +697,38 @@ async function loadDiagnostics(force=false){
           .select("id,install_id,event_type,extension_version,created_at")
           .eq("install_id",installId).order("created_at",{ascending:false}).limit(40)
       : Promise.resolve({data:[],error:null});
+    const snapshotsQ=installId
+      ? sb.from("lab_market_snapshots")
+          .select("symbol,observed_at,market_source,current_price,created_at")
+          .eq("install_id",installId).order("observed_at",{ascending:false}).limit(24)
+      : Promise.resolve({data:[],error:null});
+    const calibrationQ=sb.from("mv_platform_calibrations")
+      .select("revision,metadata,verified_at,updated_at,source_install_id")
+      .eq("platform_key","hezilex").eq("page_key","traderoom").eq("profile_key","default").eq("active",true)
+      .order("updated_at",{ascending:false}).limit(1).maybeSingle();
+    const releaseQ=sb.from("mv_agent_releases")
+      .select("version,channel,platform,mandatory,published_at")
+      .eq("active",true).eq("channel","stable").eq("platform","windows-x64")
+      .order("published_at",{ascending:false}).limit(1).maybeSingle();
 
-    const [events,commands,status,sync]=await Promise.all([eventsQ,commandsQ,statusQ,syncQ]);
-    const err=events.error||commands.error||status.error||sync.error;
+    const [events,commands,status,sync,snapshots,calibration,release]=await Promise.all([
+      eventsQ,commandsQ,statusQ,syncQ,snapshotsQ,calibrationQ,releaseQ
+    ]);
+    S.diagDbRttMs=performance.now()-started;
+    const err=events.error||commands.error||status.error||sync.error||snapshots.error||calibration.error||release.error;
     if(err)throw err;
+
     S.diagEvents=events.data||[];
     S.diagCommands=commands.data||[];
     S.diagSyncEvents=sync.data||[];
+    S.diagSnapshots=snapshots.data||[];
+    S.diagCalibration=calibration.data||null;
+    S.diagRelease=release.data||null;
     if(status.data)S.status={...(S.status||{}),...status.data};
     S.diagLoadedAt=Date.now();
     S.diagError=null;
   }catch(e){
+    S.diagDbRttMs=performance.now()-started;
     console.error("loadDiagnostics",e);
     S.diagError=String(e?.message||e);
   }finally{
@@ -634,10 +804,10 @@ function renderDiagnostics(){
   const issues=diagnosticIssues();
   const bad=nodes.filter(x=>x.state==="bad").length;
   const warns=nodes.filter(x=>x.state==="warn").length;
-  const scored=nodes.map(x=>x.state==="bad"?0:x.state==="warn"?60:100);
-  const score=Math.round(scored.reduce((a,b)=>a+b,0)/Math.max(1,scored.length));
+  const score=diagHealthScore(nodes);
   const label=bad?"ATENÇÃO CRÍTICA":warns?"ATENÇÃO NECESSÁRIA":"SISTEMA OPERACIONAL";
   const headline=issues[0]||null;
+  const readiness=diagnosticReadiness();
 
   if($("diagScore"))$("diagScore").textContent=score;
   if($("diagScoreRing")){
@@ -646,18 +816,19 @@ function renderDiagnostics(){
   }
   if($("diagOverallLabel"))$("diagOverallLabel").textContent=label;
   if($("diagOverallText"))$("diagOverallText").textContent=bad
-    ?"Existe pelo menos uma falha que pode impedir a execução ponta a ponta. Veja a causa provável abaixo."
+    ?"Existe pelo menos uma inconsistência que pode impedir ou mascarar a execução ponta a ponta. A causa provável está priorizada abaixo."
     :warns
-      ?"O núcleo está respondendo, mas há pontos que merecem atenção."
-      :"Os componentes monitorados estão sincronizados dentro das janelas esperadas.";
+      ?"O núcleo está respondendo, mas há sinais de degradação ou divergência que merecem atenção."
+      :"As fontes monitoradas concordam entre si dentro das janelas esperadas.";
   if($("diagBuild"))$("diagBuild").textContent=APP_BUILD;
-  if($("diagAgentVersion"))$("diagAgentVersion").textContent=S.status?.metadata?.agent_version||S.status?.extension_version||"—";
+  if($("diagAgentVersion"))$("diagAgentVersion").textContent=(S.status?.metadata?.agent_version||S.status?.extension_version||"—")+(S.diagRelease?.version?" / estável "+S.diagRelease.version:"");
   if($("diagUpdatedAt"))$("diagUpdatedAt").textContent=S.diagLoadedAt?humanAge(Date.now()-S.diagLoadedAt):"aguardando";
+  if($("diagReadiness"))$("diagReadiness").textContent=readiness;
 
   if($("diagHeadline")){
     $("diagHeadline").innerHTML=headline
       ? '<div class="diag-headline-box '+headline.severity+'"><span>'+diagStateLabel(headline.severity)+'</span><strong>'+esc(headline.title)+'</strong><small>'+esc(headline.detail)+'</small></div>'
-      : '<div class="diag-headline-box ok"><span>SEM ALERTAS</span><strong>Nenhuma causa crítica detectada</strong><small>A central continuará verificando o fluxo automaticamente.</small></div>';
+      : '<div class="diag-headline-box ok"><span>FONTES CONSISTENTES</span><strong>Nenhuma divergência operacional detectada</strong><small>A central continuará cruzando as fontes automaticamente.</small></div>';
   }
 
   if($("diagChain")){
@@ -678,13 +849,13 @@ function renderDiagnostics(){
   }
   if($("diagIssues")){
     $("diagIssues").innerHTML=issues.length
-      ? issues.map((x,i)=>
+      ? issues.map(x=>
           '<div class="diag-issue '+x.severity+'">'+
             '<div class="diag-issue-icon">'+(x.severity==="bad"?"!":"•")+'</div>'+
             '<div><span>'+esc(x.code)+'</span><strong>'+esc(x.title)+'</strong><p>'+esc(x.detail)+'</p></div>'+
           '</div>'
         ).join("")
-      : '<div class="diag-clear"><i></i><div><strong>Nenhum problema operacional detectado</strong><small>Agent, Hezilex, feed, cérebro e pipeline estão dentro das condições monitoradas.</small></div></div>';
+      : '<div class="diag-clear"><i></i><div><strong>Nenhum problema operacional detectado</strong><small>Site, Supabase, Agent, Hezilex, feed, cérebro e pipeline estão consistentes entre as fontes monitoradas.</small></div></div>';
   }
 
   const commands=S.diagCommands||[];
@@ -695,16 +866,21 @@ function renderDiagnostics(){
   const recentFail=commands.find(c=>String(c.status).toUpperCase()==="FAILED");
   const cal=Number(S.status?.metadata?.calibrated||0);
   const agentAge=diagAge(S.status?.updated_at);
-  const lastPrediction=diagLatestPredictionAge();
+  const snapAge=diagLatestSnapshotAge();
+  const latestDecisionAge=diagLatestDecisionAge();
 
   if($("diagMetrics")){
     $("diagMetrics").innerHTML=
-      '<div><span>Heartbeat Agent</span><b class="'+(agentAge<15000?"buy":agentAge<60000?"":"sell")+'">'+(Number.isFinite(agentAge)?diagDuration(agentAge):"—")+'</b><small>'+esc(S.status?.last_message||"sem mensagem")+'</small></div>'+
+      '<div><span>Supabase RTT</span><b class="'+(Number(S.diagDbRttMs)>2200?"sell":"buy")+'">'+(Number.isFinite(S.diagDbRttMs)?diagDuration(S.diagDbRttMs):"—")+'</b><small>rodada completa da telemetria</small></div>'+
+      '<div><span>Realtime</span><b class="'+(S.realtimeStatus==="SUBSCRIBED"?"buy":"")+'">'+esc(S.realtimeStatus||"—")+'</b><small>eventos push + fallback por polling</small></div>'+
+      '<div><span>Heartbeat Agent</span><b class="'+(agentAge<15000?"buy":agentAge<45000?"":"sell")+'">'+(Number.isFinite(agentAge)?diagDuration(agentAge):"—")+'</b><small>'+esc(S.status?.last_message||"sem mensagem")+'</small></div>'+
+      '<div><span>Agent instalado</span><b>'+esc(S.status?.metadata?.agent_version||"—")+'</b><small>estável '+esc(S.diagRelease?.version||"—")+'</small></div>'+
       '<div><span>Latência média comando</span><b>'+(avgComplete==null?"—":diagDuration(avgComplete))+'</b><small>'+completed.length+' comandos concluídos na amostra</small></div>'+
       '<div><span>Fila Agent</span><b>'+Number(S.status?.queue_size||0)+'</b><small>eventos aguardando sync</small></div>'+
-      '<div><span>Calibração Hezilex</span><b class="'+(cal===8?"buy":"")+'">'+cal+'/8</b><small>revisão '+esc(S.status?.metadata?.calibration_revision??"—")+'</small></div>'+
+      '<div><span>Health Hezilex</span><b class="'+(cal===8?"buy":"sell")+'">'+cal+'/8</b><small>cloud r'+esc(S.diagCalibration?.revision??"—")+' · agent r'+esc(S.status?.metadata?.calibration_revision??"—")+'</small></div>'+
       '<div><span>Ativo Hezilex</span><b>'+esc(S.status?.current_symbol||"—")+'</b><small>'+(S.status?.is_demo?"Conta Demo":"conta não confirmada")+' · '+esc(S.status?.expiry_minutes??"—")+' min</small></div>'+
-      '<div><span>Última previsão</span><b>'+(Number.isFinite(lastPrediction)?humanAge(lastPrediction):"—")+'</b><small>'+((S.predictions?.[0]?.symbol)||"sem previsão recente")+'</small></div>'+
+      '<div><span>Feed mais recente</span><b>'+(Number.isFinite(snapAge)?humanAge(snapAge):"—")+'</b><small>'+esc(S.diagSnapshots?.[0]?.symbol||"sem snapshot")+' · '+esc(S.diagSnapshots?.[0]?.market_source||"—")+'</small></div>'+
+      '<div><span>Última decisão</span><b>'+(Number.isFinite(latestDecisionAge)?humanAge(latestDecisionAge):"—")+'</b><small>'+esc(S.decisions?.[0]?.decision||"sem decisão")+'</small></div>'+
       '<div><span>Último comando</span><b>'+esc(latestCommand?.command_type||"—")+'</b><small>'+esc(latestCommand?.status||"sem comandos")+'</small></div>'+
       '<div><span>Última falha</span><b class="'+(recentFail?"sell":"buy")+'">'+(recentFail?humanAge(diagAge(recentFail.created_at)):"nenhuma")+'</b><small>'+esc(recentFail?.error_message||"pipeline limpo")+'</small></div>';
   }
@@ -1650,7 +1826,7 @@ async function processOperatingDecision(o){
     return;
   }
   const commandId=cmd?.data?.id||null;
-  await markDecisionExecution(decision?.id,"EXECUTED_DEMO",null,commandId);
+  await markDecisionExecution(decision?.id,"EXECUTE_DEMO",null,commandId);
   pushActivity("decision","DEMO enviada",o.symbol+" · "+o.direction+" · "+pct(o.prob),"ok");
 }
 async function markDecisionExecution(id,decision,reason,commandId){

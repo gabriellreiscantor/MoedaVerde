@@ -688,17 +688,33 @@ Deno.serve(async (req) => {
 
     if (action === "complete") {
       const commandId = String(body?.command_id ?? "");
-      const commandStatus = body?.ok === false ? "FAILED" : "COMPLETED";
+      const ok = body?.ok !== false;
+      const commandStatus = ok ? "COMPLETED" : "FAILED";
+      const errorMessage = body?.error ? String(body.error).slice(0, 1000) : null;
+      const completedAt = new Date().toISOString();
+
       const { error: completeError } = await supabase.from("mv_commands")
         .update({
           status: commandStatus,
-          error_message: body?.error ? String(body.error).slice(0, 1000) : null,
-          completed_at: new Date().toISOString()
+          error_message: errorMessage,
+          completed_at: completedAt
         })
         .eq("id", commandId)
         .eq("install_id", installId);
       if (completeError) throw completeError;
-      return json({ ok: true });
+
+      // The Agent completion is the authoritative execution acknowledgement.
+      // A queued command is not considered executed until this callback arrives.
+      const { error: decisionError } = await supabase.from("mv_trade_decisions")
+        .update({
+          decision: ok ? "EXECUTED_DEMO" : "EXECUTION_FAILED",
+          block_reason: ok ? null : (errorMessage || "AGENT_COMMAND_FAILED")
+        })
+        .eq("executed_command_id", commandId)
+        .eq("install_id", installId);
+      if (decisionError) throw decisionError;
+
+      return json({ ok: true, command_status: commandStatus });
     }
 
     return json({ error: "unknown_action" }, 400);
