@@ -24,10 +24,62 @@ class Agent:
         self.armed = False
         self.available: list[str] = []
         self.open_trade: dict | None = None
+        self.market_symbol: str | None = None
+        self.market_candles: list[dict] = []
+        self.market_last_price: float | None = None
+        self.market_observed_at: str | None = None
 
     async def close(self) -> None:
         await self.browser.close()
         await self.cloud.close()
+
+    def _record_market_tick(self, health) -> None:
+        details = health.details or {}
+        raw_price = details.get("current_price")
+        symbol = str(health.current_symbol or "").strip()
+        try:
+            price = float(raw_price)
+        except (TypeError, ValueError):
+            return
+        if not symbol or price <= 0:
+            return
+
+        now = datetime.now(timezone.utc)
+        bucket_ms = int(now.timestamp() // 60 * 60 * 1000)
+
+        if self.market_symbol != symbol:
+            self.market_symbol = symbol
+            self.market_candles = []
+
+        if self.market_candles and int(self.market_candles[-1]["ts"]) == bucket_ms:
+            candle = self.market_candles[-1]
+            candle["h"] = max(float(candle["h"]), price)
+            candle["l"] = min(float(candle["l"]), price)
+            candle["c"] = price
+            candle["samples"] = int(candle.get("samples") or 0) + 1
+        else:
+            self.market_candles.append({
+                "ts": bucket_ms,
+                "o": price,
+                "h": price,
+                "l": price,
+                "c": price,
+                "samples": 1,
+            })
+            self.market_candles = self.market_candles[-180:]
+
+        self.market_last_price = price
+        self.market_observed_at = now.isoformat()
+        details["market_feed"] = {
+            "provider": "hezilex_dom",
+            "symbol": symbol,
+            "price": price,
+            "price_source": details.get("price_source"),
+            "observed_at": self.market_observed_at,
+            "candles": self.market_candles[-120:],
+            "candle_count": len(self.market_candles),
+        }
+        health.details = details
 
     async def doctor(self) -> dict:
         health = await self.adapter.health()
@@ -191,6 +243,7 @@ class Agent:
         while True:
             try:
                 health = await self.adapter.health()
+                self._record_market_tick(health)
                 now = asyncio.get_running_loop().time()
                 if now - last_assets_refresh > 300 and self.cloud.settings:
                     await self.refresh_available()
