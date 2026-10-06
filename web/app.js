@@ -1143,7 +1143,6 @@ async function startOperating(){
     };
     toast("Não foi possível ativar a simulação",String(e?.message||e),"error");
   }finally{
-    if(btn)btn.textContent="Ativar SIMULAÇÃO";
     renderOperatingMode();
     renderControlState();
   }
@@ -1202,7 +1201,11 @@ function renderOperatingMode(){
   const enabled=!!S.settings?.operating_enabled,mode=effectiveOperatingMode(),demoAuto=mode==="DEMO_AUTO";
   pill.textContent=enabled?(demoAuto?"DEMO AUTO · ATIVO":"SIMULAÇÃO · ATIVA"):"PARADO";
   pill.className="pill "+(enabled?"ok":"");
-  if($("startOperate"))$("startOperate").disabled=enabled;
+  if($("startOperate")){
+    $("startOperate").disabled=enabled;
+    $("startOperate").textContent=enabled?"SIMULAÇÃO ATIVA ✓":"Ativar SIMULAÇÃO";
+    $("startOperate").classList.toggle("is-active",enabled);
+  }
   if($("stopOperate"))$("stopOperate").disabled=!enabled;
   const unlock=$("unlockDemoAuto");
   if(unlock){
@@ -1228,18 +1231,43 @@ function renderOperatingMode(){
   const box=$("operateDecision");
   if(!box)return;
   if(note?.at&&note.at>dAt){
-    const cls=note.state==="bad"?"no":note.state==="warn"?"no":"yes";
-    box.innerHTML='<div class="operate-decision-top"><span class="operate-verdict '+cls+'">'+esc(note.title)+'</span><span>SIMULATION</span></div><small>'+esc(note.text)+'</small>';
+    const cls=note.state==="bad"?"no":note.state==="warn"?"warn":"yes";
+    box.innerHTML='<div class="brain-decision-shell brain-note-state">'+
+      '<div class="brain-decision-head"><span class="brain-auto"><i></i> MARKET BRAIN</span><span class="brain-mode">SIMULATION</span></div>'+
+      '<div class="brain-note '+cls+'"><strong>'+esc(note.title)+'</strong><small>'+esc(note.text)+'</small></div>'+
+      '</div>';
     return;
   }
-  if(!d){box.innerHTML='<div class="operate-empty"><b>Nenhuma decisão ainda</b><small>Ative a SIMULAÇÃO. O próximo scan registrará o que o cérebro faria, sem enviar ordem.</small></div>';return}
+  if(!d){box.innerHTML='<div class="brain-decision-shell brain-note-state"><div class="brain-decision-head"><span class="brain-auto"><i></i> MARKET BRAIN</span><span class="brain-mode">SIMULATION</span></div><div class="brain-note neutral"><strong>Nenhuma decisão ainda</strong><small>O próximo scan vai escolher automaticamente a melhor oportunidade e explicar a decisão aqui.</small></div></div>';return}
   const yes=d.decision==="WOULD_TRADE"||d.decision==="EXECUTE_DEMO"||d.decision==="EXECUTED_DEMO";
   const label=d.decision==="EXECUTED_DEMO"?"DEMO EXECUTADA":d.decision==="EXECUTION_FAILED"?"EXECUÇÃO BLOQUEADA":yes?"EU OPERARIA":"NÃO OPERARIA";
   const reason=humanDecisionReason(d.block_reason);
-  box.innerHTML='<div class="operate-decision-top"><span class="operate-verdict '+(yes?"yes":"no")+'">'+esc(label)+'</span><span>'+esc(d.mode||"SIMULATION")+'</span></div>'+
-    '<strong>'+esc(d.symbol)+' · '+esc(d.direction)+'</strong>'+
-    '<div class="operate-decision-meta"><span>Prob. '+pct(Number(d.probability||0))+'</span><span>Margem '+esc(d.margin??"—")+'</span><span>Modelo '+esc(d.model_key||"—")+'</span><span>Regime '+esc(d.regime||"—")+'</span></div>'+
-    '<small>'+esc(reason)+'</small>';
+  const probability=Math.max(0,Math.min(100,Number(d.probability||0)*100));
+  const direction=String(d.direction||"—").toUpperCase();
+  const directionClass=direction==="BUY"?"buy":direction==="SELL"?"sell":"hold";
+  const arrow=direction==="BUY"?"↗":direction==="SELL"?"↘":"→";
+  const modelLabel=String(d.model_key||"—").replaceAll("_"," ");
+  box.innerHTML='<div class="brain-decision-shell">'+
+    '<div class="brain-decision-head">'+
+      '<span class="brain-auto"><i></i> AUTO-SELECIONADO PELO SCANNER</span>'+
+      '<span class="brain-mode">'+esc(d.mode||"SIMULATION")+'</span>'+
+    '</div>'+
+    '<div class="brain-trade-row">'+
+      '<div class="brain-symbol-wrap"><small>Melhor oportunidade da rodada</small><strong class="brain-symbol">'+esc(d.symbol||"—")+'</strong></div>'+
+      '<div class="brain-direction '+directionClass+'"><span>'+arrow+'</span>'+esc(direction)+'</div>'+
+    '</div>'+
+    '<div class="brain-confidence">'+
+      '<div class="brain-confidence-head"><span>Convicção do modelo</span><b>'+probability.toFixed(1)+'%</b></div>'+
+      '<div class="brain-confidence-track"><i style="width:'+probability.toFixed(1)+'%"></i></div>'+
+    '</div>'+
+    '<div class="brain-metrics">'+
+      '<div><span>Veredito</span><b class="'+(yes?"buy":"sell")+'">'+esc(label)+'</b></div>'+
+      '<div><span>Margem</span><b>'+esc(d.margin??"—")+'</b></div>'+
+      '<div><span>Modelo</span><b>'+esc(modelLabel)+'</b></div>'+
+      '<div><span>Regime</span><b>'+esc(d.regime||"—")+'</b></div>'+
+    '</div>'+
+    '<div class="brain-rationale"><span>POR QUE</span><p>'+esc(reason)+'</p></div>'+
+  '</div>';
 }
 
 function humanDecisionReason(value){
