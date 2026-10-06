@@ -36,7 +36,7 @@ jobs:
         shell: pwsh
         run: |
           $env:PYTHONPATH = "agent"
-          python -c "import moedaverde_agent; import moedaverde_agent.main; import moedaverde_agent.cloud; import moedaverde_agent.config; import moedaverde_agent.browser; import moedaverde_agent.updater; import moedaverde_agent.adapters.hezilex; import run_gui; print('PYTHON IMPORTS OK')"
+          python -c "import moedaverde_agent; import moedaverde_agent.main; import moedaverde_agent.cloud; import moedaverde_agent.config; import moedaverde_agent.browser; import moedaverde_agent.updater; import moedaverde_agent.kronos_runtime; import moedaverde_agent.adapters.hezilex; import run_gui; print('PYTHON IMPORTS OK')"
 
       - name: Updater logic self-test
         shell: pwsh
