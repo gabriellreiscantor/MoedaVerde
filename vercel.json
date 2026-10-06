@@ -1,0 +1,12 @@
+{
+  "headers": [
+    {
+      "source": "/web/index.html",
+      "headers": [{"key":"Cache-Control","value":"no-store, max-age=0"}]
+    },
+    {
+      "source": "/web/version.json",
+      "headers": [{"key":"Cache-Control","value":"no-store, max-age=0"}]
+    }
+  ]
+}
