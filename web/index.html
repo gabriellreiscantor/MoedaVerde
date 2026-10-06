@@ -13,7 +13,7 @@
 <link rel="modulepreload" href="./config.js">
 <link rel="modulepreload" href="./engine.js">
 <link rel="modulepreload" href="https://esm.sh/@supabase/supabase-js@2.95.0?bundle" crossorigin>
-<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./styles.css?v=20261005-2038">
 </head>
 <body>
 <div class="ambient ambient-a"></div>
@@ -92,90 +92,172 @@
     </header>
 
     <section id="page-dashboard" class="page active">
-      <div class="metrics">
+      <div class="metrics pro-metrics">
         <article class="metric metric-balance">
-          <div class="metric-top"><span>Saldo</span><span class="metric-glyph">₿</span></div>
-          <strong id="balance">R$ —</strong><small id="balanceMeta">aguardando ponte local</small>
+          <div class="metric-top"><span>Banca DEMO</span><span class="metric-glyph">R$</span></div>
+          <strong id="balance">R$ —</strong><small id="balanceMeta">aguardando Agent</small>
         </article>
         <article class="metric">
-          <div class="metric-top"><span>P/L hoje</span><span class="metric-glyph">↗</span></div>
+          <div class="metric-top"><span>Resultado hoje</span><span class="metric-glyph">↗</span></div>
           <strong id="dailyPnl">R$ 0,00</strong><small id="dailyTrades">0 trades</small>
         </article>
         <article class="metric">
-          <div class="metric-top"><span>Meta diária</span><span class="metric-glyph">◎</span></div>
-          <strong id="dailyTarget">R$ 100,00</strong><small id="targetPct">0% da meta</small>
+          <div class="metric-top"><span>Win rate hoje</span><span class="metric-glyph">%</span></div>
+          <strong id="dailyWinRate">—</strong><small id="dailyRecord">0W · 0L · 0D</small>
         </article>
         <article class="metric">
-          <div class="metric-top"><span>Aprendizado</span><span class="metric-glyph">◈</span></div>
-          <strong id="resolved">0</strong><small id="pending">0 pendentes</small>
+          <div class="metric-top"><span>Drawdown hoje</span><span class="metric-glyph">↓</span></div>
+          <strong id="dailyDrawdown">R$ 0,00</strong><small id="drawdownMeta">0,00% da banca</small>
         </article>
       </div>
 
-      <div class="grid2 dashboard-main">
+      <article class="card bank-card">
+        <div class="card-head">
+          <div>
+            <div class="section-kicker">DEMO BANK · PERFORMANCE</div>
+            <h3>Banca e resultado</h3>
+            <small>Performance real das operações DEMO registradas pelo Agent. Não representa lucro em conta real.</small>
+          </div>
+          <span class="pill ok"><i></i> AMBIENTE DEMO</span>
+        </div>
+        <div class="bank-layout">
+          <div class="bank-stats">
+            <div><span>Banca início do dia</span><strong id="bankStart">—</strong></div>
+            <div><span>Banca atual</span><strong id="bankCurrent">—</strong></div>
+            <div><span>P/L líquido</span><strong id="bankPnl">—</strong></div>
+            <div><span>ROI do dia</span><strong id="bankRoi">—</strong></div>
+            <div><span>Resultado</span><strong id="bankRecord">0W · 0L · 0D</strong></div>
+            <div><span>P/L médio / trade</span><strong id="avgPnl">—</strong></div>
+            <div><span>Profit factor</span><strong id="profitFactor">—</strong></div>
+            <div><span>Aprendizado</span><strong><span id="resolved">0</span> / <span id="pending">0 pend.</span></strong></div>
+          </div>
+          <div class="equity-wrap">
+            <div class="equity-head"><span>Curva da banca hoje</span><b id="equityCaption">sem operações</b></div>
+            <canvas id="equityChart" width="520" height="150"></canvas>
+            <div class="risk-progress">
+              <div>
+                <div class="risk-progress-head"><span>Meta diária</span><b id="bankProgressText">0%</b></div>
+                <div class="progress-track"><i id="bankProgressBar"></i></div>
+              </div>
+              <div>
+                <div class="risk-progress-head"><span>Uso do stop diário</span><b id="stopProgressText">0%</b></div>
+                <div class="progress-track danger-track"><i id="stopProgressBar"></i></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <div class="grid2 dashboard-main pro-main">
         <article class="card chart-card">
           <div class="card-head chart-head">
-            <div><div class="section-kicker">MARKET FEED · REAL DATA</div><h3>Mercado</h3><small id="chartMeta">aguardando snapshot real</small></div>
+            <div>
+              <div class="section-kicker">MARKET FEED · ANALYTICAL DATA</div>
+              <h3>Candles do cérebro</h3>
+              <small id="chartMeta">carregando feed analítico</small>
+            </div>
             <div class="chart-controls">
               <div class="tf-group"><button class="tf" data-tf="1">1m</button><button class="tf active" data-tf="5">5m</button></div>
               <select id="chartSymbol" class="compact-select"></select>
             </div>
           </div>
-          <div class="market-strip">
-            <div><span>Preço atual</span><strong id="chartPrice">—</strong></div>
-            <div><span>Sinal mais recente</span><strong id="chartSignal">—</strong></div>
-            <div><span>Horizonte</span><strong>+5 min</strong></div>
+
+          <div class="market-strip market-strip-pro">
+            <div><span>Preço feed</span><strong id="chartPrice">—</strong></div>
+            <div><span>Sinal recente</span><strong id="chartSignal">—</strong></div>
+            <div><span>Fonte</span><strong id="chartSource">—</strong></div>
+            <div><span>Último 1m fechado</span><strong id="chartClosedAt">—</strong></div>
+            <div><span>Qualidade</span><strong id="chartQuality">—</strong></div>
             <div><span>Próximo scan</span><strong id="chartCountdown">—</strong></div>
           </div>
-          <div class="chart-shell"><canvas id="chart" width="980" height="420"></canvas></div>
-          <div class="chart-foot"><span>Base: candles reais de 1 minuto</span><span id="chartTfLabel">Visualização agregada: 5 minutos</span></div>
+
+          <div class="chart-shell chart-shell-pro">
+            <canvas id="chart" width="980" height="430"></canvas>
+            <div class="chart-watermark">FEED ANALÍTICO · NÃO É ESPELHO DA HEZILEX</div>
+          </div>
+
+          <div class="feed-audit" id="feedAudit">
+            <div><span class="audit-dot"></span><p><b>Twelve Data</b><small>OHLC base de 1 minuto usado pelo cérebro.</small></p></div>
+            <div><span class="audit-dot neutral"></span><p><b>Hezilex</b><small>Plataforma separada usada para execução DEMO.</small></p></div>
+            <div><span class="audit-dot neutral"></span><p><b id="chartSync">Ativo aguardando</b><small id="chartDataWarning">Aguardando auditoria do feed.</small></p></div>
+          </div>
+          <div class="chart-foot">
+            <span>O modelo analisa somente candles de 1 minuto já fechados.</span>
+            <span id="chartTfLabel">Visualização agregada: 5 minutos</span>
+          </div>
         </article>
 
-        <article class="card control-card">
-          <div class="card-head"><div><div class="section-kicker">CENTRAL</div><h3>Estado do cérebro</h3></div><span id="enginePill" class="pill">PARADO</span></div>
+        <article class="card control-card system-card">
+          <div class="card-head">
+            <div><div class="section-kicker">SYSTEM CONTROL</div><h3>Scanner + Agent</h3><small>Leitura, conexão e execução são estados separados.</small></div>
+            <span id="enginePill" class="pill">PARADO</span>
+          </div>
+
           <div id="centralHero" class="central-hero">
             <div class="central-orb"><i></i></div>
-            <div><strong id="centralTitle">Central parada</strong><small id="centralMeta">Clique em iniciar para começar os scans.</small></div>
+            <div><strong id="centralTitle">Scanner parado</strong><small id="centralMeta">Nenhuma análise automática em andamento.</small></div>
           </div>
-          <div class="buttons">
-            <button id="start" class="btn primary"><span class="btn-dot"></span><span id="startLabel">Iniciar central</span></button>
+
+          <div class="quick-status">
+            <div><span>Agent</span><b id="bridgeState">—</b></div>
+            <div><span>Conta</span><b id="demoState">—</b></div>
+            <div><span>Hezilex</span><b id="currentSymbol">—</b></div>
+            <div><span>Expiração</span><b id="expiry">5 min</b></div>
+            <div><span>Execução</span><b id="agentExecutionState">PARADO</b></div>
+            <div><span>Último scan</span><b id="lastScan">—</b></div>
+          </div>
+
+          <div class="system-actions">
+            <button id="start" class="btn primary"><span class="btn-dot"></span><span id="startLabel">Iniciar scanner</span></button>
             <button id="scan" class="btn secondary">Analisar agora</button>
-            <button id="stop" class="btn danger">Pausar central</button>
+            <button id="stop" class="btn danger">Pausar scanner</button>
           </div>
-          <div class="buttons">
+
+          <div class="agent-actions">
             <button id="armAgent" class="btn secondary">Armar Agent DEMO</button>
             <button id="disarmAgent" class="btn danger">Desarmar Agent</button>
           </div>
-          <div class="buttons">
-            <select id="agentAssetSymbol" class="compact-select" aria-label="Ativo para teste de troca"></select>
-            <button id="switchAgentAsset" class="btn secondary">Trocar ativo na Hezilex</button>
+
+          <div class="asset-control">
+            <label><span>Ativo executável na Hezilex</span><select id="agentAssetSymbol" class="compact-select"></select></label>
+            <button id="switchAgentAsset" class="btn secondary">Sincronizar ativo</button>
           </div>
-          <div class="buttons">
-            <button id="testBuyDemo" class="btn primary">TESTAR COMPRA DEMO</button>
-            <button id="testSellDemo" class="btn danger">TESTAR VENDA DEMO</button>
-          </div>
-          <small class="muted">Teste manual da casca: executa exatamente 1 operação DEMO no ativo selecionado. Não inicia scanner nem modo operar.</small>
-          <div class="status-list">
-            <div><span>Ponte local</span><b id="bridgeState">—</b></div>
-            <div><span>Execução DEMO</span><b id="agentExecutionState">PARADO</b></div>
-            <div><span>Conta</span><b id="demoState">—</b></div>
-            <div><span>Ativo na Hezilex</span><b id="currentSymbol">—</b></div>
-            <div><span>Expiração</span><b id="expiry">5 min</b></div>
-            <div><span>Último scan</span><b id="lastScan">—</b></div>
+
+          <details class="advanced-controls">
+            <summary>Controles técnicos de teste</summary>
+            <small>Use apenas para diagnóstico manual. Não faz parte do Modo Operar.</small>
+            <div class="buttons">
+              <button id="testBuyDemo" class="btn secondary">Testar 1 COMPRA DEMO</button>
+              <button id="testSellDemo" class="btn secondary">Testar 1 VENDA DEMO</button>
+            </div>
+          </details>
+
+          <div class="status-list compact-status">
             <div><span>Próximo scan</span><b id="nextScan">—</b></div>
           </div>
         </article>
       </div>
 
-      <article class="card operate-card">
+      <article class="card operate-card operate-card-pro">
         <div class="card-head">
-          <div><div class="section-kicker">OPERATING MODE</div><h3>Modo Operar</h3><small>Decisão completa com risco e execução DEMO separadas.</small></div>
+          <div>
+            <div class="section-kicker">MARKET BRAIN · OPERATING MODE</div>
+            <h3>Decisão do cérebro</h3>
+            <small>Primeiro validamos em SIMULAÇÃO. Execução automática continua restrita à Conta DEMO.</small>
+          </div>
           <span id="operateModePill" class="pill">PARADO</span>
         </div>
         <div class="operate-grid">
           <div id="operateDecision" class="operate-decision">
-            <div class="operate-empty"><b>Nenhuma decisão ainda</b><small>Ative o Modo Operar. O próximo scan registrará o que o cérebro faria.</small></div>
+            <div class="operate-empty"><b>Nenhuma decisão ainda</b><small>Ative a SIMULAÇÃO. O cérebro registrará o que faria, sem enviar ordem.</small></div>
           </div>
-          <div>
+          <div class="operate-side">
+            <div class="brain-risk-grid">
+              <div><span>P/L hoje</span><b id="riskPnl">R$ 0,00</b></div>
+              <div><span>Trades</span><b id="riskTrades">0 / 0</b></div>
+              <div><span>Loss seguidos</span><b id="riskLosses">0 / 0</b></div>
+              <div><span>Gate de risco</span><b id="riskGate">AGUARDANDO</b></div>
+            </div>
             <div class="buttons">
               <button id="startOperate" class="btn primary">Ativar SIMULAÇÃO</button>
               <button id="stopOperate" class="btn secondary">Pausar Modo Operar</button>
@@ -183,7 +265,6 @@
             <div class="buttons">
               <button id="unlockDemoAuto" class="btn danger">Desbloquear DEMO automático</button>
             </div>
-            <small class="muted">SIMULAÇÃO nunca envia ordem. DEMO automático exige confirmação dupla nesta sessão e só funciona com Agent ONLINE + ARMADO + Conta DEMO + 5 min.</small>
             <div class="status-list operate-status">
               <div><span>Modo Operar</span><b id="operateState">PARADO</b></div>
               <div><span>Execução</span><b id="executeModeState">SIMULAÇÃO</b></div>
@@ -196,11 +277,11 @@
 
       <div class="grid-live">
         <article class="card activity-card">
-          <div class="card-head"><div><div class="section-kicker">LIVE ACTIVITY</div><h3>O que o MoedaVerde está fazendo</h3><small>Eventos reais do scanner, mercado e ponte local.</small></div><span class="live-dot"><i></i> AO VIVO</span></div>
+          <div class="card-head"><div><div class="section-kicker">LIVE ACTIVITY</div><h3>O que está acontecendo agora</h3><small>Scanner, feed, Agent e decisões em uma linha do tempo.</small></div><span class="live-dot"><i></i> AO VIVO</span></div>
           <div id="activityFeed" class="activity-feed"></div>
         </article>
         <article class="card readiness-card">
-          <div class="card-head"><div><div class="section-kicker">SYSTEM CHECK</div><h3>Prontidão</h3><small>O que está operacional agora.</small></div></div>
+          <div class="card-head"><div><div class="section-kicker">SYSTEM CHECK</div><h3>Prontidão</h3><small>Itens necessários para estudar e operar em DEMO.</small></div></div>
           <div id="readiness"></div>
         </article>
       </div>
@@ -264,6 +345,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261005-1945"></script>
+<script type="module" src="./app.js?v=20261005-2038"></script>
 </body>
 </html>
