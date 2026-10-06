@@ -4,9 +4,9 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-033
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-1325";
+const APP_BUILD="20261006-1435";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -116,7 +116,7 @@ function bind(){
   document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
   $("settingsForm").onsubmit=saveSettings;$("claimForm").onsubmit=claimExtension;
   $("installations").onclick=handleInstallationAction;
-  $("start").onclick=()=>startCentral();$("stop").onclick=()=>stopCentral();$("scan").onclick=()=>scan(true);
+  $("start").onclick=()=>startCentral();$("stop").onclick=()=>stopCentral();$("scan").onclick=()=>scan(true).catch(e=>console.error("manual scan",e));
   $("armAgent").onclick=()=>armAgent();$("disarmAgent").onclick=()=>disarmAgent();$("switchAgentAsset").onclick=()=>switchAgentAsset();
   if($("testBuyDemo"))$("testBuyDemo").onclick=()=>manualDemoTrade("BUY");
   if($("testSellDemo"))$("testSellDemo").onclick=()=>manualDemoTrade("SELL");
@@ -1690,8 +1690,24 @@ function schedule(ms){
   if(localStorage.getItem("mv_running")==="1"){S.nextScanAt=Date.now()+ms;S.timer=setTimeout(()=>scan(false),ms)}
 }
 async function scan(manual=false){
-  if(S.engineBusy)return;
+  if(S.engineBusy){
+    const busyAge=S.engineBusySince?Date.now()-S.engineBusySince:0;
+    if(busyAge>45000){
+      console.warn("scanner watchdog recovered stale busy state",busyAge);
+      S.engineBusy=false;
+      S.engineBusySince=0;
+      pushActivity("error","Scanner recuperado","Uma análise anterior ficou presa e foi liberada automaticamente.","warn");
+    }else{
+      if(manual)toast("Análise em andamento","O scanner já está processando uma rodada.","warn");
+      return;
+    }
+  }
   S.engineBusy=true;
+  S.engineBusySince=Date.now();
+  pushActivity("scan","Preparando análise","Validando Agent, feed e modelos…","ok");
+  renderActivity();
+  renderControlState();
+  if(manual)toast("Análise iniciada","Buscando dados do mercado.","success");
   let rateLimited=false;
   let maxRetryMs=0;
   if(S.settings?.operating_enabled){
@@ -1699,7 +1715,7 @@ async function scan(manual=false){
     renderOperatingMode();
   }
   try{
-    if(!S.installation)await resolveLiveInstallation(true);
+    if(!S.installation)await withTimeout(resolveLiveInstallation(true),8000,"Validação do Agent");
     if(!S.installation)throw new Error("Agent vinculado não foi encontrado.");
     const api=localStorage.getItem("mv_td_key");
     if(!api)throw new Error("Informe a API Twelve Data em Configurações.");
@@ -1725,13 +1741,13 @@ async function scan(manual=false){
         const candles=await withTimeout(fetchCandles(api,symbol),12000,"Feed "+symbol);
         const a=analyze(symbol,candles);
         if(!a.stale){
-          const persisted=await persistAnalysis(a);
+          const persisted=await withTimeout(persistAnalysis(a),12000,"Registro "+symbol);
           runKronosShadow(a,persisted).catch(e=>{
             console.warn("Kronos Shadow",e);
             pushActivity("market","Kronos Shadow indisponível",String(e?.message||e).slice(0,180),"warn");
             renderActivity();
           });
-          await resolveExpired(a);
+          await withTimeout(resolveExpired(a),8000,"Resolução "+symbol);
           analyses.push(a);
           pushActivity("market",symbol+" analisado",formatPrice(a.price)+" · "+a.regime,"ok");
         }else{
@@ -1791,6 +1807,7 @@ async function scan(manual=false){
     toast("Não foi possível analisar",msg,"error");
   }finally{
     S.engineBusy=false;
+    S.engineBusySince=0;
     if(localStorage.getItem("mv_running")==="1"){
       const normalMs=(+S.settings.scan_interval_seconds||65)*1000;
       schedule(rateLimited?Math.max(normalMs,maxRetryMs+1200):normalMs);
@@ -1800,11 +1817,13 @@ async function scan(manual=false){
 }
 async function persistAnalysis(a){
   const install=S.installation.install_id,now=new Date(),snapId=crypto.randomUUID(),predAt=now.toISOString(),expires=new Date(now.getTime()+300000).toISOString();
-  await sb.from("lab_market_snapshots").insert({client_event_id:snapId,install_id:install,symbol:a.symbol,observed_at:predAt,current_price:a.price,market_source:"twelvedata",regime:a.regime,features:a.features,candles:a.candles.slice(-120)});
+  const snap=await sb.from("lab_market_snapshots").insert({client_event_id:snapId,install_id:install,symbol:a.symbol,observed_at:predAt,current_price:a.price,market_source:"twelvedata",regime:a.regime,features:a.features,candles:a.candles.slice(-120)});
+  if(snap.error)throw snap.error;
   const stats=modelStats();
   const champion=(S.models.find(x=>x.slot==="champion")||{model_key:"trend_momentum"}).model_key;
   const rows=a.models.map(m=>{const hist=stats[m.key],emp=hist?.acc??.5,w=Math.min(.65,(hist?.n||0)/150),prob=m.confidence*(1-w)+emp*w;return{client_event_id:crypto.randomUUID(),install_id:install,snapshot_client_event_id:snapId,symbol:a.symbol,model_key:m.key,model_slot:m.key===champion?"champion":"challenger",direction:m.direction,confidence_score:m.confidence,buy_score:m.buyScore,sell_score:m.sellScore,calibrated_probability:prob,regime:a.regime,reasons:[],entry_price:a.price,predicted_at:predAt,expires_at:expires}});
-  await sb.from("lab_predictions").insert(rows);
+  const preds=await sb.from("lab_predictions").insert(rows);
+  if(preds.error)throw preds.error;
   return{snapId,predAt,expires};
 }
 function kronosShadowModel(){
@@ -2347,7 +2366,13 @@ function renderControlState(){
   $("start").classList.toggle("is-running",running);
   $("startLabel").textContent=running?"CENTRAL ATIVA ✓":"Iniciar central";
   $("stop").disabled=!running;
+  if(S.engineBusy&&S.engineBusySince&&Date.now()-S.engineBusySince>45000){
+    S.engineBusy=false;
+    S.engineBusySince=0;
+    pushActivity("error","Scanner liberado","Watchdog removeu um estado de análise preso.","warn");
+  }
   $("scan").disabled=S.engineBusy;
+  $("scan").textContent=S.engineBusy?"Analisando…":"Analisar agora";
   const armed=!!S.status?.running;
   if($("armAgent"))$("armAgent").disabled=armed;
   if($("disarmAgent"))$("disarmAgent").disabled=!armed;
