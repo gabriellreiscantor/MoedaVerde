@@ -1939,10 +1939,22 @@ function schedule(ms){
   clearTimeout(S.timer);
   if(localStorage.getItem("mv_running")==="1"){S.nextScanAt=Date.now()+ms;S.timer=setTimeout(()=>scan(false),ms)}
 }
-function hezilexMarketFeed(){
-  const feed=S.status?.metadata?.marketFeed;
+function hezilexMarketFeed(requestedSymbol=null){
+  const metadata=S.status?.metadata||{};
+  const feeds=metadata.marketFeeds||{};
+  const requested=String(requestedSymbol||"").trim();
+  let feed=null;
+
+  if(requested){
+    const key=Object.keys(feeds).find(k=>compact(k)===compact(requested));
+    if(key)feed=feeds[key];
+    if(!feed&&compact(metadata.marketFeed?.symbol)===compact(requested))feed=metadata.marketFeed;
+  }else{
+    feed=metadata.marketFeed;
+  }
+
   if(!feed||String(feed.provider||"").toLowerCase()!=="hezilex_dom")return null;
-  const symbol=String(feed.symbol||S.status?.current_symbol||"").trim();
+  const symbol=String(feed.symbol||requested||S.status?.current_symbol||"").trim();
   const livePrice=Number(feed.price);
   const compactSymbol=compact(symbol);
   const tolerance=(compactSymbol.includes("BTC")||compactSymbol.includes("ETH"))?.20:
@@ -1960,8 +1972,7 @@ function hezilexMarketFeed(){
     .filter(x=>{
       if(!Number.isFinite(x.ts)||![x.o,x.h,x.l,x.c].every(Number.isFinite))return false;
       if(!Number.isFinite(livePrice)||livePrice<=0)return true;
-      const vals=[x.o,x.h,x.l,x.c];
-      return vals.every(v=>Math.abs(v-livePrice)/livePrice<=tolerance);
+      return [x.o,x.h,x.l,x.c].every(v=>Math.abs(v-livePrice)/livePrice<=tolerance);
     })
     .sort((a,b)=>a.ts-b.ts);
   const closed=rows.filter(x=>x.closed);
@@ -1982,6 +1993,63 @@ function hezilexMarketFeed(){
     readyBase:closed.length>=21,
     readyKronos:closed.length>=40
   };
+}
+function availableHezilexFeedSymbols(){
+  const metadata=S.status?.metadata||{};
+  const configured=(S.settings?.symbols||[]).map(String);
+  const available=(metadata.availableSymbols||[]).map(String);
+  const keys=Object.keys(metadata.marketFeeds||{});
+  const universe=configured.filter(s=>
+    (!available.length||available.some(a=>compact(a)===compact(s))) &&
+    keys.some(k=>compact(k)===compact(s))
+  );
+  const current=String(metadata.marketFeed?.symbol||S.status?.current_symbol||"").trim();
+  if(current&&!universe.some(s=>compact(s)===compact(current)))universe.unshift(current);
+  return [...new Set(universe.map(s=>String(s).toUpperCase()))];
+}
+
+function calibratedSignalFor(a,modelKey){
+  const m=a?.models?.find(x=>modelBaseKey(x.key)===modelBaseKey(modelKey));
+  if(!m)return null;
+  const h=modelStats()[modelBaseKey(m.key)];
+  const w=Math.min(.65,(h?.n||0)/150);
+  const prob=m.confidence*(1-w)+(h?.acc??.5)*w;
+  return {...m,prob};
+}
+function expertSpecialistFor(a){
+  if(!a)return null;
+  if(a.regime==="RANGE")return calibratedSignalFor(a,"mean_reversion");
+  if(a.regime==="TREND_UP"||a.regime==="TREND_DOWN")return calibratedSignalFor(a,"trend_momentum");
+  if(a.regime==="HIGH_VOL")return calibratedSignalFor(a,"breakout");
+  return calibratedSignalFor(a,"ensemble");
+}
+function expertPreRank(analyses){
+  return analyses.map(a=>{
+    const specialist=expertSpecialistFor(a);
+    if(!specialist)return null;
+    const proven=a.regime==="RANGE"&&modelBaseKey(specialist.key)==="mean_reversion";
+    const score=(specialist.prob-.5)*100+specialist.margin/200+(proven?4:-8);
+    return{
+      analysis:a,
+      symbol:a.symbol,
+      direction:specialist.direction,
+      prob:specialist.prob,
+      margin:specialist.margin,
+      regime:a.regime,
+      model:specialist.key,
+      modelName:specialist.name,
+      specialist,
+      provenRoute:proven,
+      score,
+      price:a.price,
+      candles:a.candles,
+      rankedAt:Date.now(),
+      expertMode:true,
+      expertEligible:false,
+      expertReasons:proven?[]:["ROTA_SEM_EVIDENCIA"],
+      kronosConfirmed:false
+    };
+  }).filter(Boolean).sort((a,b)=>b.score-a.score);
 }
 
 async function scan(manual=false){
