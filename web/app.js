@@ -1260,10 +1260,9 @@ function signedPct(v){
   return(n>0?"+":n<0?"-":"")+(Math.abs(n)*100).toFixed(2)+"%";
 }
 function opportunityRows(){
-  const current=String(S.status?.current_symbol||"");
   const maxAge=Math.max(120000,(Number(S.settings?.scan_interval_seconds||60)*1000)*2.5);
   if(!S.ranking.length||!S.rankingAt||Date.now()-S.rankingAt>maxAge)return[];
-  return S.ranking.filter(r=>!current||compact(r.symbol)===compact(current));
+  return S.ranking;
 }
 
 function currentBrainDecision(){
@@ -1271,17 +1270,17 @@ function currentBrainDecision(){
   const ranked=opportunityRows()[0]||null;
   const recentDecision=(S.decisions||[]).find(d=>{
     const at=d?.created_at?new Date(d.created_at).getTime():0;
-    return at&&Date.now()-at<Math.max(180000,(Number(S.settings?.scan_interval_seconds||60)*1000)*3)
-      &&(!current||compact(d.symbol)===compact(current));
+    return at&&Date.now()-at<Math.max(180000,(Number(S.settings?.scan_interval_seconds||60)*1000)*3);
   })||null;
   return {ranked,recentDecision,current};
 }
 function signalQuality(r){
   const prob=Number(r.prob||0),margin=Number(r.margin||0);
-  const minP=Number(S.settings?.min_probability||.62),minM=Number(S.settings?.min_margin||12);
-  const qualified=prob>=minP&&margin>=minM;
-  const strong=prob>=Math.max(minP,.68)&&margin>=Math.max(minM,18);
-  return {qualified,strong,label:strong?"FORTE":qualified?"QUALIFICADA":"OBSERVAÇÃO"};
+  const minP=Number(S.settings?.min_probability||.55),minM=Number(S.settings?.min_margin||12);
+  const thresholdOk=prob>=minP&&margin>=minM;
+  const qualified=r?.expertMode?!!r.expertEligible:thresholdOk;
+  const strong=qualified&&prob>=Math.max(minP,.60)&&margin>=Math.max(minM,18);
+  return {qualified,strong,label:strong?"EDGE CONFIRMADO":qualified?"QUALIFICADA":"ABSTAIN"};
 }
 function signalCard(r,index=0,compactMode=false){
   const q=signalQuality(r),direction=String(r.direction||"—").toUpperCase();
