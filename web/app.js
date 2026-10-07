@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261007-0230";
+const APP_BUILD="20261007-1745";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -2424,7 +2424,9 @@ function openTradeInfo(){
   return row?{id:row.client_event_id,symbol:row.symbol,direction:row.direction,openedAt:row.opened_at,expiresAt:row.expires_at}:null;
 }
 function operatingRiskState(){
-  const t=todayTrades(),pnl=t.reduce((a,x)=>a+Number(x.pnl||0),0),losses=consecutiveLosses(t),open=openTradeInfo();
+  const sessionStart=S.settings?.risk_session_started_at?new Date(S.settings.risk_session_started_at).getTime():null;
+  const t=todayTrades().filter(x=>!sessionStart||new Date(x.opened_at).getTime()>=sessionStart);
+  const pnl=t.reduce((a,x)=>a+Number(x.pnl||0),0),losses=consecutiveLosses(t),open=openTradeInfo();
   return {
     pnl:Number(pnl.toFixed(4)),
     trades:t.length,
@@ -2433,7 +2435,8 @@ function operatingRiskState(){
     daily_stop:Number(S.settings.daily_stop||0),
     max_trades:Number(S.settings.max_trades_per_day||0),
     max_losses:Number(S.settings.max_consecutive_losses||0),
-    open_trade:open||null
+    open_trade:open||null,
+    session_started_at:S.settings?.risk_session_started_at||null
   };
 }
 function evaluateOpportunity(o){
