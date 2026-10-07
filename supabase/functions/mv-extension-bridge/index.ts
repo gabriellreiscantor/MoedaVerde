@@ -40,13 +40,12 @@ function isoOrNull(value: unknown): string | null {
   const d = new Date(String(value ?? ""));
   return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
-function sanitizeMarketMetadata(value: unknown) {
-  const metadata = objectOrEmpty(value);
-  const feed = objectOrEmpty(metadata.marketFeed);
+function sanitizeOneMarketFeed(value: unknown) {
+  const feed = objectOrEmpty(value);
   const candlesRaw = Array.isArray(feed.candles) ? feed.candles : [];
   const livePrice = finiteNumber(feed.price);
   const symbol = String(feed.symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (!candlesRaw.length || livePrice === null || livePrice <= 0) return metadata;
+  if (!candlesRaw.length || livePrice === null || livePrice <= 0) return feed;
 
   const tolerance =
     symbol.includes("BTC") || symbol.includes("ETH") ? 0.20 :
@@ -61,16 +60,30 @@ function sanitizeMarketMetadata(value: unknown) {
   }).slice(-120);
 
   return {
-    ...metadata,
-    marketFeed: {
-      ...feed,
-      candles,
-      candle_count: candles.length,
-      sanitized: true,
-      sanitized_dropped: Math.max(0, candlesRaw.length - candles.length)
-    }
+    ...feed,
+    candles,
+    candle_count: candles.length,
+    sanitized: true,
+    sanitized_dropped: Math.max(0, candlesRaw.length - candles.length)
   };
 }
+function sanitizeMarketMetadata(value: unknown) {
+  const metadata = objectOrEmpty(value);
+  const marketFeed = sanitizeOneMarketFeed(metadata.marketFeed);
+  const rawFeeds = objectOrEmpty(metadata.marketFeeds);
+  const marketFeeds: Record<string, unknown> = {};
+  for (const [symbol, feed] of Object.entries(rawFeeds)) {
+    const sanitized = sanitizeOneMarketFeed(feed);
+    if (Object.keys(sanitized).length) marketFeeds[symbol] = sanitized;
+  }
+  return {
+    ...metadata,
+    marketFeed,
+    marketFeeds,
+    marketFeedSymbols: Object.keys(marketFeeds)
+  };
+}
+
 function oppositeDirection(direction: string): string {
   return direction === "BUY" ? "SELL" : direction === "SELL" ? "BUY" : "FLAT";
 }
