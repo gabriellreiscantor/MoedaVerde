@@ -2082,7 +2082,7 @@ async function scan(manual=false){
   let maxRetryMs=0;
 
   if(S.settings?.operating_enabled){
-    S.lastDecisionNote={at:Date.now(),title:"EXPERT ROUTER",text:"Procurando edge real. ABSTAIN é permitido.","ok"};
+    S.lastDecisionNote={at:Date.now(),title:"EXPERT ROUTER",text:"Procurando edge real. ABSTAIN é permitido.",state:"ok"};
     renderOperatingMode();
   }
 
