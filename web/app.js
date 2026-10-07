@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261007-0220";
+const APP_BUILD="20261007-0230";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -2918,16 +2918,34 @@ function renderControlState(){
     const pr=ranked?.prob??(decision?Number(decision.probability):NaN);
     $("analysisProbability").textContent=Number.isFinite(Number(pr))?pct(Number(pr)):"—";
   }
+  if($("analysisUniverse")){
+    const feeds=Object.keys(S.status?.metadata?.marketFeeds||{});
+    const ready=feeds.filter(s=>hezilexMarketFeed(s)?.readyBase).length;
+    $("analysisUniverse").textContent=feeds.length?(ready+" prontos · "+feeds.length+" vistos"):"1 ativo";
+  }
+  if($("analysisKronos")){
+    const confirmed=!!ranked?.kronosConfirmed;
+    const kdir=ranked?.kronosDirection||null;
+    $("analysisKronos").textContent=confirmed
+      ?"CONCORDA · "+kdir
+      :kdir
+        ?"DISCORDA · "+kdir
+        :ranked?.provenRoute
+          ?"AGUARDANDO"
+          :"NÃO CONSULTADO";
+    $("analysisKronos").className=confirmed?"buy":kdir?"sell":"";
+  }
   if($("analysisAction")){
-    let label="AGUARDAR",cls="";
+    let label="ABSTAIN",cls="";
     if(S.engineBusy){label="ANALISANDO";}
     else if(decision){
       const dec=String(decision.decision||"");
       if(["EXECUTE_DEMO","EXECUTED_DEMO"].includes(dec)){label=String(decision.direction||"").toUpperCase();cls=label==="BUY"?"buy":"sell";}
       else if(dec==="EXECUTION_FAILED"){label="FALHA";cls="sell";}
-      else if(dec==="BLOCKED"){label="AGUARDAR";}
+      else if(dec==="BLOCKED"){label="ABSTAIN";}
     }else if(ranked){
-      label=ranked.direction;cls=label==="BUY"?"buy":"sell";
+      label=ranked.expertEligible?ranked.direction:"ABSTAIN";
+      cls=ranked.expertEligible?(label==="BUY"?"buy":"sell"):"";
     }
     $("analysisAction").textContent=label;
     $("analysisAction").className=cls;
@@ -2935,11 +2953,11 @@ function renderControlState(){
   if($("rankingSync")){
     const aligned=!!ranked&&(!brain.current||compact(ranked.symbol)===compact(brain.current));
     $("rankingSync").textContent=S.engineBusy
-      ?"ATUALIZANDO"
-      :aligned
-        ?"SINCRONIZADO · #1 "+ranked.symbol
+      ?"COMPARANDO ATIVOS"
+      :ranked
+        ?"EXPERT #1 · "+ranked.symbol+" · "+ranked.regime
         :"AGUARDANDO PRÓXIMA RODADA";
-    $("rankingSync").className=aligned?"buy":"";
+    $("rankingSync").className=ranked?.expertEligible?"buy":"";
   }
   if($("analysisExecution")){
     const open=openTradeInfo();
