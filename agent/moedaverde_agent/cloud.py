@@ -107,6 +107,8 @@ class CloudBridge:
                     "availableSymbols": available_symbols,
                     "openTrade": open_trade,
                     "marketFeed": (health.details or {}).get("market_feed"),
+                    "marketFeeds": (health.details or {}).get("market_feeds") or {},
+                    "marketFeedSymbols": (health.details or {}).get("market_feed_symbols") or [],
                     "currentPrice": (health.details or {}).get("current_price"),
                     "priceSource": (health.details or {}).get("price_source"),
                 },
