@@ -29,10 +29,104 @@ class Agent:
         self.market_last_price: float | None = None
         self.market_observed_at: str | None = None
         self.market_rejected_ticks: int = 0
+        self.market_books: dict[str, dict] = {}
 
     async def close(self) -> None:
         await self.browser.close()
         await self.cloud.close()
+
+    @staticmethod
+    def _market_tolerance(symbol: str) -> float:
+        compact = "".join(ch for ch in str(symbol or "").upper() if ch.isalnum())
+        if compact.startswith(("BTC", "ETH")):
+            return 0.05
+        if compact.startswith(("XAU", "XAG")):
+            return 0.03
+        return 0.02
+
+    def _record_symbol_tick(self, symbol: str, price: float, source: str = "hezilex_watchlist") -> bool:
+        symbol = str(symbol or "").strip()
+        if not symbol or price <= 0:
+            return False
+
+        now = datetime.now(timezone.utc)
+        book = self.market_books.setdefault(symbol, {
+            "candles": [],
+            "last_price": None,
+            "observed_at": None,
+            "rejected_ticks": 0,
+            "price_source": source,
+        })
+        prev = book.get("last_price")
+        if prev is not None and float(prev) > 0:
+            jump = abs(price - float(prev)) / float(prev)
+            if jump > self._market_tolerance(symbol):
+                book["rejected_ticks"] = int(book.get("rejected_ticks") or 0) + 1
+                return False
+
+        bucket_ms = int(now.timestamp() // 60 * 60 * 1000)
+        candles = list(book.get("candles") or [])
+        if candles and int(candles[-1]["ts"]) == bucket_ms:
+            candle = candles[-1]
+            candle["h"] = max(float(candle["h"]), price)
+            candle["l"] = min(float(candle["l"]), price)
+            candle["c"] = price
+            candle["samples"] = int(candle.get("samples") or 0) + 1
+        else:
+            candles.append({
+                "ts": bucket_ms,
+                "o": price,
+                "h": price,
+                "l": price,
+                "c": price,
+                "samples": 1,
+            })
+            candles = candles[-180:]
+
+        book["candles"] = candles
+        book["last_price"] = price
+        book["observed_at"] = now.isoformat()
+        book["price_source"] = source
+        return True
+
+    def _feed_payload(self, symbol: str) -> dict | None:
+        book = self.market_books.get(str(symbol or "").strip())
+        if not book or book.get("last_price") is None:
+            return None
+        candles = list(book.get("candles") or [])
+        return {
+            "provider": "hezilex_dom",
+            "symbol": symbol,
+            "price": float(book["last_price"]),
+            "price_source": book.get("price_source") or "hezilex_watchlist",
+            "observed_at": book.get("observed_at"),
+            "candles": candles[-120:],
+            "candle_count": len(candles),
+            "rejected_ticks": int(book.get("rejected_ticks") or 0),
+        }
+
+    def _attach_market_feeds(self, health) -> None:
+        details = health.details or {}
+        feeds = {}
+        for symbol in list(self.market_books.keys()):
+            payload = self._feed_payload(symbol)
+            if payload:
+                feeds[symbol] = payload
+
+        current_symbol = str(health.current_symbol or "").strip()
+        current_feed = self._feed_payload(current_symbol)
+        if current_feed:
+            details["market_feed"] = current_feed
+            # legacy fields used by older diagnostics
+            self.market_symbol = current_symbol
+            self.market_candles = list(current_feed.get("candles") or [])
+            self.market_last_price = current_feed.get("price")
+            self.market_observed_at = current_feed.get("observed_at")
+            self.market_rejected_ticks = int(current_feed.get("rejected_ticks") or 0)
+        if feeds:
+            details["market_feeds"] = feeds
+            details["market_feed_symbols"] = sorted(feeds.keys())
+        health.details = details
 
     def _record_market_tick(self, health) -> None:
         details = health.details or {}
@@ -41,63 +135,41 @@ class Agent:
         try:
             price = float(raw_price)
         except (TypeError, ValueError):
+            self._attach_market_feeds(health)
             return
-        if not symbol or price <= 0:
-            return
-
-        # Reject UI numbers accidentally mistaken for market price.
-        # For the same asset, a single observed tick jumping more than 2%
-        # from the previous valid quote is not plausible for this 5-second DOM poll.
-        if self.market_symbol == symbol and self.market_last_price is not None:
-            prev = float(self.market_last_price)
-            if prev > 0 and abs(price - prev) / prev > 0.02:
-                self.market_rejected_ticks += 1
-                details["market_feed_reject"] = {
-                    "candidate_price": price,
-                    "previous_price": prev,
-                    "reason": "implausible_tick_jump",
-                    "rejected_ticks": self.market_rejected_ticks,
-                }
-                health.details = details
-                return
-
-        now = datetime.now(timezone.utc)
-        bucket_ms = int(now.timestamp() // 60 * 60 * 1000)
-
-        if self.market_symbol != symbol:
-            self.market_symbol = symbol
-            self.market_candles = []
-
-        if self.market_candles and int(self.market_candles[-1]["ts"]) == bucket_ms:
-            candle = self.market_candles[-1]
-            candle["h"] = max(float(candle["h"]), price)
-            candle["l"] = min(float(candle["l"]), price)
-            candle["c"] = price
-            candle["samples"] = int(candle.get("samples") or 0) + 1
+        if self._record_symbol_tick(symbol, price, str(details.get("price_source") or "chart_ohlc_close")):
+            self._attach_market_feeds(health)
         else:
-            self.market_candles.append({
-                "ts": bucket_ms,
-                "o": price,
-                "h": price,
-                "l": price,
-                "c": price,
-                "samples": 1,
-            })
-            self.market_candles = self.market_candles[-180:]
+            details["market_feed_reject"] = {
+                "candidate_price": price,
+                "previous_price": (self.market_books.get(symbol) or {}).get("last_price"),
+                "reason": "implausible_tick_jump",
+                "rejected_ticks": (self.market_books.get(symbol) or {}).get("rejected_ticks", 0),
+            }
+            health.details = details
+            self._attach_market_feeds(health)
 
-        self.market_last_price = price
-        self.market_observed_at = now.isoformat()
-        details["market_feed"] = {
-            "provider": "hezilex_dom",
-            "symbol": symbol,
-            "price": price,
-            "price_source": details.get("price_source"),
-            "observed_at": self.market_observed_at,
-            "candles": self.market_candles[-120:],
-            "candle_count": len(self.market_candles),
-            "rejected_ticks": self.market_rejected_ticks,
-        }
-        health.details = details
+    async def _record_watchlist_ticks(self, health) -> None:
+        symbols = list(self.available or (self.cloud.settings or {}).get("symbols") or [])
+        if not symbols:
+            self._attach_market_feeds(health)
+            return
+        try:
+            prices = await self.adapter.watchlist_prices(symbols)
+        except Exception as exc:
+            await self.cloud.telemetry("market_feed", "watchlist", False, str(exc), {})
+            self._attach_market_feeds(health)
+            return
+
+        current = str(health.current_symbol or "").strip()
+        for symbol, raw_price in prices.items():
+            try:
+                price = float(raw_price)
+            except (TypeError, ValueError):
+                continue
+            source = "chart_ohlc_close" if symbol == current else "hezilex_watchlist"
+            self._record_symbol_tick(symbol, price, source)
+        self._attach_market_feeds(health)
 
     async def doctor(self) -> dict:
         health = await self.adapter.health()
@@ -266,6 +338,7 @@ class Agent:
                 if now - last_assets_refresh > 300 and self.cloud.settings:
                     await self.refresh_available()
                     last_assets_refresh = now
+                await self._record_watchlist_ticks(health)
 
                 data = await self.cloud.sync(
                     health,
