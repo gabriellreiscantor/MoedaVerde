@@ -196,6 +196,65 @@ class HezilexAdapter(PlatformAdapter):
 
         return None, "unavailable"
 
+    async def watchlist_prices(self, symbols: list[str]) -> dict[str, float]:
+        """Read multiple market prices from the visible Hezilex symbol list without changing tabs."""
+        page = await self._page()
+        out: dict[str, float] = {}
+
+        for symbol in symbols:
+            aliases = ALIASES.get(symbol, [symbol])
+            found: float | None = None
+            for alias in aliases:
+                try:
+                    locator = page.get_by_text(re.compile(r"^\s*" + re.escape(alias) + r"\s*$", re.I))
+                    count = min(await locator.count(), 30)
+                    for i in range(count):
+                        item = locator.nth(i)
+                        parent = item.locator("xpath=..")
+                        for _ in range(3):
+                            text_value = await self._text(parent)
+                            if text_value and len(text_value) <= 140:
+                                # Remove percentage values (payout) before extracting a quote.
+                                cleaned = re.sub(r"\d+(?:[.,]\d+)?\s*%", " ", text_value)
+                                tokens = re.findall(r"(?<!\d)(\d{1,8}(?:[.,]\d{1,8})?)(?!\d)", cleaned)
+                                for token in tokens:
+                                    value = self._parse_price(token)
+                                    if value is None or value in {1.0, 5.0}:
+                                        continue
+                                    # Basic plausibility by instrument family. This also
+                                    # prevents balance/stake/payout UI numbers from leaking in.
+                                    compact = re.sub(r"[^A-Z0-9]", "", symbol.upper())
+                                    plausible = True
+                                    if compact.endswith("JPY") and not compact.startswith(("BTC", "ETH", "XAU", "XAG")):
+                                        plausible = 50 <= value <= 500
+                                    elif compact.startswith(("EUR", "GBP", "AUD", "NZD", "USD")) and "JPY" not in compact:
+                                        plausible = 0.2 <= value <= 5
+                                    elif compact.startswith("BTC"):
+                                        plausible = 1000 <= value <= 1000000
+                                    elif compact.startswith("ETH"):
+                                        plausible = 100 <= value <= 100000
+                                    elif compact.startswith("XAU"):
+                                        plausible = 500 <= value <= 10000
+                                    elif compact.startswith("XAG"):
+                                        plausible = 5 <= value <= 500
+                                    if plausible:
+                                        found = value
+                                        break
+                                if found is not None:
+                                    break
+                            parent = parent.locator("xpath=..")
+                        if found is not None:
+                            break
+                except Exception:
+                    continue
+                if found is not None:
+                    break
+
+            if found is not None:
+                out[symbol] = found
+
+        return out
+
     @staticmethod
     def _parse_money(raw: str) -> float | None:
         if not raw:
