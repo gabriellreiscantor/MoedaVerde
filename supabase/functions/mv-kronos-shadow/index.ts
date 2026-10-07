@@ -93,7 +93,14 @@ Deno.serve(async (req:Request) => {
     let data:any={};
     try{ data=text?JSON.parse(text):{}; }catch{}
     if(!upstream.ok){
-      return json(502,{ok:false,error:"KRONOS_UPSTREAM_FAILED",status:upstream.status});
+      const safeDetail=String(data?.error||data?.detail||text||"").slice(0,300);
+      console.error("KRONOS_UPSTREAM_FAILED",upstream.status,safeDetail);
+      return json(502,{
+        ok:false,
+        error:"KRONOS_UPSTREAM_FAILED",
+        status:upstream.status,
+        detail:safeDetail||null
+      });
     }
     const direction=String(data?.direction||"").toUpperCase();
     const buyProbability=Number(data?.buy_probability);
