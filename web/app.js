@@ -2055,194 +2055,239 @@ function expertPreRank(analyses){
 async function scan(manual=false){
   if(S.engineBusy){
     const busyAge=S.engineBusySince?Date.now()-S.engineBusySince:0;
-    if(busyAge>45000){
+    if(busyAge>60000){
       console.warn("scanner watchdog recovered stale busy state",busyAge);
       S.engineBusy=false;
       S.engineBusySince=0;
       pushActivity("error","Scanner recuperado","Uma análise anterior ficou presa e foi liberada automaticamente.","warn");
     }else{
-      if(manual)toast("Análise em andamento","O scanner já está processando uma rodada.","warn");
+      if(manual)toast("Análise em andamento","O Expert Router já está processando uma rodada.","warn");
       return;
     }
   }
+
   S.engineBusy=true;
   S.engineBusySince=Date.now();
-  S.feedState={kind:"checking",message:"Consultando mercado",retryAt:null};
-  pushActivity("scan","Preparando análise","Validando Agent, feed e modelos…","ok");
+  S.feedState={kind:"checking",message:"Comparando ativos",retryAt:null};
+  pushActivity("scan","Expert Router","Comparando ativos, regimes e especialistas…","ok");
   renderActivity();
   renderControlState();
-  if(manual)toast("Análise iniciada","Buscando dados do mercado.","success");
+  if(manual)toast("Análise iniciada","Comparando os ativos disponíveis na Hezilex.","success");
+
   let rateLimited=false;
   let maxRetryMs=0;
+
   if(S.settings?.operating_enabled){
-    S.lastDecisionNote={at:Date.now(),title:"ANALISANDO…",text:"Buscando dados válidos para a próxima decisão.",state:"ok"};
+    S.lastDecisionNote={at:Date.now(),title:"EXPERT ROUTER",text:"Procurando edge real. ABSTAIN é permitido.","ok"};
     renderOperatingMode();
   }
+
   try{
     if(!S.installation)await withTimeout(resolveLiveInstallation(true),8000,"Validação do Agent");
     if(!S.installation)throw new Error("Agent vinculado não foi encontrado.");
-    const api=localStorage.getItem("mv_td_key");
-    const liveFeed=hezilexMarketFeed();
-    const all=(S.settings.symbols||[]).map(s=>s.toUpperCase());
-    const available=(S.status?.metadata?.platformAvailability?.available||S.status?.metadata?.availableSymbols||[]).map(s=>String(s).toUpperCase());
 
-    let batch=[];
-    if(liveFeed?.symbol){
-      const current=String(liveFeed.symbol).toUpperCase();
-      batch=[current];
-    }else{
-      const universe=available.length?all.filter(s=>available.some(a=>compact(a)===compact(s))):all;
-      if(!universe.length)throw new Error("Nenhum ativo configurado está disponível na Hezilex agora.");
-      const n=Math.max(1,Math.min(+S.settings.assets_per_round||1,universe.length));
-      for(let i=0;i<n;i++)batch.push(universe[(S.cursor+i)%universe.length]);
-      S.cursor=(S.cursor+n)%universe.length;
-    }
+    const api=localStorage.getItem("mv_td_key");
+    const all=(S.settings.symbols||[]).map(s=>String(s).toUpperCase());
+    const feedSymbols=availableHezilexFeedSymbols();
+    const available=(S.status?.metadata?.availableSymbols||[]).map(s=>String(s).toUpperCase());
+
+    let universe=feedSymbols.length
+      ?feedSymbols
+      :(available.length?all.filter(s=>available.some(a=>compact(a)===compact(s))):all);
+    if(!universe.length)throw new Error("Nenhum ativo disponível para o Expert Router.");
+
+    const maxAssets=Math.max(1,Math.min(Number(S.settings?.assets_per_round||universe.length),universe.length));
+    const batch=universe.slice(0,maxAssets);
     S.lastScanBatch=[...batch];
     S.lastScanAt=Date.now();
-    pushActivity("scan","Analisando mercado",batch.join(" · "),"ok");
+    pushActivity("scan","Comparando "+batch.length+" ativo(s)",batch.join(" · "),"ok");
     renderActivity();
 
     const analyses=[];
     const failures=[];
+
     for(const symbol of batch){
       try{
-        const hf=hezilexMarketFeed();
+        const hf=hezilexMarketFeed(symbol);
         let candles,marketSource,currentPrice,fetchedAt;
-        if(hf&&compact(hf.symbol)===compact(symbol)){
+
+        if(hf){
           if(hf.frozen){
-            throw Object.assign(new Error("feed Hezilex congelado · aguardando preço voltar a variar"),{code:"HEZILEX_FROZEN"});
+            throw Object.assign(new Error("feed Hezilex congelado"),{code:"HEZILEX_FROZEN"});
           }
           if(!hf.readyBase){
             const have=hf.closed.length;
-            throw Object.assign(new Error("aquecendo histórico Hezilex · "+have+"/21 candles para modelos · "+have+"/40 para Kronos"),{code:"HEZILEX_WARMUP"});
+            throw Object.assign(new Error("aquecendo "+have+"/21 candles · Kronos "+have+"/40"),{code:"HEZILEX_WARMUP"});
           }
           candles=hf.closed;
           marketSource="hezilex_dom";
           currentPrice=Number.isFinite(hf.price)?hf.price:Number(candles.at(-1)?.c);
           fetchedAt=hf.observedAt||Date.now();
         }else{
-          if(!api)throw new Error("Feed Hezilex ainda indisponível e nenhuma API de fallback configurada.");
-          candles=await withTimeout(fetchCandles(api,symbol),12000,"Feed "+symbol);
+          if(!api)throw Object.assign(new Error("feed multiativo ainda aquecendo"),{code:"HEZILEX_WARMUP"});
+          candles=await withTimeout(fetchCandles(api,symbol),12000,"Fallback "+symbol);
           marketSource="twelvedata";
           currentPrice=Number(candles.at(-1)?.c);
           fetchedAt=candles.meta?.fetchedAt||Date.now();
         }
+
         const cq=candleQuality(candles);
         const obs=cq.lastClosedTs||candles.at(-1)?.ts||null;
-        S.chartCache.set(symbol,{at:Date.now(),raw:candles,observedAt:obs,source:marketSource==="hezilex_dom"?"HEZILEX · LOCAL":"TWELVE DATA · FALLBACK",currentPrice,direct:true,fetchedAt});
+        S.chartCache.set(symbol,{
+          at:Date.now(),raw:candles,observedAt:obs,
+          source:marketSource==="hezilex_dom"?"HEZILEX · MULTIATIVO":"TWELVE DATA · FALLBACK",
+          currentPrice,direct:marketSource==="hezilex_dom",fetchedAt
+        });
+
         const a=analyze(symbol,candles);
         a.marketSource=marketSource;
         a.livePrice=currentPrice;
-        if(!a.stale){
-          const persisted=await withTimeout(persistAnalysis(a),12000,"Registro "+symbol);
-          try{
-            const kronosResult=await runKronosModel(a,persisted);
-            if(kronosResult){
-              a.models=[...a.models.filter(m=>modelBaseKey(m.key)!=="kronos_small"),kronosResult];
-              a.best=a.models.reduce((best,m)=>!best||m.confidence>best.confidence?m:best,null);
-            }
-          }catch(e){
-            console.warn("Kronos",e);
-            pushActivity("market","Kronos indisponível",String(e?.message||e).slice(0,180),"warn");
-            renderActivity();
-          }
-          await withTimeout(resolveExpired(a),8000,"Resolução "+symbol);
-          analyses.push(a);
-          pushActivity("market",symbol+" analisado",formatPrice(a.price)+" · "+a.regime,"ok");
-        }else{
+        if(Number.isFinite(currentPrice))a.price=currentPrice;
+
+        if(a.stale){
           failures.push(symbol+": dados antigos");
           pushActivity("market",symbol+" ignorado","Dados antigos para análise.","warn");
+          continue;
         }
+
+        const persisted=await withTimeout(persistAnalysis(a),12000,"Registro "+symbol);
+        a.persisted=persisted;
+        await withTimeout(resolveExpired(a),8000,"Resolução "+symbol);
+        analyses.push(a);
+
+        const specialist=expertSpecialistFor(a);
+        pushActivity(
+          "market",
+          symbol+" · "+a.regime,
+          (specialist?.name||"sem especialista")+" · "+(specialist?specialist.direction+" "+pct(specialist.prob):"aguardando"),
+          "ok"
+        );
       }catch(e){
         const isWarmup=e?.code==="HEZILEX_WARMUP";
         const isFrozen=e?.code==="HEZILEX_FROZEN";
         const isMinuteLimit=e?.code==="TD_RATE_LIMIT";
         const isDailyLimit=e?.code==="TD_DAILY_LIMIT";
         const isLimit=isMinuteLimit||isDailyLimit;
-        const msg=isFrozen
-          ?String(e?.message||"feed Hezilex congelado")
-          :isWarmup
-            ?String(e?.message||"aquecendo histórico Hezilex")
-            :isDailyLimit
-            ?"cota diária Twelve Data esgotada"
-            :isMinuteLimit
-              ?"limite por minuto Twelve Data"
-              :String(e?.message||e);
+        const msg=String(e?.message||e);
+
         if(isLimit){
           rateLimited=true;
           const retry=Number(e?.retryAfterMs||60000);
           maxRetryMs=Math.max(maxRetryMs,retry);
           S.feedState={
             kind:isDailyLimit?"daily_limit":"minute_limit",
-            message:isDailyLimit?"Aguardando renovação automática":"Aguardando próxima janela",
+            message:isDailyLimit?"Fallback aguardando renovação":"Fallback aguardando janela",
             retryAt:Date.now()+retry
           };
         }else if(isFrozen){
-          S.feedState={kind:"frozen",message:"Feed Hezilex congelado",retryAt:null};
+          S.feedState={kind:"frozen",message:symbol+" congelado",retryAt:null};
         }else if(isWarmup){
-          S.feedState={kind:"warming",message:"Aquecendo histórico da Hezilex",retryAt:null};
-        }else{
-          S.feedState={kind:"error",message:msg,retryAt:null};
+          S.feedState={kind:"warming",message:"Multiativo aquecendo",retryAt:null};
         }
         failures.push(symbol+": "+msg);
-        console.warn(symbol,e);
-        pushActivity("market",symbol+(isFrozen?" pausado":isWarmup?" aquecendo":isLimit?" aguardando":" falhou"),msg,(isFrozen||isWarmup||isLimit)?"warn":"bad");
+        pushActivity("market",symbol+(isWarmup?" aquecendo":isFrozen?" pausado":" falhou"),msg,(isWarmup||isFrozen)?"warn":"bad");
       }
     }
 
-    S.ranking=rank(analyses);
+    let expertRanking=expertPreRank(analyses);
+    const minProb=Number(S.settings?.min_probability??.55);
+    const minMargin=Number(S.settings?.min_margin??12);
+
+    // Kronos is the confirmer, not the trigger. Spend inference only on the
+    // strongest proven candidates and stop as soon as one is confirmed.
+    const confirmCandidates=expertRanking
+      .filter(x=>x.provenRoute&&x.prob>=minProb&&x.margin>=minMargin&&x.analysis?.candles?.length>=40)
+      .slice(0,3);
+
+    let confirmed=null;
+    for(const candidate of confirmCandidates){
+      try{
+        const kr=await withTimeout(
+          runKronosModel(candidate.analysis,candidate.analysis.persisted),
+          35000,
+          "Kronos "+candidate.symbol
+        );
+        if(!kr){
+          candidate.expertReasons=["KRONOS_SEM_CONFIRMACAO"];
+          continue;
+        }
+        candidate.kronosDirection=kr.direction;
+        candidate.kronosConfidence=kr.confidence;
+        candidate.kronosConfirmed=kr.direction===candidate.direction;
+        candidate.modelName="Expert Router · "+candidate.specialist.name+" + Kronos";
+        candidate.model=candidate.specialist.key+"+kronos";
+        if(candidate.kronosConfirmed){
+          candidate.expertEligible=true;
+          candidate.expertReasons=[];
+          confirmed=candidate;
+          pushActivity("decision","EDGE CONFIRMADO",candidate.symbol+" · "+candidate.direction+" · MR "+pct(candidate.prob)+" · Kronos concorda","ok");
+          break;
+        }else{
+          candidate.expertEligible=false;
+          candidate.expertReasons=["KRONOS_DIVERGE"];
+          pushActivity("decision","ABSTAIN",candidate.symbol+" · especialista "+candidate.direction+" · Kronos "+kr.direction,"warn");
+        }
+      }catch(e){
+        candidate.expertEligible=false;
+        candidate.expertReasons=["KRONOS_INDISPONIVEL"];
+        pushActivity("decision","ABSTAIN · Kronos",candidate.symbol+" · "+String(e?.message||e).slice(0,120),"warn");
+      }
+    }
+
+    // Non-proven routes remain visible for learning, but never take the wheel.
+    expertRanking=expertRanking.sort((a,b)=>{
+      if(a.expertEligible!==b.expertEligible)return a.expertEligible?-1:1;
+      return b.score-a.score;
+    });
+
+    S.ranking=expertRanking;
     S.rankingAt=Date.now();
     renderPredictions();
 
     if(analyses.length){
-      S.feedState={kind:"online",message:"Online",retryAt:null};
+      S.feedState={kind:"online",message:"Expert online · "+analyses.length+" ativo(s)",retryAt:null};
     }else if(!rateLimited){
-      S.feedState={kind:"stale",message:failures[0]||"Sem dados novos",retryAt:null};
+      S.feedState={kind:"stale",message:failures[0]||"Sem feeds prontos",retryAt:null};
     }
 
     if(S.settings?.operating_enabled){
-      if(S.ranking[0]){
-        await processOperatingDecision(S.ranking[0]);
+      const decisionTarget=confirmed||expertRanking[0]||null;
+      if(decisionTarget){
+        await processOperatingDecision(decisionTarget);
       }else{
-        S.lastDecisionNote=rateLimited?{
+        S.lastDecisionNote={
           at:Date.now(),
-          title:"FEED EM ESPERA",
-          text:"A cota desta janela da Twelve Data foi preservada. O scanner vai retomar automaticamente na próxima janela; nenhuma decisão foi executada com dados incompletos.",
-          state:"warn"
-        }:{
-          at:Date.now(),
-          title:"SEM DECISÃO NESTA RODADA",
-          text:failures.length?failures.join(" · "):"Nenhum ativo produziu dados válidos para decisão.",
+          title:"ABSTAIN",
+          text:failures.length?failures.join(" · "):"Nenhum ativo apresentou edge comprovado nesta rodada.",
           state:"warn"
         };
         renderOperatingMode();
       }
     }
 
-    // History refresh is secondary; never block the brain decision on it.
     refresh(false).catch(e=>console.warn("post-scan refresh",e));
-
     if(manual&&S.installation){
       withTimeout(sendCommand("SCAN_NOW"),6000,"Sincronização do Agent").catch(e=>console.warn("SCAN_NOW",e));
     }
   }catch(e){
     const msg=e?.message||String(e);
     if(S.settings?.operating_enabled){
-      S.lastDecisionNote={at:Date.now(),title:"SCAN BLOQUEADO",text:msg,state:"bad"};
+      S.lastDecisionNote={at:Date.now(),title:"ROUTER BLOQUEADO",text:msg,state:"bad"};
       renderOperatingMode();
     }
-    pushActivity("error","Falha no scanner",msg,"bad");
+    pushActivity("error","Falha no Expert Router",msg,"bad");
     toast("Não foi possível analisar",msg,"error");
   }finally{
     S.engineBusy=false;
     S.engineBusySince=0;
     if(localStorage.getItem("mv_running")==="1"){
-      const normalMs=(+S.settings.scan_interval_seconds||65)*1000;
+      const normalMs=(+S.settings.scan_interval_seconds||60)*1000;
       schedule(rateLimited?Math.max(normalMs,maxRetryMs+1200):normalMs);
     }
     render();
   }
 }
+
 async function persistAnalysis(a){
   const install=S.installation.install_id,now=new Date(),snapId=crypto.randomUUID(),predAt=now.toISOString(),expires=new Date(now.getTime()+300000).toISOString();
   const snap=await sb.from("lab_market_snapshots").insert({client_event_id:snapId,install_id:install,symbol:a.symbol,observed_at:predAt,current_price:Number.isFinite(Number(a.livePrice))?Number(a.livePrice):a.price,market_source:a.marketSource||"hezilex_dom",regime:a.regime,features:a.features,candles:a.candles.slice(-120)});
