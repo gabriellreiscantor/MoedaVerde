@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261006-2355";
+const APP_BUILD="20261007-0220";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1393,7 +1393,11 @@ function blockReasonLabel(reason){
     OPERACAO_ABERTA:"já existe operação aberta",
     AGENT_OFFLINE:"Agent offline",
     AGENT_NAO_ARMADO:"Agent não armado",
-    PROTECAO_DEMO_5M:"DEMO + 5 min não confirmados"
+    PROTECAO_DEMO_5M:"DEMO + 5 min não confirmados",
+    ROTA_SEM_EVIDENCIA:"rota ainda sem evidência",
+    KRONOS_DIVERGE:"Kronos discordou",
+    KRONOS_SEM_CONFIRMACAO:"Kronos ainda sem confirmação",
+    KRONOS_INDISPONIVEL:"Kronos indisponível"
   };
   return String(reason||"").split(",").filter(Boolean).map(x=>map[x]||x.toLowerCase().replaceAll("_"," ")).join(" · ");
 }
@@ -2405,28 +2409,9 @@ async function resolveExpired(a){
   if(out.length)await sb.from("lab_prediction_outcomes").insert(out);
 }
 function rank(analyses){
-  const stats=modelStats();
-  const championRegistry=S.models.find(x=>String(x.slot).toLowerCase()==="champion")||{model_key:"trend_momentum",name:"Trend Momentum"};
-  const champion=modelBaseKey(championRegistry.model_key);
-  return analyses.map(a=>{
-    const m=a.models.find(x=>modelBaseKey(x.key)===champion)||a.best;
-    const statKey=modelBaseKey(m.key),h=stats[statKey],w=Math.min(.65,(h?.n||0)/150);
-    const prob=m.confidence*(1-w)+(h?.acc??.5)*w;
-    return{
-      symbol:a.symbol,
-      direction:m.direction,
-      prob,
-      margin:m.margin,
-      regime:a.regime,
-      model:m.key,
-      modelName:m.name||championRegistry.name||m.key,
-      registryModel:championRegistry.model_key,
-      price:a.price,
-      candles:a.candles,
-      rankedAt:Date.now()
-    };
-  }).sort((a,b)=>(b.prob-.5)*100+b.margin/200-((a.prob-.5)*100+a.margin/200));
+  return expertPreRank(analyses);
 }
+
 function agentOnline(){
   return !!S.status?.updated_at && Date.now()-new Date(S.status.updated_at).getTime()<60000;
 }
@@ -2455,6 +2440,10 @@ function operatingRiskState(){
 function evaluateOpportunity(o){
   const risk=operatingRiskState(),reasons=[];
   if(!o)reasons.push("SEM_OPORTUNIDADE");
+  if(o?.expertMode&&!o.expertEligible){
+    const expertReasons=Array.isArray(o.expertReasons)&&o.expertReasons.length?o.expertReasons:["KRONOS_SEM_CONFIRMACAO"];
+    reasons.push(...expertReasons);
+  }
   if(o&&o.prob<Number(S.settings.min_probability))reasons.push("PROBABILIDADE_BAIXA");
   if(o&&o.margin<Number(S.settings.min_margin))reasons.push("MARGEM_BAIXA");
   if(risk.pnl>=Number(S.settings.daily_target))reasons.push("META_DIARIA_ATINGIDA");
@@ -2484,7 +2473,19 @@ async function persistDecision(o,evaluation,mode){
     decision,
     block_reason:evaluation.reasons.join(",")||null,
     risk_state:evaluation.risk,
-    metadata:{source:"moedaverde_operate_v1",threshold_probability:Number(S.settings.min_probability),threshold_margin:Number(S.settings.min_margin)}
+    metadata:{
+      source:o.expertMode?"moedaverde_expert_router_v1":"moedaverde_operate_v1",
+      threshold_probability:Number(S.settings.min_probability),
+      threshold_margin:Number(S.settings.min_margin),
+      expert_mode:!!o.expertMode,
+      proven_route:!!o.provenRoute,
+      specialist:o.specialist?.key||o.model||null,
+      specialist_probability:Number(o.prob),
+      kronos_confirmed:!!o.kronosConfirmed,
+      kronos_direction:o.kronosDirection||null,
+      kronos_confidence:Number.isFinite(Number(o.kronosConfidence))?Number(o.kronosConfidence):null,
+      abstain_reasons:o.expertReasons||[]
+    }
   };
 
   const local={...row,id:null,created_at:new Date().toISOString(),persisted:false};
@@ -2553,7 +2554,18 @@ async function processOperatingDecision(o){
     direction:o.direction,
     expiry_seconds:300,
     confidence_score:o.prob,
-    payload:{source:"moedaverde_operate",model:o.model,regime:o.regime,reference_price:o.price,decision_event_id:decision?.client_event_id||null,demo_stake_observed:160}
+    payload:{
+      source:o.expertMode?"moedaverde_expert_router_v1":"moedaverde_operate",
+      model:o.model,
+      specialist:o.specialist?.key||o.model,
+      regime:o.regime,
+      reference_price:o.price,
+      decision_event_id:decision?.client_event_id||null,
+      kronos_confirmed:!!o.kronosConfirmed,
+      kronos_direction:o.kronosDirection||null,
+      kronos_confidence:Number.isFinite(Number(o.kronosConfidence))?Number(o.kronosConfidence):null,
+      demo_stake_observed:160
+    }
   });
   if(cmd?.error){
     await markDecisionExecution(decision?.id,"EXECUTION_FAILED",cmd.error.message||String(cmd.error),null);
