@@ -242,13 +242,39 @@ async function reconcileDemoTrade(
 
   const pnl = Number((currentBalance - beforeBalance).toFixed(4));
   const tolerance = 0.005;
+
+  // Hezilex deducts the stake immediately and can credit a winning payout
+  // a few seconds after the visual 5m expiry. A negative balance delta at the
+  // first grace checkpoint is therefore not sufficient evidence of a LOSS.
+  // WIN/DRAW may settle after the normal grace; a LOSS requires a longer
+  // confirmation window so delayed payouts cannot poison learning data.
+  const lossConfirmationMs = 60000;
+  if (pnl < -tolerance && nowMs < expiresMs + lossConfirmationMs) {
+    return {
+      settled: false,
+      result: null,
+      trade: {
+        commandId,
+        symbol,
+        direction,
+        openedAt,
+        expiresAt,
+        beforeBalance,
+        afterBalance: currentBalance,
+        pendingLossConfirmation: true,
+        lossConfirmAfter: new Date(expiresMs + lossConfirmationMs).toISOString()
+      }
+    };
+  }
+
   const result = pnl > tolerance ? "WIN" : pnl < -tolerance ? "LOSS" : "DRAW";
   const settledAt = now.toISOString();
   const finalMetadata = {
     ...baseMetadata,
     status: "SETTLED",
     display_result: result,
-    settlement_grace_seconds: settlementGraceMs / 1000
+    settlement_grace_seconds: settlementGraceMs / 1000,
+    loss_confirmation_seconds: lossConfirmationMs / 1000
   };
 
   const { error: settleError } = await supabase
