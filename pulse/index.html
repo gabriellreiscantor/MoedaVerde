@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050907">
+<title>MoedaVerde Pulse</title>
+<link rel="icon" type="image/png" sizes="32x32" href="../web/assets/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="./dashboard.css?v=20261008-1843">
+</head>
+<body>
+<div id="authGate" class="auth-gate hidden">
+  <form id="loginForm" class="login-card">
+    <img src="../web/assets/icons/moedaverde-mark.svg?v=20261006-0102" alt="MoedaVerde">
+    <div class="eyebrow">MOEDAVERDE PULSE</div>
+    <h1>Entrar no Pulse</h1>
+    <p>Use a mesma conta do MoedaVerde Quant.</p>
+    <input id="email" type="email" placeholder="E-mail" autocomplete="email" required>
+    <input id="password" type="password" placeholder="Senha" autocomplete="current-password" required>
+    <button class="primary" type="submit">Entrar</button>
+    <div id="loginMsg" class="login-msg"></div>
+    <a href="../web/">← Voltar ao Quant</a>
+  </form>
+</div>
+
+<div id="pulseApp" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand">
+      <img src="../web/assets/icons/moedaverde-mark.svg?v=20261006-0102" alt="">
+      <div><b>MoedaVerde</b><small>Pulse Execution Lab</small></div>
+    </div>
+    <div class="product-switch">
+      <a href="../web/">QUANT</a>
+      <a class="active" href="./">PULSE</a>
+    </div>
+    <nav>
+      <button class="nav active" data-target="overview">⌂ <span>Visão geral</span></button>
+      <button class="nav" data-target="wallets">◈ <span>Big players</span></button>
+      <button class="nav" data-target="feed">≋ <span>Live feed</span></button>
+      <button class="nav" data-target="latency">⚡ <span>Latência</span></button>
+    </nav>
+    <div class="mode-card">
+      <span>● SHADOW ONLY</span>
+      <b>Nenhuma ordem real</b>
+      <small>O Pulse está separado do Quant e nesta fase só mede fluxo, decisão e latência.</small>
+    </div>
+    <div class="user-box"><span id="userEmail"></span><button id="logoutBtn">Sair</button></div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">SOLANA · COPY-FLOW SCALPING</div>
+        <h1>Pulse</h1>
+        <p>Big player compra. Pulse detecta. Decide em memória. Mede tudo.</p>
+      </div>
+      <div class="top-pills">
+        <span id="streamPill" class="pill idle"><i></i>SEM EVENTOS</span>
+        <span class="pill shadow"><i></i>SHADOW</span>
+      </div>
+    </header>
+
+    <section id="overview" class="section">
+      <div class="metrics">
+        <article><span>Feed Pulse</span><strong id="feedStatus">—</strong><small id="feedMeta">aguardando dados</small></article>
+        <article><span>Sinais hoje</span><strong id="signalsToday">0</strong><small><b id="passToday">0 PASS</b> · <span id="skipToday">0 SKIP</span></small></article>
+        <article><span>Decisão p50</span><strong id="latencyP50">—</strong><small id="latencyP95Mini">p95 —</small></article>
+        <article><span>Wallets ativas</span><strong id="walletCount">0</strong><small id="walletBreakdown">A 0 · B 0 · C 0</small></article>
+      </div>
+
+      <div class="grid-two">
+        <article class="card">
+          <div class="card-head">
+            <div><span class="kicker">LIVE BIG PLAYER FEED</span><h2>Eventos recentes</h2></div>
+            <button id="refreshBtn" class="ghost">Atualizar</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Hora</th><th>Wallet</th><th>Mint</th><th>Decisão</th><th>Latência</th></tr></thead>
+              <tbody id="feedRows"><tr><td colspan="5" class="empty">Ainda sem eventos do Pulse.</td></tr></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card">
+          <span class="kicker">HOT PATH</span>
+          <h2>Fluxo operacional</h2>
+          <div class="flow">
+            <div><b>01</b><span>Evento recebido</span></div>
+            <div><b>02</b><span>Dedupe + wallet em RAM</span></div>
+            <div><b>03</b><span>PASS / SKIP</span></div>
+            <div class="future"><b>04</b><span>Shadow entry · próxima fase</span></div>
+          </div>
+          <div class="core-stats">
+            <div><span>Último evento</span><b id="lastEventAt">—</b></div>
+            <div><span>Última decisão</span><b id="lastDecisionAt">—</b></div>
+            <div><span>Modo</span><b>SHADOW</b></div>
+            <div><span>Execução real</span><b>DESLIGADA</b></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="wallets" class="section">
+      <div class="section-head"><div><span class="kicker">BIG PLAYERS</span><h2>Wallet Registry</h2><p>Lista completamente separada das configurações do Quant.</p></div></div>
+      <article class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Big player</th><th>Wallet</th><th>Categoria</th><th>Atraso máximo</th><th>Status</th></tr></thead>
+            <tbody id="walletRows"><tr><td colspan="5" class="empty">Nenhuma wallet cadastrada.</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="feed" class="section">
+      <div class="section-head"><div><span class="kicker">EVENTOS</span><h2>Stream auditável</h2><p>Este painel lê o cold path; ele nunca participa da decisão.</p></div></div>
+      <article class="card">
+        <div class="table-wrap tall">
+          <table>
+            <thead><tr><th>Recebido</th><th>Side</th><th>Wallet</th><th>Mint</th><th>Pool</th><th>Source→Rx</th><th>Resultado</th></tr></thead>
+            <tbody id="auditRows"><tr><td colspan="7" class="empty">Aguardando eventos.</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="latency" class="section">
+      <div class="section-head"><div><span class="kicker">SPEED</span><h2>Latência real</h2><p>Sem número estimado: somente medições gravadas pelo Pulse.</p></div></div>
+      <div class="latency-grid">
+        <article class="card latency-hero"><span>received → decision · p50</span><strong id="latP50Big">—</strong><small>mediana</small></article>
+        <article class="card latency-hero"><span>received → decision · p95</span><strong id="latP95Big">—</strong><small>cauda</small></article>
+        <article class="card latency-hero"><span>engine only · p50</span><strong id="engineP50">—</strong><small>motor de decisão</small></article>
+        <article class="card latency-hero"><span>máximo recente</span><strong id="latMax">—</strong><small>últimas 250 decisões</small></article>
+      </div>
+      <article class="card note-card"><b>Fase atual</b><p>Listener, dedupe, PASS/SKIP e medição. P/L não aparece ainda porque não existe entrada/saída shadow realista implementada.</p></article>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="./dashboard.js?v=20261008-1843"></script>
+</body>
+</html>
