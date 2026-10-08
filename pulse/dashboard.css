@@ -8,3 +8,6 @@ main{padding:27px 30px 70px;min-width:0;max-width:1660px;width:100%;margin:0 aut
 @media(max-width:1000px){.app{grid-template-columns:82px minmax(0,1fr)}.brand div,.nav span,.mode-card b,.mode-card small,.user-box span{display:none}.brand{justify-content:center}.product-switch{grid-template-columns:1fr}.metrics,.latency-grid{grid-template-columns:1fr 1fr}.grid-two{grid-template-columns:1fr}}
 @media(max-width:650px){.app{display:block}.sidebar{position:relative;height:auto;display:grid;grid-template-columns:auto 1fr}.brand{justify-content:flex-start}.product-switch{grid-template-columns:1fr 1fr}.mode-card,.user-box{display:none}nav{grid-column:1/-1;grid-template-columns:repeat(4,1fr)}.nav{justify-content:center}.nav span{display:none}main{padding:20px 14px 50px}.topbar{align-items:flex-start;flex-direction:column}.metrics,.latency-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:420px){.metrics,.latency-grid{grid-template-columns:1fr}}
+.api-test-btn{border:1px solid rgba(88,239,145,.2);background:rgba(88,239,145,.07);color:#8cf4ae;border-radius:999px;padding:7px 11px;font-size:9px;letter-spacing:.08em;font-weight:800;cursor:pointer}
+.api-test-btn:hover{background:rgba(88,239,145,.12)}
+.api-test-btn:disabled{opacity:.55;cursor:wait}
