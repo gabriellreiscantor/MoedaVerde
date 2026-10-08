@@ -29,6 +29,7 @@ function bind(){
   });
   el("logoutBtn").onclick=function(){sb.auth.signOut();};
   el("refreshBtn").onclick=function(){refresh(true);};
+  el("testApiBtn").onclick=testPumpPortalApi;
   document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
     document.querySelectorAll(".nav").forEach(function(x){x.classList.toggle("active",x===btn);});
     var target=document.getElementById(btn.dataset.target); if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
@@ -86,3 +87,26 @@ function renderWallets(){
   el("walletRows").innerHTML=html||"<tr><td colspan='5' class='empty'>Nenhuma wallet cadastrada.</td></tr>";
 }
 boot().catch(function(e){console.error(e);showAuth();});
+
+async function testPumpPortalApi(){
+  var btn=el("testApiBtn"),pill=el("apiPill");
+  btn.disabled=true; btn.textContent="TESTANDO…";
+  pill.className="pill idle"; pill.innerHTML="<i></i>CONECTANDO";
+  try{
+    var r=await sb.functions.invoke("pulse-test-connection",{body:{}});
+    if(r.error) throw r.error;
+    var data=r.data||{};
+    if(data.ok){
+      pill.className="pill ok";
+      pill.innerHTML="<i></i>API CONECTADA · "+fmtMs(data.elapsed_ms);
+    }else{
+      throw new Error(data.error||"Falha na conexão");
+    }
+  }catch(e){
+    console.error("pulse api test",e);
+    pill.className="pill";
+    pill.innerHTML="<i></i>API COM ERRO";
+  }finally{
+    btn.disabled=false; btn.textContent="TESTAR API";
+  }
+}
