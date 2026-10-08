@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261008-0328";
+const APP_BUILD="20261008-0340";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -161,7 +161,8 @@ async function bootstrap(){
   render();
   ensureProfile().catch(()=>{});
   await refresh(false);
-  loadLearningSummary(false).catch(e=>console.warn("learning summary boot",e));
+  await loadLearningSummary(true).catch(e=>console.warn("learning summary boot",e));
+  render();
   startAutoRefresh();
   if(localStorage.getItem("mv_running")===null)localStorage.setItem("mv_running","1");
   if(localStorage.getItem("mv_running")==="1")startCentral(false);
@@ -217,12 +218,18 @@ async function refresh(force=false){
       .order("created_at",{ascending:false}).limit(force?100:50)
   ]);
 
-  S.models=mods.data||[];
-  S.predictions=preds.data||[];
-  S.outcomes=outs.data||[];
-  S.trades=trades.data||[];
-  S.calibrations=cals.data||[];
-  S.decisions=decisions.data||[];
+  const batches=[
+    ["models",mods],["predictions",preds],["outcomes",outs],
+    ["trades",trades],["calibrations",cals],["decisions",decisions]
+  ];
+  for(const [key,res] of batches){
+    if(res?.error){
+      console.warn("refresh "+key,res.error);
+      recordClientError("refresh_"+key,res.error?.message||String(res.error));
+      continue;
+    }
+    if(Array.isArray(res?.data))S[key]=res.data;
+  }
   render();
 }
 function startAutoRefresh(){
@@ -361,8 +368,13 @@ function render(){
   $("bridgeState").textContent=online?(clientLabel==="AGENT"?"Agent conectado":"Extensão conectada"):"Offline";$("demoState").textContent=st?.is_demo?"DEMO ✓":"DEMO ?";$("currentSymbol").textContent=st?.current_symbol||"—";$("expiry").textContent=st?.expiry_minutes?st.expiry_minutes+" min":"5 min";
   $("balance").textContent=money(st?.balance);$("balanceMeta").textContent=online?(clientLabel==="AGENT"?"sincronizado pelo Agent":"sincronizado pela extensão"):"aguardando ponte local";
   renderPerformance();
-  if($("resolved"))$("resolved").textContent=S.outcomes.length;
-  if($("pending"))$("pending").textContent=Math.max(0,S.predictions.length-S.outcomes.length)+" pend.";
+  const resolvedTotal=Number(S.learningSummary?.resolved);
+  const resolvedVisible=Number.isFinite(resolvedTotal)?resolvedTotal:S.outcomes.length;
+  if($("resolved"))$("resolved").textContent=resolvedVisible;
+  if($("pending")){
+    const visiblePending=Math.max(0,S.predictions.length-S.outcomes.length);
+    $("pending").textContent=visiblePending+" pend.";
+  }
   const active=document.querySelector(".page.active")?.id?.replace("page-","")||"dashboard";
   renderPage(active);
   renderControlState();
@@ -1595,6 +1607,8 @@ async function loadLearningSummary(force=false){
   }finally{
     S.learningLoading=false;
     renderModels();
+    const resolvedTotal=Number(S.learningSummary?.resolved);
+    if($("resolved")&&Number.isFinite(resolvedTotal))$("resolved").textContent=resolvedTotal;
   }
 }
 function learningStateHealth(summary=S.learningSummary){
