@@ -51,10 +51,6 @@ export function loadConfig(argv = process.argv.slice(2)) {
   if (!mock && !apiKey) {
     throw new Error("PUMPPORTAL_API_KEY ausente; use --mock para teste offline");
   }
-  if (!mock && wallets.filter((w) => w.enabled).length === 0) {
-    throw new Error("nenhuma wallet habilitada em PULSE_WALLETS_JSON");
-  }
-
   return Object.freeze({
     mock,
     mode,
