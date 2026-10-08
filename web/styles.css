@@ -810,11 +810,11 @@ label{display:grid;gap:6px;color:#9badA2;font-size:11px}.form-card form{margin-t
 .model-result.win{color:var(--green);background:rgba(88,239,145,.09);border:1px solid rgba(88,239,145,.18)}
 .model-result.loss{color:var(--red);background:rgba(255,110,126,.09);border:1px solid rgba(255,110,126,.18)}
 .model-result.pending{color:var(--amber);background:rgba(234,203,114,.07);border:1px solid rgba(234,203,114,.14)}
-.model-window-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 10px}
-.model-window-card{display:grid;grid-template-columns:minmax(115px,1.2fr) repeat(3,minmax(78px,.75fr));align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.014);min-width:0}
+.model-window-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:0 0 10px}
+.model-window-card{display:grid;grid-template-columns:minmax(72px,1.15fr) repeat(3,minmax(42px,.62fr));align-items:center;gap:4px;padding:7px 8px;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.014);min-width:0;overflow:hidden}
 .model-window-card.champion{border-color:rgba(88,239,145,.2);background:rgba(88,239,145,.025)}
-.model-window-name{min-width:0}.model-window-name b{display:block;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.model-window-name small{display:block;color:var(--muted);font-size:8px;text-transform:uppercase;letter-spacing:.06em;margin-top:2px}
-.model-window-period{padding-left:8px;border-left:1px solid var(--line);min-width:0}.model-window-period span{display:block;color:var(--muted);font-size:8px;text-transform:uppercase;letter-spacing:.07em}.model-window-period b{display:block;font-size:9px;margin-top:2px;white-space:nowrap}.model-window-period i{font-style:normal;font-weight:800}
+.model-window-name{min-width:0;padding-right:3px}.model-window-name b{display:block;font-size:9px;line-height:1.15;white-space:normal;overflow-wrap:anywhere}.model-window-name small{display:block;color:var(--muted);font-size:7px;line-height:1.1;text-transform:uppercase;letter-spacing:.04em;margin-top:3px}
+.model-window-period{padding-left:5px;border-left:1px solid var(--line);min-width:0}.model-window-period span{display:block;color:var(--muted);font-size:7px;line-height:1;text-transform:uppercase;letter-spacing:.05em}.model-window-period b{display:block;font-size:8px;line-height:1.1;margin-top:3px;white-space:nowrap}.model-window-period i{font-style:normal;font-weight:800}
 .model-tape{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
 .model-tape-head,.model-tape-row{display:grid;grid-template-columns:72px minmax(150px,1.4fr) 80px 105px 90px minmax(150px,1.4fr) 105px;align-items:center;gap:12px;min-width:880px;padding:10px 12px}
 .model-tape-head{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.08em;background:rgba(255,255,255,.018);border-bottom:1px solid var(--line)}
@@ -822,8 +822,8 @@ label{display:grid;gap:6px;color:#9badA2;font-size:11px}.form-card form{margin-t
 .model-tape-row.champion{background:linear-gradient(90deg,rgba(88,239,145,.035),transparent 55%)}
 .tape-time{color:var(--muted);font-variant-numeric:tabular-nums}.tape-model b{display:block}.tape-model small{display:block;color:var(--muted);font-size:9px;text-transform:uppercase}
 .buy{color:var(--green)!important}.sell{color:var(--red)!important}
-@media(max-width:1250px){.model-intent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.model-window-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:720px){.model-intent-grid{grid-template-columns:1fr}.model-intent-metrics{grid-template-columns:1fr 1fr}.model-window-strip{grid-template-columns:1fr}.model-window-card{grid-template-columns:minmax(110px,1.25fr) repeat(3,minmax(66px,.75fr));gap:6px}}
+@media(max-width:1250px){.model-intent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.model-window-strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:720px){.model-intent-grid{grid-template-columns:1fr}.model-intent-metrics{grid-template-columns:1fr 1fr}.model-window-strip{grid-template-columns:1fr}.model-window-card{grid-template-columns:minmax(84px,1.2fr) repeat(3,minmax(52px,.7fr));gap:5px}}
 
 
 /* MOBILE HARDENING · 20261006-1910 */
