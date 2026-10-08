@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261008-0435";
+const APP_BUILD="20261008-0445";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1404,7 +1404,7 @@ function currentSymbolValue(){
 function latestPredictionFor(modelKey,symbol=currentSymbolValue()){
   const base=modelBaseKey(modelKey);
   return S.predictions.find(p=>
-    (!symbol||compact(p.symbol)===compact(symbol))&&modelBaseKey(p.model_key)===base
+    (!symbol||symbolMatchesPlatform(p.symbol,symbol))&&modelBaseKey(p.model_key)===base
   )||null;
 }
 function outcomeForPrediction(pred){
@@ -1417,7 +1417,7 @@ function decisionForPrediction(pred,modelKey){
   const ts=new Date(pred.predicted_at).getTime();
   return S.decisions.find(d=>{
     const dt=new Date(d.created_at).getTime();
-    return compact(d.symbol)===compact(pred.symbol)
+    return symbolMatchesPlatform(d.symbol,pred.symbol)
       &&modelBaseKey(d.model_key)===base
       &&Number.isFinite(ts)&&Number.isFinite(dt)&&Math.abs(dt-ts)<=120000;
   })||null;
@@ -1537,7 +1537,7 @@ function renderModelWarRoom(){
   }
 
   const predictions=S.predictions
-    .filter(p=>!symbol||compact(p.symbol)===compact(symbol))
+    .filter(p=>!symbol||symbolMatchesPlatform(p.symbol,symbol))
     .slice()
     .sort((a,b)=>new Date(b.predicted_at)-new Date(a.predicted_at))
     .slice(0,25);
@@ -1787,12 +1787,12 @@ async function drawChart(force=false,healthOnly=false){
   if(!symbol)return;
 
   if(hf?.symbol&&$("chartSymbol")){
-    const opt=[...$("chartSymbol").options].find(o=>compact(o.value)===compact(hf.symbol));
+    const opt=[...$("chartSymbol").options].find(o=>symbolMatchesPlatform(o.value,hf.symbol));
     if(opt)$("chartSymbol").value=opt.value;
   }
 
   let raw=null,observedAt=null,source="SNAPSHOT SUPABASE",currentPrice=null,direct=false,fetchedAt=null,errorText="";
-  if(hf&&compact(hf.symbol)===compact(symbol)&&hf.candles.length){
+  if(hf&&symbolMatchesPlatform(hf.symbol,symbol)&&hf.candles.length){
     raw=hf.candles.slice(-120);
     observedAt=hf.observedAt;
     source="HEZILEX · LOCAL";
