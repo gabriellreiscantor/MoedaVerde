@@ -1,0 +1,88 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
+import { CONFIG } from "../web/config.js";
+
+const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+const el = function(id){ return document.getElementById(id); };
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[]};
+
+function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
+function short(v,n){ n=n||6; var s=String(v||""); return s.length>n*2+1 ? s.slice(0,n)+"…"+s.slice(-n) : s; }
+function fmtMs(v){ var n=Number(v); if(!Number.isFinite(n))return "—"; return n<1?n.toFixed(3)+" ms":n<100?n.toFixed(2)+" ms":Math.round(n)+" ms"; }
+function fmtTime(v){ if(!v)return "—"; var d=new Date(v); return Number.isNaN(d.getTime())?"—":d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"}); }
+function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
+function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
+function showAuth(){ if(state.timer)clearInterval(state.timer); el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
+function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
+
+async function boot(){
+  bind();
+  var r=await sb.auth.getSession();
+  if(r.error||!r.data||!r.data.session){showAuth();return;}
+  state.session=r.data.session; showApp(); await refresh(); state.timer=setInterval(refresh,3000);
+  sb.auth.onAuthStateChange(function(_e,session){ state.session=session; if(session){showApp();refresh();} else showAuth(); });
+}
+function bind(){
+  el("loginForm").addEventListener("submit",async function(e){
+    e.preventDefault(); el("loginMsg").textContent="Entrando…";
+    var r=await sb.auth.signInWithPassword({email:el("email").value.trim(),password:el("password").value});
+    el("loginMsg").textContent=r.error?"E-mail ou senha inválidos.":"";
+  });
+  el("logoutBtn").onclick=function(){sb.auth.signOut();};
+  el("refreshBtn").onclick=function(){refresh(true);};
+  document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
+    document.querySelectorAll(".nav").forEach(function(x){x.classList.toggle("active",x===btn);});
+    var target=document.getElementById(btn.dataset.target); if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
+  };});
+}
+async function refresh(){
+  if(!state.session||state.loading)return; state.loading=true;
+  try{
+    var since=todayIso();
+    var results=await Promise.all([
+      sb.from("pulse_wallets").select("address,alias,category,enabled,max_copy_latency_ms").order("category"),
+      sb.from("pulse_events").select("signature,wallet,mint,side,pool,source_event_ts,received_ts,source_to_received_ms").order("received_ts",{ascending:false}).limit(100),
+      sb.from("pulse_signals").select("signature,wallet,mint,decision,skip_reason,wallet_category,received_to_decision_ms,engine_only_ms,decision_ts").order("decision_ts",{ascending:false}).limit(250),
+      sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since),
+      sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","PASS"),
+      sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","SKIP")
+    ]);
+    if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error;
+    state.wallets=results[0].data||[]; state.events=results[1].data||[]; state.signals=results[2].data||[];
+    render({total:results[3].count||0,pass:results[4].count||0,skip:results[5].count||0});
+  }catch(e){console.error("pulse dashboard",e);}
+  finally{state.loading=false;}
+}
+function render(counts){
+  var active=state.wallets.filter(function(w){return w.enabled&&w.category!=="BLOCKED";});
+  var cats={A:0,B:0,C:0}; state.wallets.forEach(function(w){if(w.enabled&&cats[w.category]!==undefined)cats[w.category]++;});
+  el("walletCount").textContent=active.length; el("walletBreakdown").textContent="A "+cats.A+" · B "+cats.B+" · C "+cats.C;
+  el("signalsToday").textContent=counts.total; el("passToday").textContent=counts.pass+" PASS"; el("skipToday").textContent=counts.skip+" SKIP";
+  var lat=state.signals.map(function(s){return s.received_to_decision_ms;});
+  var eng=state.signals.map(function(s){return s.engine_only_ms;});
+  var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
+  el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
+  renderStatus(); renderFeed(); renderAudit(); renderWallets();
+}
+function renderStatus(){
+  var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
+  if(!latest){el("feedStatus").textContent="SEM DADOS";el("feedMeta").textContent="listener ainda não gravou eventos";pill.className="pill idle";pill.innerHTML="<i></i>SEM EVENTOS";el("lastEventAt").textContent="—";el("lastDecisionAt").textContent=latestDecision?fmtTime(latestDecision.decision_ts):"—";return;}
+  var age=Date.now()-new Date(latest.received_ts).getTime(),recent=Number.isFinite(age)&&age<120000;
+  el("feedStatus").textContent=recent?"RECENTE":"SEM EVENTO RECENTE"; el("feedMeta").textContent=recent?"evento recebido há "+Math.max(0,Math.round(age/1000))+"s":"último evento "+fmtTime(latest.received_ts);
+  pill.className="pill "+(recent?"ok":"idle"); pill.innerHTML="<i></i>"+(recent?"FEED RECENTE":"FEED OCIOSO");
+  el("lastEventAt").textContent=fmtTime(latest.received_ts); el("lastDecisionAt").textContent=latestDecision?fmtTime(latestDecision.decision_ts):"—";
+}
+function renderFeed(){
+  var eventMap=new Map(state.events.map(function(e){return [e.signature,e];}));
+  var html=state.signals.slice(0,16).map(function(s){var e=eventMap.get(s.signature),pass=s.decision==="PASS";return "<tr><td>"+fmtTime(s.decision_ts)+"</td><td class='mono' title='"+esc(s.wallet)+"'>"+esc(short(s.wallet,4))+"</td><td class='mono' title='"+esc(s.mint)+"'>"+esc(short(s.mint,4))+"</td><td class='"+(pass?"decision-pass":"decision-skip")+"'>"+esc(s.decision)+(s.skip_reason?" · "+esc(s.skip_reason):"")+"</td><td>"+fmtMs(s.received_to_decision_ms)+(e&&e.source_to_received_ms!=null?" <span class='muted'>/ src "+fmtMs(e.source_to_received_ms)+"</span>":"")+"</td></tr>";}).join("");
+  el("feedRows").innerHTML=html||"<tr><td colspan='5' class='empty'>Ainda sem eventos do Pulse.</td></tr>";
+}
+function renderAudit(){
+  var sigMap=new Map(state.signals.map(function(s){return [s.signature,s];}));
+  var html=state.events.map(function(e){var s=sigMap.get(e.signature);return "<tr><td>"+fmtTime(e.received_ts)+"</td><td class='"+(e.side==="BUY"?"side-buy":"side-sell")+"'>"+esc(e.side)+"</td><td class='mono' title='"+esc(e.wallet)+"'>"+esc(short(e.wallet,4))+"</td><td class='mono' title='"+esc(e.mint)+"'>"+esc(short(e.mint,4))+"</td><td>"+esc(e.pool||"—")+"</td><td>"+fmtMs(e.source_to_received_ms)+"</td><td class='"+(s&&s.decision==="PASS"?"decision-pass":"decision-skip")+"'>"+(s?esc(s.decision+(s.skip_reason?" · "+s.skip_reason:"")):"—")+"</td></tr>";}).join("");
+  el("auditRows").innerHTML=html||"<tr><td colspan='7' class='empty'>Aguardando eventos.</td></tr>";
+}
+function renderWallets(){
+  var html=state.wallets.map(function(w){return "<tr><td><b>"+esc(w.alias||"Sem nome")+"</b></td><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,7))+"</td><td>"+esc(w.category)+"</td><td>"+Math.round(Number(w.max_copy_latency_ms)||0)+" ms</td><td class='"+(w.enabled?"decision-pass":"muted")+"'>"+(w.enabled?"ATIVA":"PAUSADA")+"</td></tr>";}).join("");
+  el("walletRows").innerHTML=html||"<tr><td colspan='5' class='empty'>Nenhuma wallet cadastrada.</td></tr>";
+}
+boot().catch(function(e){console.error(e);showAuth();});
