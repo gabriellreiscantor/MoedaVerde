@@ -805,6 +805,7 @@ label{display:grid;gap:6px;color:#9badA2;font-size:11px}.form-card form{margin-t
 .model-intent-gate.qualified{border-color:rgba(234,203,114,.25);color:var(--amber)}
 .model-intent-gate.buy{border-color:rgba(88,239,145,.25);color:var(--green)}
 .model-intent-gate.watch{color:#aab7af}
+.model-adaptive-note{margin-top:7px;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.012);font-size:9px;color:var(--muted)}
 .model-intent-foot{display:grid;gap:4px;margin-top:10px;color:var(--muted);font-size:9px}.model-intent-foot b{color:#c8d3cc}
 .model-result{display:inline-flex;align-items:center;border-radius:999px;padding:2px 6px;font-size:9px;font-weight:800;letter-spacing:.04em}
 .model-result.win{color:var(--green);background:rgba(88,239,145,.09);border:1px solid rgba(88,239,145,.18)}
