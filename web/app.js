@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261008-0410";
+const APP_BUILD="20261008-0420";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1487,11 +1487,20 @@ function modelWarRows(){
     return (order[String(a.registry.slot).toLowerCase()]??9)-(order[String(b.registry.slot).toLowerCase()]??9);
   });
 }
-function resultBadge(outcome){
-  if(!outcome)return'<span class="model-result pending">PENDENTE</span>';
-  if(outcome.is_correct===true)return'<span class="model-result win">WIN</span>';
-  if(outcome.is_correct===false)return'<span class="model-result loss">LOSS</span>';
-  return'<span class="model-result pending">DRAW</span>';
+function resultBadge(outcome,pred=null){
+  if(outcome?.is_correct===true)return'<span class="model-result win">WIN</span>';
+  if(outcome?.is_correct===false)return'<span class="model-result loss">LOSS</span>';
+  if(outcome)return'<span class="model-result pending">DRAW</span>';
+  const expiry=pred?.expires_at?new Date(pred.expires_at).getTime():NaN;
+  if(Number.isFinite(expiry)){
+    const ms=expiry-Date.now();
+    if(ms>0){
+      const sec=Math.ceil(ms/1000),min=Math.floor(sec/60),rem=sec%60;
+      return '<span class="model-result pending">PENDENTE · '+min+':'+String(rem).padStart(2,"0")+'</span>';
+    }
+    return '<span class="model-result pending">RESOLVENDO…</span>';
+  }
+  return'<span class="model-result pending">PENDENTE</span>';
 }
 function renderModelWarRoom(){
   const rows=modelWarRows();
@@ -1516,7 +1525,7 @@ function renderModelWarRoom(){
         '<div><span>Confiança bruta</span><b>'+(Number.isFinite(s.raw)?pct(s.raw):"—")+'</b></div>'+
         '<div><span>Margem</span><b>'+(Number.isFinite(s.margin)?Math.round(s.margin):"—")+'</b></div>'+
         '<div><span>Hoje</span><b>'+r.record.wins+'W · '+r.record.losses+'L</b></div>'+
-        '<div><span>Último resultado</span><b>'+resultBadge(s.outcome)+'</b></div>'+
+        '<div><span>Último resultado</span><b>'+resultBadge(s.outcome,p)+'</b></div>'+
       '</div>'+
       '<div class="model-intent-gate '+gateCls+'"><b>'+esc(gate)+'</b><small>corte '+pct(minProb)+' · margem '+minMargin+'</small></div>'+
       '<div class="model-intent-foot"><span>Execução: <b>'+esc(s.execution)+'</b></span><span>Campeonato limpo: <b>'+esc(compText)+'</b></span></div>'+
@@ -1552,7 +1561,7 @@ function renderModelWarRoom(){
       '<span>'+pct(Number((p.calibrated_probability??p.confidence_score)??0))+'</span>'+
       '<span class="'+(st.qualified?"buy":"")+'">'+q+'</span>'+
       '<span>'+esc(exec)+'</span>'+
-      resultBadge(outcome)+
+      resultBadge(outcome,p)+
     '</div>';
   }).join("");
 
