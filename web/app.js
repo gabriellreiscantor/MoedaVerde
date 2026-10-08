@@ -4,9 +4,9 @@ import { fetchCandles, analyze, candleQuality } from "./engine.js?v=20261006-152
 
 const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
-const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
+const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set(),outcomeResolveBusy:false};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261008-0455";
+const APP_BUILD="20261008-0510";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -330,6 +330,7 @@ async function healthRefresh(forceChart=false){
       await drawChart(forceChart||false,true);
     }
     renderLiveState();
+    resolveDuePredictionsFromLiveFeed().catch(e=>console.warn("precise outcome resolver",e));
     ensurePersistentDemoAutoArmed().catch(()=>{});
   }catch(e){console.warn("health refresh",e)}
 }
@@ -1483,6 +1484,18 @@ function competitionStat(base){
     latest_resolved_at:row.latest_resolved_at||null
   };
 }
+function modelWindowStat(base){
+  const key=modelBaseKey(base);
+  const row=(S.learningSummary?.model_windows||[]).find(x=>modelBaseKey(x.model_key)===key);
+  return{
+    todayWins:Number(row?.today_wins||0),
+    todayLosses:Number(row?.today_losses||0),
+    weekWins:Number(row?.week_wins||0),
+    weekLosses:Number(row?.week_losses||0),
+    monthWins:Number(row?.month_wins||0),
+    monthLosses:Number(row?.month_losses||0)
+  };
+}
 function predictionOperationalState(pred,registry){
   if(!pred)return{qualified:false,prob:null,raw:null,margin:null,outcome:null,decision:null,execution:"SEM PREVISÃO"};
   const prob=Number(pred.calibrated_probability??pred.confidence_score);
@@ -1537,6 +1550,19 @@ function renderModelWarRoom(){
   const minProb=Number(S.settings?.min_probability??.62);
   const minMargin=Number(S.settings?.min_margin??12);
   const symbol=currentSymbolValue()||"—";
+  const windowCards=S.models.filter(m=>m.enabled!==false).map(m=>{
+    const w=modelWindowStat(m.model_key);
+    const champ=String(m.slot||"").toLowerCase()==="champion";
+    return '<div class="model-window-card '+(champ?"champion":"")+'">'+
+      '<div class="model-window-name"><b>'+esc(m.name||m.model_key)+'</b><small>'+esc(m.slot||"—")+'</small></div>'+
+      '<div class="model-window-period"><span>Hoje</span><b><i class="buy">'+w.todayWins+'W</i> · <i class="sell">'+w.todayLosses+'L</i></b></div>'+
+      '<div class="model-window-period"><span>7d</span><b><i class="buy">'+w.weekWins+'W</i> · <i class="sell">'+w.weekLosses+'L</i></b></div>'+
+      '<div class="model-window-period"><span>30d</span><b><i class="buy">'+w.monthWins+'W</i> · <i class="sell">'+w.monthLosses+'L</i></b></div>'+
+    '</div>';
+  }).join("");
+  for(const id of ["modelWindowStats","modelWindowStatsFull"]){
+    if($(id))$(id).innerHTML='<div class="model-window-strip">'+windowCards+'</div>';
+  }
   const cards=rows.map(r=>{
     const m=r.registry,p=r.pred,s=r.state,champ=String(m.slot).toLowerCase()==="champion";
     const dir=String(p?.direction||"—").toUpperCase();
@@ -1632,13 +1658,18 @@ async function loadLearningSummary(force=false){
   if(!S.session||S.learningLoading)return;
   if(!force&&S.learningSummary&&Date.now()-S.learningLoadedAt<20000){
     renderModels();
+    renderModelWarRoom();
     return;
   }
   S.learningLoading=true;
   try{
-    const {data,error}=await withTimeout(sb.rpc("mv_get_learning_summary"),10000,"Resumo de aprendizado");
-    if(error)throw error;
-    S.learningSummary=data||null;
+    const [summaryRes,windowsRes]=await withTimeout(Promise.all([
+      sb.rpc("mv_get_learning_summary"),
+      sb.rpc("mv_get_model_window_stats")
+    ]),10000,"Resumo de aprendizado");
+    if(summaryRes.error)throw summaryRes.error;
+    if(windowsRes.error)throw windowsRes.error;
+    S.learningSummary={...(summaryRes.data||{}),model_windows:Array.isArray(windowsRes.data)?windowsRes.data:[]};
     S.learningLoadedAt=Date.now();
     S.learningError=null;
   }catch(e){
@@ -1647,6 +1678,7 @@ async function loadLearningSummary(force=false){
   }finally{
     S.learningLoading=false;
     renderModels();
+    renderModelWarRoom();
     const resolvedTotal=Number(S.learningSummary?.resolved);
     if($("resolved")&&Number.isFinite(resolvedTotal))$("resolved").textContent=resolvedTotal;
   }
@@ -2499,12 +2531,108 @@ async function runKronosModel(a,persisted){
   }
 }
 
+async function recordPredictionOutcome(pred,price,observedAt){
+  const n=Number(price),at=new Date(observedAt);
+  if(!pred?.client_event_id||!Number.isFinite(n)||n<=0||!Number.isFinite(at.getTime()))return null;
+  const {data,error}=await sb.rpc("mv_upsert_prediction_outcome",{
+    p_prediction_client_event_id:pred.client_event_id,
+    p_outcome_price:n,
+    p_observed_at:at.toISOString()
+  });
+  if(error)throw error;
+  if(data?.prediction_client_event_id){
+    const i=S.outcomes.findIndex(x=>x.prediction_client_event_id===data.prediction_client_event_id);
+    if(i>=0)S.outcomes[i]=data;
+    else S.outcomes.unshift(data);
+    S.outcomes=S.outcomes.slice(0,350);
+  }
+  return data||null;
+}
+async function resolveDuePredictionsFromLiveFeed(){
+  if(S.outcomeResolveBusy||!S.session||!S.installation||document.hidden)return;
+  const now=Date.now();
+  const due=(S.predictions||[]).filter(p=>{
+    const exp=new Date(p.expires_at).getTime();
+    return Number.isFinite(exp)
+      &&exp<=now
+      &&now-exp<=20000
+      &&!outcomeForPrediction(p)
+      &&Number.isFinite(Number(p.entry_price));
+  });
+  if(!due.length)return;
+  S.outcomeResolveBusy=true;
+  let changed=false;
+  try{
+    for(const p of due){
+      const exp=new Date(p.expires_at).getTime();
+      const hf=hezilexMarketFeed(p.symbol);
+      const observed=Number(hf?.observedAt);
+      const price=Number(hf?.price);
+      if(!Number.isFinite(observed)||!Number.isFinite(price))continue;
+      const delta=observed-exp;
+      if(delta<0||delta>12000)continue;
+      try{
+        const row=await recordPredictionOutcome(p,price,observed);
+        if(row)changed=true;
+      }catch(e){
+        console.warn("live outcome resolution",p.symbol,p.model_key,e);
+      }
+    }
+  }finally{
+    S.outcomeResolveBusy=false;
+  }
+  if(changed){
+    renderModelWarRoom();
+    loadLearningSummary(true).catch(()=>{});
+  }
+}
 async function resolveExpired(a){
   const now=new Date(),min=new Date(now.getTime()-12*60000).toISOString();
-  const {data:preds}=await sb.from("lab_predictions").select("*").eq("symbol",a.symbol).lte("expires_at",now.toISOString()).gte("expires_at",min).order("expires_at",{ascending:false}).limit(20);
-  if(!preds?.length)return;const ids=preds.map(x=>x.client_event_id),{data:done}=await sb.from("lab_prediction_outcomes").select("prediction_client_event_id").in("prediction_client_event_id",ids);const seen=new Set((done||[]).map(x=>x.prediction_client_event_id));
-  const out=preds.filter(p=>!seen.has(p.client_event_id)&&Number.isFinite(Number(p.entry_price))).map(p=>{const entry=Number(p.entry_price),od=a.price>entry?"BUY":a.price<entry?"SELL":"FLAT";return{client_event_id:crypto.randomUUID(),install_id:p.install_id,prediction_client_event_id:p.client_event_id,symbol:p.symbol,model_key:p.model_key,predicted_direction:p.direction,outcome_direction:od,entry_price:entry,outcome_price:a.price,is_correct:od!=="FLAT"&&od===p.direction,resolved_at:now.toISOString()}});
-  if(out.length)await sb.from("lab_prediction_outcomes").insert(out);
+  const {data:preds,error:predError}=await sb.from("lab_predictions")
+    .select("*")
+    .eq("symbol",a.symbol)
+    .lte("expires_at",now.toISOString())
+    .gte("expires_at",min)
+    .order("expires_at",{ascending:false})
+    .limit(20);
+  if(predError)throw predError;
+  if(!preds?.length)return;
+
+  const ids=preds.map(x=>x.client_event_id);
+  const {data:done,error:doneError}=await sb.from("lab_prediction_outcomes")
+    .select("prediction_client_event_id")
+    .in("prediction_client_event_id",ids);
+  if(doneError)throw doneError;
+  const seen=new Set((done||[]).map(x=>x.prediction_client_event_id));
+  const unresolved=preds.filter(p=>!seen.has(p.client_event_id)&&Number.isFinite(Number(p.entry_price)));
+  if(!unresolved.length)return;
+
+  const expiries=unresolved.map(p=>new Date(p.expires_at).getTime()).filter(Number.isFinite);
+  if(!expiries.length)return;
+  const from=new Date(Math.min(...expiries)).toISOString();
+  const to=new Date(Math.max(...expiries)+120000).toISOString();
+  const {data:snaps,error:snapError}=await sb.from("lab_market_snapshots")
+    .select("symbol,observed_at,current_price")
+    .eq("symbol",a.symbol)
+    .gte("observed_at",from)
+    .lte("observed_at",to)
+    .order("observed_at",{ascending:true})
+    .limit(240);
+  if(snapError)throw snapError;
+
+  for(const p of unresolved){
+    const exp=new Date(p.expires_at).getTime();
+    const snap=(snaps||[]).find(x=>{
+      const t=new Date(x.observed_at).getTime();
+      return Number.isFinite(t)&&t>=exp&&t-exp<=120000&&Number.isFinite(Number(x.current_price));
+    });
+    if(!snap)continue;
+    try{
+      await recordPredictionOutcome(p,Number(snap.current_price),snap.observed_at);
+    }catch(e){
+      console.warn("snapshot outcome resolution",p.symbol,p.model_key,e);
+    }
+  }
 }
 function rank(analyses){
   return expertPreRank(analyses);
@@ -3017,7 +3145,9 @@ function renderControlState(){
     const km=kronosModel();
     $("simpleKronosState").textContent=kronosModelReady(km)
       ?"CONECTADO · "+String(km.slot||"shadow").toUpperCase()
-      :"AGUARDANDO";
+      :km
+        ?"OFFLINE · ENDPOINT"
+        :"NÃO CONFIGURADO";
   }
   if($("simpleFeedState")){
     const fs=S.feedState||{kind:"unknown",message:"Aguardando"};
@@ -3042,13 +3172,15 @@ function renderControlState(){
   if($("analysisKronos")){
     const confirmed=!!ranked?.kronosConfirmed;
     const kdir=ranked?.kronosDirection||null;
-    $("analysisKronos").textContent=confirmed
-      ?"CONCORDA · "+kdir
-      :kdir
-        ?"DISCORDA · "+kdir
-        :ranked?.provenRoute
-          ?"AGUARDANDO"
-          :"NÃO CONSULTADO";
+    $("analysisKronos").textContent=!kronosModelReady()
+      ?"INDISPONÍVEL"
+      :confirmed
+        ?"CONCORDA · "+kdir
+        :kdir
+          ?"DISCORDA · "+kdir
+          :ranked?.provenRoute
+            ?"AGUARDANDO INFERÊNCIA"
+            :"NÃO CONSULTADO";
     $("analysisKronos").className=confirmed?"buy":kdir?"sell":"";
   }
   if($("analysisAction")){
