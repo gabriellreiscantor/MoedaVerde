@@ -50,6 +50,12 @@ jobs:
           modal workspace settings list --json || true
           echo "== environments =="
           modal environment list --json || true
+          echo "== billing summary =="
+          modal billing summary --for "this month" --json || true
+          echo "== billing rates =="
+          modal billing rates --json || true
+          echo "== workspace members =="
+          modal workspace members list --json || true
           echo "== function stats =="
           modal function stats moedaverde-kronos-shadow/web --since 30m --json || true
           echo "== recent function logs =="
@@ -69,7 +75,7 @@ jobs:
           base = info["web_info"]["web_url"].rstrip("/")
           last = None
           health = None
-          for attempt in range(1, 25):
+          for attempt in range(1, 3):
               try:
                   with urllib.request.urlopen(base + "/health", timeout=20) as response:
                       health = json.load(response)
@@ -82,7 +88,7 @@ jobs:
               except Exception as exc:
                   last = repr(exc)
                   print(f"attempt {attempt}: {last}")
-              time.sleep(5)
+              time.sleep(2)
 
           if health is None:
               print("PUBLIC_HEALTH_FAILED:", last)
