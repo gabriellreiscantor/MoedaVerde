@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261008-0340";
+const APP_BUILD="20261008-0355";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1437,7 +1437,8 @@ function blockReasonLabel(reason){
     ROTA_SEM_EVIDENCIA:"rota ainda sem evidência",
     KRONOS_DIVERGE:"Kronos discordou",
     KRONOS_SEM_CONFIRMACAO:"Kronos ainda sem confirmação",
-    KRONOS_INDISPONIVEL:"Kronos indisponível"
+    KRONOS_INDISPONIVEL:"Kronos indisponível",
+    CONFIRMACAO_MANUAL_NECESSARIA:"qualificada; aguardando confirmação manual"
   };
   return String(reason||"").split(",").filter(Boolean).map(x=>map[x]||x.toLowerCase().replaceAll("_"," ")).join(" · ");
 }
@@ -2252,10 +2253,18 @@ async function scan(manual=false){
     const minProb=Number(S.settings?.min_probability??.55);
     const minMargin=Number(S.settings?.min_margin??12);
 
-    // Kronos is the confirmer, not the trigger. Spend inference only on the
-    // strongest proven candidates and stop as soon as one is confirmed.
+    // Local Expert qualification stands on its own. Kronos is an observer:
+    // its agreement/disagreement is recorded for learning, never used to erase
+    // a locally qualified signal.
+    for(const candidate of expertRanking){
+      const routeOk=!!candidate.provenRoute;
+      const probabilityOk=Number(candidate.prob)>=minProb;
+      const marginOk=Number(candidate.margin)>=minMargin;
+      candidate.expertEligible=routeOk&&probabilityOk&&marginOk;
+      candidate.expertReasons=routeOk?[]:["ROTA_SEM_EVIDENCIA"];
+    }
     const confirmCandidates=expertRanking
-      .filter(x=>x.provenRoute&&x.prob>=minProb&&x.margin>=minMargin&&x.analysis?.candles?.length>=40)
+      .filter(x=>x.expertEligible&&x.analysis?.candles?.length>=40)
       .slice(0,3);
 
     let confirmed=null;
@@ -2267,7 +2276,7 @@ async function scan(manual=false){
           "Kronos "+candidate.symbol
         );
         if(!kr){
-          candidate.expertReasons=["KRONOS_SEM_CONFIRMACAO"];
+          candidate.kronosObservation="UNAVAILABLE";
           continue;
         }
         candidate.kronosDirection=kr.direction;
@@ -2275,21 +2284,16 @@ async function scan(manual=false){
         candidate.kronosConfirmed=kr.direction===candidate.direction;
         candidate.modelName="Expert Router · "+candidate.specialist.name+" + Kronos";
         candidate.model=candidate.specialist.key+"+kronos";
+        candidate.kronosObservation=candidate.kronosConfirmed?"AGREES":"DISAGREES";
         if(candidate.kronosConfirmed){
-          candidate.expertEligible=true;
-          candidate.expertReasons=[];
           confirmed=candidate;
-          pushActivity("decision","EDGE CONFIRMADO",candidate.symbol+" · "+candidate.direction+" · MR "+pct(candidate.prob)+" · Kronos concorda","ok");
-          break;
+          pushActivity("decision","Kronos concorda",candidate.symbol+" · "+candidate.direction+" · observação registrada","ok");
         }else{
-          candidate.expertEligible=false;
-          candidate.expertReasons=["KRONOS_DIVERGE"];
-          pushActivity("decision","ABSTAIN",candidate.symbol+" · especialista "+candidate.direction+" · Kronos "+kr.direction,"warn");
+          pushActivity("decision","Kronos discorda",candidate.symbol+" · Expert "+candidate.direction+" · Kronos "+kr.direction+" · sinal local continua qualificado","warn");
         }
       }catch(e){
-        candidate.expertEligible=false;
-        candidate.expertReasons=["KRONOS_INDISPONIVEL"];
-        pushActivity("decision","ABSTAIN · Kronos",candidate.symbol+" · "+String(e?.message||e).slice(0,120),"warn");
+        candidate.kronosObservation="ERROR";
+        pushActivity("decision","Kronos indisponível",candidate.symbol+" · "+String(e?.message||e).slice(0,120)+" · não altera a qualificação local","warn");
       }
     }
 
@@ -2310,7 +2314,7 @@ async function scan(manual=false){
     }
 
     if(S.settings?.operating_enabled){
-      const decisionTarget=confirmed||expertRanking[0]||null;
+      const decisionTarget=expertRanking.find(x=>x.expertEligible)||expertRanking[0]||null;
       if(decisionTarget){
         await processOperatingDecision(decisionTarget);
       }else{
@@ -2499,7 +2503,7 @@ function evaluateOpportunity(o){
   const risk=operatingRiskState(),reasons=[];
   if(!o)reasons.push("SEM_OPORTUNIDADE");
   if(o?.expertMode&&!o.expertEligible){
-    const expertReasons=Array.isArray(o.expertReasons)&&o.expertReasons.length?o.expertReasons:["KRONOS_SEM_CONFIRMACAO"];
+    const expertReasons=Array.isArray(o.expertReasons)&&o.expertReasons.length?o.expertReasons:["ROTA_SEM_EVIDENCIA"];
     reasons.push(...expertReasons);
   }
   if(o&&o.prob<Number(S.settings.min_probability))reasons.push("PROBABILIDADE_BAIXA");
@@ -2542,6 +2546,8 @@ async function persistDecision(o,evaluation,mode){
       kronos_confirmed:!!o.kronosConfirmed,
       kronos_direction:o.kronosDirection||null,
       kronos_confidence:Number.isFinite(Number(o.kronosConfidence))?Number(o.kronosConfidence):null,
+      kronos_observation:o.kronosObservation||null,
+      kronos_gate:false,
       abstain_reasons:o.expertReasons||[]
     }
   };
@@ -2583,6 +2589,11 @@ async function processOperatingDecision(o){
   }
   if(mode==="SIMULATION"){
     pushActivity("decision",evaluation.eligible?"SIMULAÇÃO: eu operaria":"SIMULAÇÃO: não operaria",o.symbol+" · "+o.direction+" · "+pct(o.prob)+" · "+o.model,evaluation.eligible?"ok":"warn");
+    return;
+  }
+  if(mode==="DEMO_AUTO"){
+    await markDecisionExecution(decision?.id,"WOULD_TRADE","CONFIRMACAO_MANUAL_NECESSARIA",null);
+    pushActivity("decision","QUALIFICADA · CONFIRME NA DEMO",o.symbol+" · "+o.direction+" · "+pct(o.prob)+" · Kronos não veta","ok");
     return;
   }
 
