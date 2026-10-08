@@ -1,0 +1,18 @@
+{
+  "name": "moedaverde-pulse",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MoedaVerde Pulse — low-latency shadow listener for Solana big-player copy-flow research",
+  "scripts": {
+    "start": "node src/index.mjs",
+    "mock": "node src/index.mjs --mock",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "8.18.3"
+  }
+}

@@ -1,0 +1,33 @@
+name: Pulse Phase 1
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pulse/**"
+      - ".github/workflows/pulse-phase1.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pulse
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: pulse/package-lock.json
+      - run: npm install
+      - run: npm test
+      - name: Mock smoke
+        env:
+          PULSE_WALLETS_JSON: '[{"address":"AArPXm8JatJiuyEffuC1un2Sc835SULa4uQqDcaGpAjV","alias":"fixture","category":"A","enabled":true,"maxCopyLatencyMs":1500}]'
+          PULSE_HEALTH_INTERVAL_MS: "1000"
+        run: timeout 4s npm run mock || test $? -eq 124
