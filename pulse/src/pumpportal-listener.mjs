@@ -29,8 +29,9 @@ export class PumpPortalListener {
       this.reconnectAttempt = 0;
       this.stats.connected = true;
       const keys = this.config.wallets.filter((w) => w.enabled).map((w) => w.address);
-      ws.send(JSON.stringify({ method: "subscribeAccountTrade", keys }));
+      if (keys.length) ws.send(JSON.stringify({ method: "subscribeAccountTrade", keys }));
       console.log(`[pulse] PumpPortal conectado; ${keys.length} wallet(s) assinada(s)`);
+      if (!keys.length) console.log("[pulse] API conectada. Aguardando wallet para assinar.");
     });
 
     ws.on("message", (data) => {
