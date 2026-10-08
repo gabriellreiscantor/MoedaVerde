@@ -34,7 +34,6 @@ export class MockListener {
         this.onTrade(event, receivedMonoNs);
       }
     }, 1000);
-    this.timer.unref?.();
     console.log("[pulse] MOCK listener ativo");
   }
 
