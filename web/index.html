@@ -13,7 +13,7 @@
 <link rel="modulepreload" href="./config.js">
 <link rel="modulepreload" href="./engine.js">
 <link rel="modulepreload" href="https://esm.sh/@supabase/supabase-js@2.95.0?bundle" crossorigin>
-<link rel="stylesheet" href="./styles.css?v=20261006-1925">
+<link rel="stylesheet" href="./styles.css?v=20261008-0510">
 </head>
 <body>
 <div class="ambient ambient-a"></div>
@@ -308,7 +308,8 @@
       </article>
 
       <article class="card full-card model-tape-card">
-        <div class="card-head"><div><div class="section-kicker">MODEL DECISION TAPE</div><h3>Últimas decisões dos modelos</h3><small>Previsão, qualificação, execução e resultado lado a lado para não misturar opinião com operação.</small></div></div>
+        <div class="card-head"><div><div class="section-kicker">MODEL DECISION TAPE</div><h3>Últimas decisões dos modelos</h3><small>Histórico já resolvido em +5m. Por isso o topo fica naturalmente cerca de 5 minutos atrás do relógio atual.</small></div></div>
+        <div id="modelWindowStats"></div>
         <div id="modelDecisionTape"></div>
       </article>
     </section>
@@ -355,7 +356,8 @@
         <div id="modelLiveBoardFull"></div>
       </article>
       <article class="card full-card model-tape-card">
-        <div class="card-head"><div><div class="section-kicker">AUDIT TRAIL</div><h3>Previsões e resultados recentes</h3><small>WIN/LOSS é resolvido após +5 minutos. Execução DEMO só aparece como SIM quando o Agent confirmou a ordem.</small></div></div>
+        <div class="card-head"><div><div class="section-kicker">AUDIT TRAIL</div><h3>Previsões e resultados recentes</h3><small>Histórico já resolvido em +5m. O horário da última linha fica cerca de 5 minutos atrás porque o resultado precisa fechar primeiro.</small></div></div>
+        <div id="modelWindowStatsFull"></div>
         <div id="modelDecisionTapeFull"></div>
       </article>
       <article class="card full-card learning-symbol-card">
@@ -560,6 +562,6 @@
 
 <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="./app.js?v=20261008-0455"></script>
+<script type="module" src="./app.js?v=20261008-0510"></script>
 </body>
 </html>
