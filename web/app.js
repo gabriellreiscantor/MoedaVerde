@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set()};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261007-1745";
+const APP_BUILD="20261008-0328";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1274,7 +1274,35 @@ function currentBrainDecision(){
   })||null;
   return {ranked,recentDecision,current};
 }
+function displayOpportunityRows(){
+  const live=opportunityRows();
+  if(live.length)return live;
+  const preds=(S.predictions||[]).filter(p=>p?.predicted_at);
+  if(!preds.length)return[];
+  const latestMs=Math.max(...preds.map(p=>new Date(p.predicted_at).getTime()).filter(Number.isFinite));
+  if(!Number.isFinite(latestMs))return[];
+  const batch=preds.filter(p=>Math.abs(new Date(p.predicted_at).getTime()-latestMs)<=5000&&String(p.model_key)!=="kronos_small_v1");
+  const bySymbol=new Map();
+  for(const p of batch){
+    const probRaw=Number.isFinite(Number(p.calibrated_probability))?Number(p.calibrated_probability):Number(p.confidence_score||0);
+    const prob=Math.max(.5,Math.min(.999,probRaw||.5));
+    const row={
+      symbol:p.symbol,
+      direction:String(p.direction||"—").toUpperCase(),
+      prob,
+      margin:Math.round(Math.abs(prob-.5)*200),
+      regime:p.regime||"—",
+      model:p.model_key||"—",
+      displayStale:true,
+      displayAt:p.predicted_at
+    };
+    const prev=bySymbol.get(String(p.symbol));
+    if(!prev||row.prob>prev.prob)bySymbol.set(String(p.symbol),row);
+  }
+  return [...bySymbol.values()].sort((a,b)=>b.prob-a.prob);
+}
 function signalQuality(r){
+  if(r?.displayStale)return {qualified:false,strong:false,label:"ÚLTIMA RODADA"};
   const prob=Number(r.prob||0),margin=Number(r.margin||0);
   const minP=Number(S.settings?.min_probability||.55),minM=Number(S.settings?.min_margin||12);
   const thresholdOk=prob>=minP&&margin>=minM;
@@ -1299,12 +1327,12 @@ function signalCard(r,index=0,compactMode=false){
   '</div>';
 }
 function renderPredictions(){
-  const rows=opportunityRows();
+  const rows=displayOpportunityRows();
 
   if($("topOpps")){
     $("topOpps").innerHTML=rows.length
       ? '<div class="dashboard-signal-list">'+rows.slice(0,5).map((r,i)=>signalCard(r,i,true)).join("")+'</div>'
-      : '<div class="empty">O scanner ainda não gerou oportunidades.</div>';
+      : '<div class="empty">Aquecendo feed do Agent. O ranking volta assim que houver histórico suficiente.</div>';
   }
 
   if($("oppsSummary")){
@@ -1312,8 +1340,9 @@ function renderPredictions(){
     const buys=rows.filter(r=>String(r.direction).toUpperCase()==="BUY").length;
     const sells=rows.filter(r=>String(r.direction).toUpperCase()==="SELL").length;
     const best=rows[0];
+    const staleDisplay=rows.some(r=>r.displayStale);
     $("oppsSummary").innerHTML=
-      '<div><span>Sinais</span><b>'+rows.length+'</b></div>'+
+      '<div><span>'+(staleDisplay?'Última rodada':'Sinais')+'</span><b>'+rows.length+'</b></div>'+
       '<div><span>Qualificados</span><b class="'+(qualified?"buy":"")+'">'+qualified+'</b></div>'+
       '<div><span>BUY / SELL</span><b>'+buys+' / '+sells+'</b></div>'+
       '<div><span>Melhor convicção</span><b>'+(best?pct(best.prob):"—")+'</b></div>';
@@ -1344,7 +1373,7 @@ function renderPredictions(){
   if($("oppsTable")){
     $("oppsTable").innerHTML=rows.length
       ? '<div class="signal-board-list">'+rows.slice(0,24).map((r,i)=>signalCard(r,i,false)).join("")+'</div>'
-      : '<div class="empty">Sem sinais ainda. O próximo scan vai preencher este radar.</div>';
+      : '<div class="empty">Feed aquecendo. Nenhum sinal atual será inventado enquanto faltarem candles.</div>';
   }
 }
 
@@ -2120,12 +2149,25 @@ async function scan(manual=false){
           }
           if(!hf.readyBase){
             const have=hf.closed.length;
-            throw Object.assign(new Error("aquecendo "+have+"/21 candles · Kronos "+have+"/40"),{code:"HEZILEX_WARMUP"});
+            if(api){
+              try{
+                candles=await withTimeout(fetchCandles(api,symbol),12000,"Fallback "+symbol);
+                marketSource="twelvedata_warmup";
+                currentPrice=Number.isFinite(hf.price)?hf.price:Number(candles.at(-1)?.c);
+                fetchedAt=candles.meta?.fetchedAt||Date.now();
+                pushActivity("market",symbol+" aquecendo","Hezilex "+have+"/21 · histórico externo temporário","warn");
+              }catch(fallbackError){
+                throw Object.assign(new Error("aquecendo "+have+"/21 candles · Kronos "+have+"/40"),{code:"HEZILEX_WARMUP",cause:fallbackError});
+              }
+            }else{
+              throw Object.assign(new Error("aquecendo "+have+"/21 candles · Kronos "+have+"/40"),{code:"HEZILEX_WARMUP"});
+            }
+          }else{
+            candles=hf.closed;
+            marketSource="hezilex_dom";
+            currentPrice=Number.isFinite(hf.price)?hf.price:Number(candles.at(-1)?.c);
+            fetchedAt=hf.observedAt||Date.now();
           }
-          candles=hf.closed;
-          marketSource="hezilex_dom";
-          currentPrice=Number.isFinite(hf.price)?hf.price:Number(candles.at(-1)?.c);
-          fetchedAt=hf.observedAt||Date.now();
         }else{
           if(!api)throw Object.assign(new Error("feed multiativo ainda aquecendo"),{code:"HEZILEX_WARMUP"});
           candles=await withTimeout(fetchCandles(api,symbol),12000,"Fallback "+symbol);
