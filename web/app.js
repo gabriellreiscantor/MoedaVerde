@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set(),outcomeResolveBusy:false};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261008-0540";
+const APP_BUILD="20261008-0610";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -202,7 +202,7 @@ async function refresh(force=false){
       .select("model_key,name,family,slot,version,enabled,promoted_at,params")
       .eq("enabled",true).order("slot",{ascending:true}),
     sb.from("lab_predictions")
-      .select("client_event_id,symbol,model_key,direction,confidence_score,buy_score,sell_score,calibrated_probability,regime,predicted_at,expires_at,entry_price")
+      .select("client_event_id,symbol,model_key,direction,confidence_score,buy_score,sell_score,calibrated_probability,regime,reasons,predicted_at,expires_at,entry_price")
       .order("predicted_at",{ascending:false}).limit(force?100:70),
     sb.from("lab_prediction_outcomes")
       .select("prediction_client_event_id,symbol,model_key,predicted_direction,outcome_direction,entry_price,outcome_price,is_correct,resolved_at")
@@ -1503,6 +1503,68 @@ function modelWindowStat(base){
     monthLosses:Number(row?.month_losses||0)
   };
 }
+function adaptiveBuckets(a){
+  const f=a?.features||{};
+  const r=Number(f.rsi14),e9=Number(f.ema9),e21=Number(f.ema21),vol=Number(f.volatility);
+  return{
+    rsi:Number.isFinite(r)?(r<=35?"oversold":r>=65?"overbought":"neutral"):"unknown",
+    ema:Number.isFinite(e9)&&Number.isFinite(e21)?(e9>e21?"bullish":e9<e21?"bearish":"flat"):"unknown",
+    vol:Number.isFinite(vol)?(vol<.001?"low":vol<.003?"normal":"high"):"unknown"
+  };
+}
+function adaptiveContextFor(a,modelKey,direction){
+  const rows=Array.isArray(S.learningSummary?.adaptive_contexts)?S.learningSummary.adaptive_contexts:[];
+  const key=modelBaseKey(modelKey),dir=String(direction||"").toUpperCase(),reg=String(a?.regime||"UNKNOWN");
+  const b=adaptiveBuckets(a);
+  const matches=rows.filter(x=>
+    modelBaseKey(x.model_key)===key
+    &&String(x.direction||"").toUpperCase()===dir
+    &&String(x.regime||"UNKNOWN")===reg
+  );
+  const exact=matches
+    .filter(x=>x.level==="exact"
+      &&symbolMatchesPlatform(x.symbol,a?.symbol)
+      &&String(x.rsi_bucket||"unknown")===b.rsi
+      &&String(x.ema_alignment||"unknown")===b.ema
+      &&String(x.volatility_bucket||"unknown")===b.vol)
+    .sort((x,y)=>Number(y.n||0)-Number(x.n||0))[0];
+  if(exact)return exact;
+  const broad=matches
+    .filter(x=>x.level==="broad"&&symbolMatchesPlatform(x.symbol,a?.symbol))
+    .sort((x,y)=>Number(y.n||0)-Number(x.n||0))[0];
+  if(broad)return broad;
+  return matches
+    .filter(x=>x.level==="regime")
+    .sort((x,y)=>Number(y.n||0)-Number(x.n||0))[0]||null;
+}
+function calibratedModelProbability(a,m){
+  const h=modelStats()[modelBaseKey(m?.key)];
+  const historyWeight=Math.min(.65,(h?.n||0)/150);
+  const empirical=h?.acc??.5;
+  const base=Number(m?.confidence||.5)*(1-historyWeight)+empirical*historyWeight;
+  const ctx=adaptiveContextFor(a,m?.key,m?.direction);
+  const adjustment=ctx?Number(ctx.probability_adjustment||0):0;
+  const prob=Math.max(.05,Math.min(.95,base+(Number.isFinite(adjustment)?adjustment:0)));
+  return{
+    prob,
+    baseProb:base,
+    adjustment:Number.isFinite(adjustment)?adjustment:0,
+    context:ctx,
+    meta:{
+      kind:"adaptive_context",
+      active:!!ctx,
+      level:ctx?.level||null,
+      n:Number(ctx?.n||0),
+      wins:Number(ctx?.wins||0),
+      losses:Number(ctx?.losses||0),
+      win_rate:Number(ctx?.win_rate||0),
+      probability_adjustment:Number.isFinite(adjustment)?adjustment:0,
+      rsi_bucket:adaptiveBuckets(a).rsi,
+      ema_alignment:adaptiveBuckets(a).ema,
+      volatility_bucket:adaptiveBuckets(a).vol
+    }
+  };
+}
 function predictionOperationalState(pred,registry){
   if(!pred)return{qualified:false,prob:null,raw:null,margin:null,outcome:null,decision:null,execution:"SEM PREVISÃO"};
   const prob=Number(pred.calibrated_probability??pred.confidence_score);
@@ -1590,6 +1652,7 @@ function renderModelWarRoom(){
         '<div><span>Hoje</span><b>'+r.record.wins+'W · '+r.record.losses+'L</b></div>'+
         '<div><span>Último resultado fechado</span><b>'+(r.lastResolvedOutcome?resultBadge(r.lastResolvedOutcome,r.lastResolvedPred):'<span class="model-result pending">—</span>')+'</b></div>'+
       '</div>'+
+      (()=>{const rr=Array.isArray(p?.reasons)?p.reasons.find(x=>x?.kind==="adaptive_context"):null;if(!rr?.active)return '<div class="model-adaptive-note">Aprendizado contextual: coletando amostra</div>';const adj=Number(rr.probability_adjustment||0)*100;return '<div class="model-adaptive-note '+(adj>0?"buy":adj<0?"sell":"")+'">Aprendizado contextual: '+(adj>=0?"+":"")+adj.toFixed(1)+' pp · '+esc(rr.level||"contexto")+' · n='+Number(rr.n||0)+'</div>'})()+
       '<div class="model-intent-gate '+gateCls+'"><b>'+esc(gate)+'</b><small>corte '+pct(minProb)+' · margem '+minMargin+'</small></div>'+
       '<div class="model-intent-foot"><span>Execução: <b>'+esc(s.execution)+'</b></span><span>Histórico resolvido: <b>'+esc(compText)+'</b></span></div>'+
     '</div>';
@@ -1670,13 +1733,22 @@ async function loadLearningSummary(force=false){
   }
   S.learningLoading=true;
   try{
-    const [summaryRes,windowsRes]=await withTimeout(Promise.all([
+    const [summaryRes,windowsRes,adaptiveRes,attributionRes]=await withTimeout(Promise.all([
       sb.rpc("mv_get_learning_summary"),
-      sb.rpc("mv_get_model_window_stats")
-    ]),10000,"Resumo de aprendizado");
+      sb.rpc("mv_get_model_window_stats"),
+      sb.rpc("mv_get_adaptive_model_state"),
+      sb.rpc("mv_get_prediction_learning_summary")
+    ]),12000,"Resumo de aprendizado");
     if(summaryRes.error)throw summaryRes.error;
     if(windowsRes.error)throw windowsRes.error;
-    S.learningSummary={...(summaryRes.data||{}),model_windows:Array.isArray(windowsRes.data)?windowsRes.data:[]};
+    if(adaptiveRes.error)throw adaptiveRes.error;
+    if(attributionRes.error)throw attributionRes.error;
+    S.learningSummary={
+      ...(summaryRes.data||{}),
+      model_windows:Array.isArray(windowsRes.data)?windowsRes.data:[],
+      adaptive_contexts:Array.isArray(adaptiveRes.data)?adaptiveRes.data:[],
+      prediction_learning:attributionRes.data||null
+    };
     S.learningLoadedAt=Date.now();
     S.learningError=null;
   }catch(e){
@@ -2149,10 +2221,15 @@ function availableHezilexFeedSymbols(){
 function calibratedSignalFor(a,modelKey){
   const m=a?.models?.find(x=>modelBaseKey(x.key)===modelBaseKey(modelKey));
   if(!m)return null;
-  const h=modelStats()[modelBaseKey(m.key)];
-  const w=Math.min(.65,(h?.n||0)/150);
-  const prob=m.confidence*(1-w)+(h?.acc??.5)*w;
-  return {...m,prob};
+  const learned=calibratedModelProbability(a,m);
+  return {
+    ...m,
+    prob:learned.prob,
+    baseProb:learned.baseProb,
+    adaptiveAdjustment:learned.adjustment,
+    adaptiveContext:learned.context,
+    adaptiveMeta:learned.meta
+  };
 }
 function expertSpecialistFor(a){
   if(!a)return null;
@@ -2446,10 +2523,29 @@ async function persistAnalysis(a){
   const install=S.installation.install_id,now=new Date(),snapId=crypto.randomUUID(),predAt=now.toISOString(),expires=new Date(now.getTime()+300000).toISOString();
   const snap=await sb.from("lab_market_snapshots").insert({client_event_id:snapId,install_id:install,symbol:a.symbol,observed_at:predAt,current_price:Number.isFinite(Number(a.livePrice))?Number(a.livePrice):a.price,market_source:a.marketSource||"hezilex_dom",regime:a.regime,features:a.features,candles:a.candles.slice(-120)});
   if(snap.error)throw snap.error;
-  const stats=modelStats();
   const championRaw=(S.models.find(x=>String(x.slot).toLowerCase()==="champion")||{model_key:"trend_momentum"}).model_key;
   const champion=modelBaseKey(championRaw);
-  const rows=a.models.map(m=>{const key=modelBaseKey(m.key),hist=stats[key],emp=hist?.acc??.5,w=Math.min(.65,(hist?.n||0)/150),prob=m.confidence*(1-w)+emp*w;return{client_event_id:crypto.randomUUID(),install_id:install,snapshot_client_event_id:snapId,symbol:a.symbol,model_key:m.key,model_slot:key===champion?"champion":"challenger",direction:m.direction,confidence_score:m.confidence,buy_score:m.buyScore,sell_score:m.sellScore,calibrated_probability:prob,regime:a.regime,reasons:[],entry_price:a.price,predicted_at:predAt,expires_at:expires}});
+  const rows=a.models.map(m=>{
+    const key=modelBaseKey(m.key),learned=calibratedModelProbability(a,m);
+    return{
+      client_event_id:crypto.randomUUID(),
+      install_id:install,
+      snapshot_client_event_id:snapId,
+      symbol:a.symbol,
+      model_key:m.key,
+      model_slot:key===champion?"champion":"challenger",
+      direction:m.direction,
+      confidence_score:m.confidence,
+      buy_score:m.buyScore,
+      sell_score:m.sellScore,
+      calibrated_probability:learned.prob,
+      regime:a.regime,
+      reasons:[learned.meta],
+      entry_price:a.price,
+      predicted_at:predAt,
+      expires_at:expires
+    };
+  });
   const preds=await sb.from("lab_predictions").insert(rows);
   if(preds.error)throw preds.error;
   return{snapId,predAt,expires};
