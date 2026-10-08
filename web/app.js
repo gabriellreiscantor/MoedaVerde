@@ -6,7 +6,7 @@ const sb=createClient(CONFIG.supabaseUrl,CONFIG.publishableKey);
 const $=id=>document.getElementById(id);
 const S={session:null,settings:null,installation:null,installations:[],status:null,calibrations:[],predictions:[],outcomes:[],trades:[],decisions:[],models:[],ranking:[],rankingAt:0,timer:null,cursor:0,chartCache:new Map(),engineBusy:false,engineBusySince:0,healthTimer:null,fullRefreshTimer:null,uiTimer:null,lastHealthAt:0,lastMarketAt:null,marketAudit:null,feedState:{kind:"unknown",message:"Aguardando primeira análise",retryAt:null},lastScanAt:null,lastScanBatch:[],nextScanAt:null,chartTf:5,activity:[],removeConfirm:null,liveChannel:null,versionTimer:null,operateConfirmUntil:0,authBootUserId:null,authBootPromise:null,lastDecisionNote:null,diagEvents:[],diagCommands:[],diagSyncEvents:[],diagSnapshots:[],diagSynthetic:[],diagCalibration:null,diagRelease:null,diagLoadedAt:0,diagDbRttMs:null,diagError:null,diagLoading:false,diagTimer:null,realtimeStatus:"UNKNOWN",realtimeChangedAt:0,clientErrors:[],learningSummary:null,learningLoadedAt:0,learningLoading:false,learningError:null,kronosShadowBusy:new Set(),outcomeResolveBusy:false};
 const titles={dashboard:["Visão geral","Estado do laboratório em tempo real"],opportunities:["Oportunidades","Previsões recentes para +5 minutos"],models:["Aprendizado","Champion, Challengers e calibração histórica"],journal:["Diário","Operações DEMO sincronizadas"],connection:["Conexão","Vínculo e estado do Agent local"],diagnostics:["Diagnóstico","Saúde ponta a ponta e causa provável de falhas"],settings:["Configurações","Meta, risco e universo do scanner"]};
-const APP_BUILD="20261008-0510";
+const APP_BUILD="20261008-0520";
 
 function recordClientError(type,message){
   const text=String(message||"erro desconhecido").slice(0,500);
@@ -1844,17 +1844,30 @@ function fillChartSymbols(){
 }
 async function drawChart(force=false,healthOnly=false){
   if(!$("page-dashboard")?.classList.contains("active"))return;
-  const hf=hezilexMarketFeed();
-  let symbol=hf?.symbol||$("chartSymbol")?.value;
-  if(!symbol)return;
 
-  if(hf?.symbol&&$("chartSymbol")){
-    const opt=[...$("chartSymbol").options].find(o=>symbolMatchesPlatform(o.value,hf.symbol));
-    if(opt)$("chartSymbol").value=opt.value;
+  // Follow the asset actually open in Hezilex, but always resolve it to the
+  // canonical chart symbol first. The platform can expose a generic BITCOIN /
+  // ETHEREUM watchlist row alongside the real BTC/USD / ETH/USD market feed.
+  // Those generic rows can contain payout values (e.g. 291.20) rather than
+  // market prices, so they must never be preferred for chart candles.
+  const chartEl=$("chartSymbol");
+  const activePlatformSymbol=String(S.status?.current_symbol||S.status?.metadata?.marketFeed?.symbol||"").trim();
+  let requested=chartEl?.value||"";
+  if(chartEl&&activePlatformSymbol){
+    const opt=[...chartEl.options].find(o=>symbolMatchesPlatform(o.value,activePlatformSymbol));
+    if(opt){
+      chartEl.value=opt.value;
+      requested=opt.value;
+    }
   }
+  if(!requested)requested=String(S.settings?.symbols?.[0]||"").trim();
+  if(!requested)return;
+
+  const hf=hezilexMarketFeed(requested);
+  const symbol=requested;
 
   let raw=null,observedAt=null,source="SNAPSHOT SUPABASE",currentPrice=null,direct=false,fetchedAt=null,errorText="";
-  if(hf&&symbolMatchesPlatform(hf.symbol,symbol)&&hf.candles.length){
+  if(hf&&symbolMatchesPlatform(symbol,hf.symbol)&&hf.candles.length){
     raw=hf.candles.slice(-120);
     observedAt=hf.observedAt;
     source="HEZILEX · LOCAL";
