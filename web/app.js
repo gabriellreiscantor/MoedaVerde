@@ -182,7 +182,7 @@ async function refresh(force=false){
   // Critical data first: paint the dashboard without waiting for history tables.
   const [set,ins]=await Promise.all([
     sb.from("mv_settings")
-      .select("daily_target,daily_stop,max_consecutive_losses,max_trades_per_day,min_probability,min_margin,scan_interval_seconds,assets_per_round,symbols,operating_enabled,operating_mode,updated_at")
+      .select("daily_target,daily_stop,max_consecutive_losses,max_trades_per_day,min_probability,min_margin,scan_interval_seconds,assets_per_round,symbols,operating_enabled,operating_mode,risk_session_started_at,updated_at")
       .eq("user_id",uid).maybeSingle(),
     sb.from("mv_installations")
       .select("install_id,label,platform,active,claimed_at,last_seen_at")
