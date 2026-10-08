@@ -74,3 +74,17 @@ A Phase 1 usa PumpPortal porque a API oficial deles expõe `subscribeAccountTrad
 - nenhuma execução real;
 - backend key opcional só por variável de ambiente de servidor;
 - o projeto atual do Quant não é importado nem modificado.
+
+
+## Dashboard separado
+
+O Pulse possui interface própria em `/pulse/`, separada do dashboard Quant.
+
+Ela usa a mesma autenticação Supabase do MoedaVerde, mas consulta apenas o namespace Pulse:
+- `pulse_wallets`
+- `pulse_events`
+- `pulse_signals`
+
+O dashboard mostra status de feed por recência de eventos, sinais PASS/SKIP, wallets monitoradas, auditoria do stream e métricas reais de latência. Ele é cold path e nunca participa da decisão do listener.
+
+O dashboard Quant recebeu um seletor `QUANT | PULSE` para alternar entre os dois ambientes sem misturar estado operacional.
