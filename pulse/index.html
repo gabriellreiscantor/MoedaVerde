@@ -183,6 +183,28 @@
         </div>
         <button id="exitWindowBtn" class="scanner-btn" type="button">RODAR EXIT 30S</button>
       </div>
+      <article class="card" aria-label="Coleta de 30 operações SHADOW">
+        <div class="card-head">
+          <div>
+            <span class="kicker">META DE AMOSTRA · SHADOW ONLY</span>
+            <h2>Coleta supervisionada rumo a 30 trades</h2>
+          </div>
+          <span class="scanner-note tip" data-tip="Só contam trades CLOSED com reservas de saída observadas e pelo menos uma cotação de atraso válida. Os custos ainda são parciais.">AMOSTRA AUDITÁVEL ⓘ</span>
+        </div>
+        <p class="shadow-analysis-note">Inicie um lote de até 6 janelas de 30 segundos. O Pulse observa as compras elegíveis, tenta acompanhar as posições abertas e consulta o banco entre as janelas. Deixe esta aba aberta e visível; pode interromper após a janela em andamento. Não há trades reais nem monitoramento 24/7.</p>
+        <div class="shadow-analysis-kpis">
+          <div><span>Fechados no banco</span><b id="campaignClosed">—</b></div>
+          <div><span>Auditáveis da amostra recente</span><b id="campaignQualified">— / 30</b></div>
+          <div><span>SHADOW ainda abertos</span><b id="campaignOpen">—</b></div>
+          <div><span>Janelas neste lote</span><b id="campaignWindows">0 / 6</b></div>
+        </div>
+        <div class="row" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:12px">
+          <button id="campaignStartBtn" class="scanner-btn" type="button">INICIAR LOTE SHADOW</button>
+          <button id="campaignStopBtn" class="api-test-btn" type="button" disabled>PARAR APÓS A JANELA</button>
+        </div>
+        <p class="shadow-analysis-note" id="campaignStatus" role="status" aria-live="polite">Sem lote ativo. O número auditável será consultado no relatório autenticado.</p>
+        <p class="shadow-analysis-note" id="campaignDiagnostics">PASS, entradas com cotação e streams ausentes aparecerão aqui após a coleta. A meta de 30 é um marco de pesquisa, não uma prova de lucro.</p>
+      </article>
       <div class="exit-rules">
         <span class="tip" data-tip="Regra experimental V1 em shadow. Será validada e ajustada com amostra real antes de qualquer execução assistida."><b>EXIT V1 · EXPERIMENTAL</b> ⓘ</span>
         <span>TP +12%</span>
@@ -273,6 +295,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-feed-budget-v1"></script>
+<script type="module" src="./dashboard.js?v=20261009-campaign-v1"></script>
 </body>
 </html>
