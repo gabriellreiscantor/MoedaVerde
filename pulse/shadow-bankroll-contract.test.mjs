@@ -21,3 +21,15 @@ test("dashboard only renders SHADOW audit and has no trading actions",()=>{
  const body=dash.slice(start,end);
  assert.doesNotMatch(body,/\.insert\(|\.upsert\(|sendTransaction|signTransaction/);
 });
+
+test("paired latency bankroll panel uses same-cohort server audit and shows missing data",()=>{
+ const backend=read("../supabase/functions/pulse-shadow-report/bankroll-audit.mjs");
+ const dash=read("./dashboard.js"),html=read("./index.html");
+ assert.match(backend,/paired_cases/);
+ assert.match(backend,/paired_trade_count/);
+ assert.match(backend,/restrict_to_ids:pairedIds/);
+ assert.match(dash,/audit\.paired_cases/);
+ assert.match(dash,/capitalPairedRows/);
+ assert.match(html,/id="capitalPairedRows"/);
+ assert.match(html,/Mesmo conjunto de trades/);
+});
