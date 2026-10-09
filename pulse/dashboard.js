@@ -15,15 +15,32 @@ function fmtTiny(v){var n=Number(v);return Number.isFinite(n)?n.toExponential(4)
 function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
 function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
-function showAuth(){ if(state.timer)clearInterval(state.timer); el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
+function showAuth(){ if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
+function ensurePolling(){ if(!state.timer)state.timer=setInterval(refresh,3000); }
 async function boot(){
   bind();
+  // Register before getSession: otherwise a fresh login from the auth gate
+  // has no listener, and the 3-second refresh never starts.
+  sb.auth.onAuthStateChange(function(_event,session){
+    setTimeout(function(){
+      var priorUser=state.session?.user?.id||null;
+      var nextUser=session?.user?.id||null;
+      state.session=session;
+      if(session){
+        showApp();ensurePolling();refresh();
+        if(priorUser!==nextUser)loadShadowReport();
+      }else{
+        state.shadowReport=null;state.shadowReportError=null;
+        showAuth();
+      }
+    },0);
+  });
   var r=await sb.auth.getSession();
   if(r.error||!r.data||!r.data.session){showAuth();return;}
-  state.session=r.data.session; showApp(); await refresh(); await loadShadowReport(); state.timer=setInterval(refresh,3000);
-  sb.auth.onAuthStateChange(function(_e,session){ state.session=session; if(session){showApp();refresh();loadShadowReport();} else {state.shadowReport=null;state.shadowReportError=null;showAuth();} });
+  state.session=r.data.session;showApp();ensurePolling();
+  await refresh();await loadShadowReport();
 }
 function bind(){
   el("loginForm").addEventListener("submit",async function(e){
