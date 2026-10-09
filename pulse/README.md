@@ -10,7 +10,7 @@ Fonte de verdade:
 
 - `/MOEDAVERDE_PULSE_SUPER_PROMPT.md`
 
-## Estado atual — Phase 1
+## Estado atual — Phase 1 + discovery scanner
 
 Implementado:
 
@@ -27,7 +27,11 @@ Implementado:
 - keepalive;
 - modo mock para validação offline;
 - testes unitários;
-- execução **SHADOW ONLY**. Nenhuma ordem real é criada.
+- execução **SHADOW ONLY**. Nenhuma ordem real é criada;
+- benchmark manual PumpDev × PumpPortal para a mesma wallet;
+- scanner manual de 30s em PumpDev para descobrir wallets candidatas em lançamentos novos;
+- ranking de candidatas por tamanho/frequência observados, sem previsão e sem autoaprovação;
+- persistência dos scans e candidatas no Supabase.
 
 Ainda NÃO implementado:
 
@@ -63,9 +67,15 @@ WebSocket message
 
 O log e o Supabase ficam fora do caminho crítico. O listener não espera escrita em disco/banco para decidir.
 
-## Provider inicial
+## Providers e discovery
 
-A Phase 1 usa PumpPortal porque a API oficial deles expõe `subscribeAccountTrade` e permite monitorar várias contas na mesma conexão. O provider está isolado para podermos trocar depois por outra fonte de menor latência sem reescrever o Decision Engine.
+PumpPortal continua como feed de wallet monitorada e referência de benchmark.
+
+PumpDev foi adicionado como segundo feed. O Pulse compara PumpDev × PumpPortal na mesma wallet para medir chegada real do mesmo evento.
+
+O scanner de discovery usa PumpDev em modo anônimo/shadow: assina `subscribeNewToken`, acompanha até 5 tokens recém-lançados via `subscribeTokenTrade`, ignora o creator da própria moeda e ranqueia outras wallets por compras observadas. O score é apenas triagem de atividade/tamanho; não prevê lucro e não promove automaticamente uma wallet para copy.
+
+As APIs internas/reverse-engineered do Pump.fun ficam como camada futura de enrichment/qualificação. Elas não entram no hot path e não são tratadas como dependência estável até serem validadas ao vivo.
 
 ## Segurança
 
@@ -84,6 +94,9 @@ Ela usa a mesma autenticação Supabase do MoedaVerde, mas consulta apenas o nam
 - `pulse_wallets`
 - `pulse_events`
 - `pulse_signals`
+- `pulse_feed_benchmarks`
+- `pulse_scans`
+- `pulse_wallet_candidates`
 
 O dashboard mostra status de feed por recência de eventos, sinais PASS/SKIP, wallets monitoradas, auditoria do stream e métricas reais de latência. Ele é cold path e nunca participa da decisão do listener.
 
