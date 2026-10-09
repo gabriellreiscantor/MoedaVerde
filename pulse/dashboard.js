@@ -1,9 +1,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
 import { CONFIG } from "../web/config.js";
+import { summarizeShadowCampaign, shouldContinueShadowCampaign, SHADOW_CAMPAIGN_MAX_WINDOWS } from "./shadow-campaign-policy.mjs";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -15,7 +16,7 @@ function fmtTiny(v){var n=Number(v);return Number.isFinite(n)?n.toExponential(4)
 function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
 function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
-function showAuth(){ if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
+function showAuth(){ state.campaign.stopRequested=true; if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
 function ensurePolling(){ if(!state.timer)state.timer=setInterval(refresh,3000); }
@@ -54,6 +55,9 @@ function bind(){
   el("scanWalletsBtn").onclick=scanWallets;
   el("exitWindowBtn").onclick=runExitWindow;
   el("shadowLatencyBtn").onclick=loadShadowReport;
+  el("campaignStartBtn").onclick=startShadowCampaign;
+  el("campaignStopBtn").onclick=function(){state.campaign.stopRequested=true;state.campaign.status="Parada solicitada: a janela em execução será concluída, sem iniciar outra.";renderShadowCampaign();};
+  renderShadowCampaign();
   document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
     document.querySelectorAll(".nav").forEach(function(x){x.classList.toggle("active",x===btn);});
     var target=document.getElementById(btn.dataset.target); if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
@@ -328,7 +332,126 @@ function renderWallets(){
 boot().catch(function(e){console.error(e);showAuth();});
 
 
+// A user-triggered, bounded sequence of existing SHADOW Edge Function windows.
+// It does not create synthetic events or run in the background.
+function renderShadowCampaign(){
+  var b=state.campaign,p=b.progress;
+  el("campaignClosed").textContent=p?String(p.closedTotal):"—";
+  el("campaignQualified").textContent=p?String(p.qualifiedCount)+" / 30":"— / 30";
+  el("campaignOpen").textContent=p?String(p.openTotal):"—";
+  el("campaignWindows").textContent=String(b.windows)+" / "+SHADOW_CAMPAIGN_MAX_WINDOWS;
+  el("campaignStatus").textContent=b.error?"Erro: "+b.error:b.status;
+  el("campaignDiagnostics").textContent="Neste lote: "+b.passes+" PASS · "+
+    b.entries+" entradas cotadas · "+b.missingQuotes+" PASS sem cotação · "+
+    b.missingStreams+" tokens sem stream · "+b.exits+" saídas reportadas. "+
+    "Apenas fechamentos com reservas de saída e observação de atraso entram na meta; P/L e custos ainda são parciais.";
+  el("campaignStartBtn").disabled=b.running;
+  el("campaignStopBtn").disabled=!b.running||b.stopRequested;
+  for(var key of ["benchmarkFeedsBtn","scanWalletsBtn","exitWindowBtn"]){
+    var btn=el(key);
+    if(btn)btn.disabled=b.running;
+  }
+}
+
+async function readShadowCampaignProgress(){
+  if(!state.session)throw new Error("Entre no Pulse com sua sessão para validar o banco.");
+  const responses=await Promise.all([
+    sb.from("pulse_shadow_trades").select("id",{count:"exact",head:true}).eq("status","CLOSED"),
+    sb.from("pulse_shadow_trades").select("id",{count:"exact",head:true}).eq("status","OPEN"),
+    sb.functions.invoke("pulse-shadow-report",{body:{}})
+  ]);
+  if(responses[0].error||responses[1].error)throw new Error("Falha ao contar trades SHADOW no banco.");
+  if(responses[2].error||!responses[2].data||responses[2].data.ok!==true)
+    throw new Error("Relatório autenticado indisponível; a amostra não pode ser validada.");
+  const report=responses[2].data;
+  const progress=summarizeShadowCampaign(report,Number(responses[0].count||0),Number(responses[1].count||0));
+  state.shadowReport=report;
+  state.shadowReportError=null;
+  state.campaign.progress=progress;
+  renderShadowLatency();
+  renderShadowCampaign();
+  return progress;
+}
+
+async function startShadowCampaign(){
+  var b=state.campaign;
+  if(b.running)return;
+  if(!state.session?.user?.id){pulseToast("Faça login no Pulse antes de coletar.");return;}
+  if(document.visibilityState!=="visible"){
+    pulseToast("Mantenha o Pulse aberto e visível para iniciar a coleta.");return;
+  }
+  var userId=state.session.user.id;
+  Object.assign(b,{running:true,stopRequested:false,windows:0,passes:0,entries:0,
+    missingQuotes:0,missingStreams:0,exits:0,status:"Validando sessão e quantidade de wallets B...",error:null});
+  renderShadowCampaign();
+  try{
+    const eligible=await sb.from("pulse_wallets").select("address",{count:"exact",head:true})
+      .eq("enabled",true).eq("category","B");
+    if(eligible.error)throw new Error("Não foi possível verificar as wallets B.");
+    if(Number(eligible.count||0)<1)throw new Error("Nenhuma wallet B habilitada. Primeiro qualifique candidatas; o lote não promove wallets automaticamente.");
+    var progress=await readShadowCampaignProgress();
+    while(true){
+      const gate=shouldContinueShadowCampaign({
+        windowsCompleted:b.windows,stopRequested:b.stopRequested,
+        pageVisible:document.visibilityState==="visible",
+        sameUser:state.session?.user?.id===userId,
+        qualifiedCount:progress.qualifiedCount
+      });
+      if(!gate.continue){
+        const labels={
+          STOP_REQUESTED:"Lote interrompido por solicitação. Confira se há SHADOW abertos.",
+          PAGE_NOT_VISIBLE:"Lote pausado: a aba deixou de ficar visível. Reinicie quando voltar.",
+          AUTH_SESSION_CHANGED:"Lote interrompido: sessão alterada.",
+          TARGET_REACHED:"Meta preliminar de 30 amostras auditáveis atingida. Ainda não comprova lucratividade.",
+          BATCH_LIMIT_REACHED:"Lote de seis janelas encerrado. Confira os novos trades e inicie outro lote quando desejar."
+        };
+        b.status=labels[gate.reason]||"Lote encerrado: "+gate.reason;
+        break;
+      }
+      b.status="Janela "+(b.windows+1)+"/"+SHADOW_CAMPAIGN_MAX_WINDOWS+
+        ": observando compras das wallets B/C (SHADOW, sem ordens)...";
+      renderShadowCampaign();
+      const run=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:30000}});
+      if(run.error||!run.data||run.data.ok!==true)
+        throw new Error("Benchmark falhou: "+String(run.data?.error||run.error?.message||"FEED_UNAVAILABLE"));
+      const result=run.data;
+      b.windows++;
+      b.passes+=Number(result.shadow_quote_quality?.pass_signals||0);
+      b.entries+=Number(result.shadow_entries_created||0);
+      b.missingQuotes+=Number(result.shadow_quote_quality?.missing_quote||0);
+      b.missingStreams+=Number(result.shadow_quote_quality?.missing_token_stream_count||0);
+      // Read persisted DB state, not only the Edge Function's response counters.
+      const openCheck=await sb.from("pulse_shadow_trades").select("id",{count:"exact",head:true}).eq("status","OPEN");
+      if(openCheck.error)throw new Error("Impossível verificar as posições SHADOW abertas.");
+      if(Number(openCheck.count||0)>0 && !b.stopRequested &&
+         document.visibilityState==="visible" && state.session?.user?.id===userId){
+        b.status="Janela "+b.windows+": acompanhando posições SHADOW abertas no Exit Engine...";
+        renderShadowCampaign();
+        const exit=await sb.functions.invoke("pulse-exit-window",{body:{duration_ms:30000}});
+        if(exit.error||!exit.data||exit.data.ok!==true)
+          throw new Error("Exit Engine falhou: "+String(exit.data?.error||exit.error?.message||"EXIT_UNAVAILABLE"));
+        b.exits+=Number(exit.data.closed_count??exit.data.closed??0);
+      }
+      progress=await readShadowCampaignProgress();
+      await refresh();
+      b.status="Janela "+b.windows+" concluída: "+progress.qualifiedCount+
+        "/30 amostras recentes auditáveis; "+progress.openTotal+" posição(ões) ainda abertas.";
+      renderShadowCampaign();
+    }
+  }catch(e){
+    b.error=String(e?.message||"Erro desconhecido").slice(0,220);
+    b.status="Lote interrompido sem inventar novas operações.";
+    console.error("Pulse SHADOW batch",e);
+    pulseToast("Coleta interrompida: consulte o motivo na seção SHADOW.");
+  }finally{
+    b.running=false;
+    renderShadowCampaign();
+    await refresh();
+  }
+}
+
 async function benchmarkFeeds(){
+  if(state.campaign.running)return pulseToast("Há um lote SHADOW em execução. Aguarde ou solicite a parada.");
   var btn=el("benchmarkFeedsBtn");
   btn.disabled=true; btn.textContent="OBSERVANDO 30S…";
   try{
@@ -354,6 +477,7 @@ async function benchmarkFeeds(){
 
 
 async function scanWallets(){
+  if(state.campaign.running)return pulseToast("Pause o lote SHADOW antes de iniciar um scanner separado.");
   var btn=el("scanWalletsBtn");
   btn.disabled=true; btn.textContent="ESCANEANDO 30S…";
   el("scanState").textContent="AO VIVO";
@@ -375,6 +499,7 @@ async function scanWallets(){
 
 
 async function runExitWindow(){
+  if(state.campaign.running)return pulseToast("Lote SHADOW em execução. Use o Exit Engine manual após a parada.");
   var btn=el("exitWindowBtn");
   btn.disabled=true; btn.textContent="MONITORANDO 30S…";
   try{
