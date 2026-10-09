@@ -70,7 +70,7 @@ async function refresh(){
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since),
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","PASS"),
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","SKIP"),
-      sb.from("pulse_feed_benchmarks").select("probe_wallet,duration_ms,pumpdev_connected,pumpportal_connected,pumpdev_events,pumpportal_events,matched_signatures,pumpdev_first,pumpportal_first,ties,avg_pumpdev_minus_pumpportal_ms,winner,created_at").order("created_at",{ascending:false}).limit(1),
+      sb.from("pulse_feed_benchmarks").select("probe_wallet,duration_ms,pumpdev_connected,pumpportal_connected,pumpdev_events,pumpportal_events,matched_signatures,pumpdev_first,pumpportal_first,ties,avg_pumpdev_minus_pumpportal_ms,winner,provider_status,created_at").order("created_at",{ascending:false}).limit(1),
       sb.from("pulse_scans").select("id,source,duration_ms,tokens_watched,trades_seen,candidate_count,status,metadata,created_at").order("created_at",{ascending:false}).limit(1),
       sb.from("pulse_shadow_trades").select("signal_signature,wallet,mint,status,quote_provider,quote_method,shadow_stake_sol,entry_ts,entry_tokens,entry_spot_price_sol,entry_simulated_price_sol,entry_protocol_fee_sol,entry_price_impact_pct,cost_model_status,exit_reason,exit_ts,gross_pnl_sol,net_pnl_sol,hold_ms,max_favorable_excursion_pct,max_adverse_excursion_pct,last_mark_net_pnl_pct,created_at").order("created_at",{ascending:false}).limit(100)
     ]);
@@ -133,6 +133,9 @@ function renderBenchmark(){
     var delta=Number(b.avg_pumpdev_minus_pumpportal_ms),detail=Number.isFinite(delta)?" · diferença média "+fmtMs(Math.abs(delta)):"";
     el("benchSummary").textContent="Último teste "+when+" · "+total+" evento(s) · "+matched+" transação(ões) pareadas · vencedor "+winner+detail+".";
   }
+  var coverage=b.provider_status?.probe_coverage;
+  if(coverage) el("benchSummary").textContent+=" · Wallets B/C nesta janela: "+Number(coverage.selected_total||0)+" de "+Number(coverage.total_available||0)+
+    " (B "+Number(coverage.selected_B||0)+", C "+Number(coverage.selected_C||0)+"). Amostragem rotativa; não valida lucratividade.";
 }
 
 function renderScanner(){
@@ -140,6 +143,7 @@ function renderScanner(){
   if(!scan){
     el("scanState").textContent="AINDA NÃO RODOU";
     el("scanTokens").textContent="0";
+    el("scanCoverage").textContent="até 5 simultâneos · cobertura parcial";
     el("scanTrades").textContent="0";
     el("scanCandidates").textContent="0";
     el("scanWhen").textContent="—";
@@ -148,6 +152,11 @@ function renderScanner(){
   }
   el("scanState").textContent=scan.status==="complete"?"CONCLUÍDO":String(scan.status||"—").toUpperCase();
   el("scanTokens").textContent=Number(scan.tokens_watched||0);
+  var scope=scan.metadata?.discovery_coverage;
+  el("scanCoverage").textContent=scope ?
+    Number(scope.unique_tokens_subscribed||0)+" de "+Number(scope.unique_launches_seen||0)+
+    " lançamentos · "+Number(scope.rotations||0)+" troca(s) · máx. 5 simultâneos" :
+    "até 5 simultâneos · amostra parcial";
   el("scanTrades").textContent=Number(scan.trades_seen||0);
   el("scanCandidates").textContent=Number(scan.candidate_count||0);
   el("scanWhen").textContent=fmtTime(scan.created_at);
