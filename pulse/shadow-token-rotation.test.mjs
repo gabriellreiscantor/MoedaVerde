@@ -42,7 +42,7 @@ test("fast launch bursts prefer fresh mints while maintaining simultaneous limit
 });
 
 test("expired launches are discarded, never counted as watched",()=>{
-  const r=createTokenRotation({maxPendingAgeMs:1000});
+  const r=createTokenRotation({maxConcurrent:5,maxPendingAgeMs:1000});
   for(let i=1;i<=5;i++)r.onLaunch("t"+i,0);
   r.onLaunch("t6",100);
   assert.deepEqual(r.rotate(7000),{subscribe:[],unsubscribe:[]});
@@ -62,7 +62,7 @@ test("old token cannot be reactivated by duplicate create; invalid mint rejected
 });
 
 test("pending queue remains bounded and parameters validated",()=>{
-  const r=createTokenRotation({maxPending:2});
+  const r=createTokenRotation({maxConcurrent:5,maxPending:2});
   for(let i=1;i<=10;i++)r.onLaunch("t"+i,0);
   assert.equal(r.snapshot(100).pending_launches,2);
   assert.equal(r.snapshot(100).pending_dropped_or_expired,3);
