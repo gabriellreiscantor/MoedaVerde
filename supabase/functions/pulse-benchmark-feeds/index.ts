@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
+import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -93,7 +94,7 @@ async function getProbeWallets(userId: string) {
     enabled: "eq.true",
     category: "in.(B,C)",
     order: "category.asc,created_at.desc",
-    limit: "5",
+    limit: "100",
   });
   const res = await fetch(`${url}/rest/v1/pulse_wallets?${query}`, {
     headers: { apikey: key, Authorization: `Bearer ${key}` },
@@ -344,7 +345,9 @@ Deno.serve(async (req: Request) => {
   const pumpPortalKey = Deno.env.get("PUMPPORTAL_API_KEY");
 
   try {
-    const probes = await getProbeWallets(userId);
+    const registry = await getProbeWallets(userId);
+    const selection = selectProbeWallets(registry, Math.floor(Date.now() / PROBE_WINDOW_MS));
+    const probes = selection.selected;
     if (!probes.length) return json({ ok: false, error: "NO_ACTIVE_PULSE_WALLET" }, 409);
 
     const wallets = probes.map((x) => String(x.address)).filter(Boolean);
@@ -590,7 +593,8 @@ Deno.serve(async (req: Request) => {
       ties,
       avg_pumpdev_minus_pumpportal_ms: avgDelta == null ? null : Number(avgDelta.toFixed(3)),
       winner,
-      provider_status: { ...status, monitored_wallets: wallets, shadow_quote_quality: shadowQuoteQuality },
+      provider_status: { ...status, monitored_wallets: wallets, shadow_quote_quality: shadowQuoteQuality,
+        probe_coverage: selection.counts, probe_rotation_policy: selection.rotation_policy },
     });
 
     return json({
@@ -599,6 +603,8 @@ Deno.serve(async (req: Request) => {
       secondary_provider_healthy: status.pumpportal.connected && !status.pumpportal.error,
       benchmark_comparable: bothConnected && matched > 0,
       wallets: probes.map((p) => ({ address: p.address, alias: p.alias || null, category: p.category || null })),
+      probe_coverage: selection.counts,
+      probe_rotation_policy: selection.rotation_policy,
       duration_ms: durationMs,
       providers: status,
       events: {
