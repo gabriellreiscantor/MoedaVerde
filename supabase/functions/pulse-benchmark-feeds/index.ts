@@ -445,10 +445,13 @@ Deno.serve(async (req: Request) => {
                 if (position.status === "CLOSED" && pumpdevSubscriptions.has(mint)) {
                   const anyStillOpen = [...inWindowPositions.values()].some(p => p.mint === mint && p.status === "OPEN");
                   if (!anyStillOpen) {
-                    pumpdevSubscriptions.delete(mint);
                     try {
-                      pumpdevSocket?.send(JSON.stringify({ method: "unsubscribeTokenTrade", keys: [mint] }));
+                      if (!pumpdevSocket || pumpdevSocket.readyState !== WebSocket.OPEN) throw new Error("SOCKET_NOT_OPEN");
+                      pumpdevSocket.send(JSON.stringify({ method: "unsubscribeTokenTrade", keys: [mint] }));
+                      pumpdevSubscriptions.delete(mint);
                     } catch {
+                      // Keep slot reserved if we cannot prove we unsubscribed.
+                      // Never oversubscribe just because a send() failed.
                       status.pumpdev.error = status.pumpdev.error || "TOKEN_UNSUBSCRIBE_SEND_FAILED";
                     }
                   }
