@@ -267,6 +267,23 @@
         </div>
         <p class="shadow-analysis-note">* Cenário SHADOW reprecificado nas reservas da saída original. A regra de saída não é reexecutada. Não é negociação real, não inclui todos os custos e não valida lucratividade futura.</p>
       </article>
+      <article class="card shadow-analysis" aria-label="Auditoria de prontidão da etapa 2 Pulse">
+        <div class="card-head">
+          <div><span class="kicker">ETAPA 2 · EVIDÊNCIAS</span><h2>O que falta para validar o Pulse?</h2></div>
+          <span class="scanner-note tip" data-tip="Meta de coleta não é prova de lucro, execução nem autorização para operar com dinheiro real.">PESQUISA, NÃO APROVAÇÃO ⓘ</span>
+        </div>
+        <div class="shadow-analysis-kpis">
+          <div><span>Validação econômica</span><b id="phaseTwoEvidenceStatus">NÃO CONSULTADA</b></div>
+        </div>
+        <p class="shadow-analysis-note" id="phaseTwoEvidenceNote">Atualize a análise SHADOW para verificar os dados realmente disponíveis.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Verificação</th><th>Observado / meta de pesquisa</th><th>Estado</th></tr></thead>
+            <tbody id="phaseTwoEvidenceRows"><tr><td colspan="3" class="empty">Ainda não consultado.</td></tr></tbody>
+          </table>
+        </div>
+        <p class="shadow-analysis-note" id="phaseTwoEvidenceFooter">A Etapa 2 permanece aberta. Metas são apenas referências de coleta; não autorizam trades reais.</p>
+      </article>
       <article class="card shadow-analysis" aria-label="Replay da saída após entrada atrasada">
         <div class="card-head">
           <div><span class="kicker">ETAPA 2 · EXIT REPLAY EXPERIMENTAL</span><h2>E se entrássemos atrasados e vendêssemos depois?</h2></div>
@@ -373,6 +390,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-capital-stage-v3"></script>
+<script type="module" src="./dashboard.js?v=20261009-phase2-evidence-v1"></script>
 </body>
 </html>

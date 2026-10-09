@@ -256,6 +256,38 @@ function renderWalletEvidence(){
 }
 
 // Report is cold-path and refreshes on demand, never every 3s.
+function renderPhaseTwoEvidence(){
+  var data=state.shadowReport?.phase_two_evidence;
+  var note=el("phaseTwoEvidenceNote"),table=el("phaseTwoEvidenceRows"),
+    verdict=el("phaseTwoEvidenceStatus"),footer=el("phaseTwoEvidenceFooter");
+  if(!note||!table||!verdict||!footer)return;
+  if(state.shadowReportError||data?.status!=="PHASE_2_INCOMPLETE"||!Array.isArray(data.criteria)){
+    verdict.textContent=state.shadowReportError?"ERRO":"AGUARDANDO CONSULTA";
+    note.textContent=state.shadowReportError?"Não foi possível validar os dados autenticados.":"Clique em ATUALIZAR ANÁLISE para conferir a evidência da Etapa 2.";
+    table.innerHTML="<tr><td colspan='3' class='empty'>Sem auditoria carregada.</td></tr>";
+    footer.textContent="Negociação real permanece desativada. Ausência de dados nunca equivale a aprovação.";
+    return;
+  }
+  verdict.textContent="INCOMPLETA · SHADOW";
+  var delays=data.delay_50ms||{};
+  note.textContent="Base recente: "+Number(data.checked_closed||0)+" trades fechados; "+
+    Number(data.checked_auditable||0)+" auditáveis. Alvo de 50 ms: "+
+    Number(delays.observed_quotes||0)+" cotações; atraso observado mediano "+
+    (delays.median_observed_ms==null?"—":fmtMs(delays.median_observed_ms))+
+    ". Resultado com custo Local HIPOTÉTICO na mesma subamostra: "+
+    (delays.local_assumed_pnl_sol==null?"desconhecido":fmtSol(delays.local_assumed_pnl_sol,6))+
+    ". Nenhum número é lucro executável.";
+  table.innerHTML=data.criteria.map(function(c){
+    var ok=c.status==="TARGET_MET";
+    return "<tr><td>"+esc(c.label)+"</td><td>"+Number(c.observed||0)+" / "+Number(c.target||0)+
+      "</td><td class='"+(ok?"decision-pass":"side-sell")+"'>"+(ok?"Meta de coleta":"Ainda falta")+"</td></tr>";
+  }).join("")||"<tr><td colspan='3' class='empty'>Sem critérios.</td></tr>";
+  footer.textContent="Metas de quantidade propostas para PESQUISA, não provas estatísticas. "+
+    "Faltam preços executáveis, confirmação, custos reais, diversidade de períodos/wallets e replay suficiente. "+
+    "Mesmo quando todas as metas de coleta forem alcançadas, a execução real NÃO será aprovada automaticamente. "+
+    "Bloqueios registrados: "+(Array.isArray(data.blockers)?data.blockers.length:0)+".";
+}
+
 function renderCapitalAudit(){
   var audit=state.shadowReport?.capital_audit;
   var note=el("capitalAuditNote"),table=el("capitalAuditRows"),footer=el("capitalAuditFooter"),paired=el("capitalPairedRows");
@@ -415,6 +447,7 @@ function renderEconomicAudit(){
 }
 
 function renderShadowLatency(){
+  renderPhaseTwoEvidence();
   renderEconomicAudit();
   renderStakeSensitivity();
   renderDelayedExitReplay();

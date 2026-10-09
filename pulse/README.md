@@ -290,3 +290,11 @@ Ela usa a mesma autenticação Supabase do MoedaVerde, mas consulta apenas o nam
 O dashboard mostra status de feed por recência de eventos, sinais PASS/SKIP, wallets monitoradas, auditoria do stream e métricas reais de latência. Ele é cold path e nunca participa da decisão do listener.
 
 O dashboard Quant recebeu um seletor `QUANT | PULSE` para alternar entre os dois ambientes sem misturar estado operacional.
+
+## Etapa 2e — auditoria de lacunas de evidência (somente SHADOW)
+
+O relatório `pulse-shadow-report` expõe `phase_two_evidence` com critérios transparentes, sem aprovar negociação real. As métricas são derivadas do histórico autenticado limitado aos últimos 100 trades, dos snapshots observados, da auditoria econômica, do replay de saída e do status de custos do banco. O painel mostra em **Etapa 2 · Evidências**: amostra auditável; número de wallets e dias independentes; trilhas de reservas; gatilhos de saída reexecutados; taxas completas declaradas; cotações posteriores ao alvo de 50ms.
+
+Metas provisórias de **COLETA, não significância estatística**: 100 operações auditáveis, 3 wallets, 3 dias UTC independentes, 30 trades com tape não truncado, 20 saídas com gatilho observado em atraso nominal de 50ms, 100 trades com custo declarado completo e 30 preços posteriores observados. Mesmo cumpridas, `stage2_completed=false` e `approved_for_real_money=false`: faltam cotações executáveis/confirmadas, custos de execução e validação independente, além da autorização explícita.
+
+O painel não deve chamar resultado de lucro real; tem que exibir a mediana observada da coorte 50ms e o P/L do cenário Local como **hipótese**; não misturar os 18 trades tardios com os 30 imediatos. Nenhum secret, ordem ou modificação de histórico ocorre nesta auditoria. Testes bloqueiam promoção mesmo quando todos os contadores artificiais são preenchidos.
