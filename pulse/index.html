@@ -293,6 +293,14 @@
             <tbody id="capitalAuditRows"><tr><td colspan="6" class="empty">Aguardando auditoria.</td></tr></tbody>
           </table>
         </div>
+        <h3 style="margin:18px 0 8px;font-size:1rem">Mesmo conjunto de trades: entrada imediata × preço observado depois</h3>
+        <p class="shadow-analysis-note">O segundo estudo mantém os mesmos sinais elegíveis nos dois cenários. O alvo de 50 ms usa o primeiro preço efetivamente observado após esse prazo, não uma transação confirmada em 50 ms.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Entrada</th><th>Atraso alvo</th><th>Sinais comparáveis</th><th>Operações possíveis</th><th>Saldo final modelado</th><th>P/L da banca</th></tr></thead>
+            <tbody id="capitalPairedRows"><tr><td colspan="6" class="empty">Aguardando análise pareada.</td></tr></tbody>
+          </table>
+        </div>
         <p id="capitalAuditFooter" class="shadow-analysis-note">* Puladas: sem saldo, posições sobrepostas, dados faltantes ou após limite de perda. Reutiliza capital somente após a venda. Os resultados assumem entrada imediata e saída histórica original; custos de rota são hipóteses. NÃO é o saldo de uma carteira nem comprova execução real ou segurança do capital.</p>
       </article>
       <article class="card shadow-analysis" aria-label="Estudo de banca pequena e tamanho da entrada">
