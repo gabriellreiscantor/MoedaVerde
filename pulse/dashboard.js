@@ -256,6 +256,41 @@ function renderWalletEvidence(){
 }
 
 // Report is cold-path and refreshes on demand, never every 3s.
+function renderStakeSensitivity(){
+  var r=state.shadowReport?.stake_sensitivity;
+  var body=el("stakeSensitivityRows"),note=el("stakeSensitivityNote"),footer=el("stakeSensitivityFooter");
+  if(!body||!note||!footer)return;
+  if(state.shadowReportError || !r || r.status!=="STAKE_SIZE_SENSITIVITY_SHADOW_ONLY" || !Array.isArray(r.rows)){
+    body.innerHTML="<tr><td colspan='6' class='empty'>"+(state.shadowReportError?"Falha na análise autenticada.":"Clique em ATUALIZAR ANÁLISE.")+"</td></tr>";
+    note.textContent="Aguardando reservas auditadas. Nenhum P/L foi estimado.";
+    footer.textContent="A compra menor exige recalcular o impacto da curva. Taxas de confirmação, contas, data feeds e execução real não foram medidas.";
+    return;
+  }
+  note.textContent=Number(r.usable_original_trades||0)+" trades originais validados. Reprecificação curva a curva, "+
+    "sem assumir lucro proporcional ao valor investido. Cada linha representa somatório de operações, não saldo de uma carteira.";
+  var html=(Array.isArray(r.stake_sizes_sol)?r.stake_sizes_sol:[]).map(function(stake){
+    var immediate=r.rows.find(function(x){return x.stake_sol===stake&&x.target_delay_ms===0;});
+    var delayed=r.rows.find(function(x){return x.stake_sol===stake&&x.target_delay_ms===50;});
+    var ip=immediate?.route_scenarios?.find(function(x){return x.route_id==="LOCAL_PRIORITY_50K";});
+    var dp=delayed?.route_scenarios?.find(function(x){return x.route_id==="LOCAL_PRIORITY_50K";});
+    var style=function(v){return v==null?"muted":Number(v)>0?"decision-pass":Number(v)<0?"side-sell":"muted";};
+    var p0=ip?.estimated_pnl_sol,p1=dp?.estimated_pnl_sol;
+    return "<tr><td>"+Number(stake).toFixed(3)+" SOL</td>"+
+      "<td>"+Number(immediate?.observed_count||0)+" / "+Number(immediate?.eligible_total||0)+"</td>"+
+      "<td class='"+style(p0)+"'>"+(p0==null?"—":fmtSol(p0,6))+"</td>"+
+      "<td>"+Number(delayed?.observed_count||0)+" / "+Number(delayed?.eligible_total||0)+"</td>"+
+      "<td>"+(delayed?.median_actual_delay_ms==null?"—":fmtMs(delayed.median_actual_delay_ms))+"</td>"+
+      "<td class='"+style(p1)+"'>"+(p1==null?"—":fmtSol(p1,6))+"</td></tr>";
+  }).join("");
+  body.innerHTML=html||"<tr><td colspan='6' class='empty'>Sem dados válidos para esta comparação.</td></tr>";
+  footer.textContent="* Local inclui taxa de 0,5% por lado + rede base 0,000005 SOL por transação "+
+    "+ prioridade HIPOTÉTICA 0,00005 SOL por lado; taxa Pump.fun da curva (1,25% por lado) já incluída. "+
+    "O alvo de 50 ms usa o primeiro tick observado posterior: pode ocorrer bem depois. "+
+    "Os gatilhos de saída originais NÃO foram reexecutados. Rent/contas, transações falhas, "+
+    "stream/API, slippage de bloco e Jito ainda ausentes. "+
+    "Não demonstra viabilidade de uma banca pequena nem reduz risco de perda total.";
+}
+
 function renderEconomicAudit(){
   var r=state.shadowReport?.economic_audit||null;
   var failed=!!state.shadowReportError;
@@ -302,6 +337,7 @@ function renderEconomicAudit(){
 
 function renderShadowLatency(){
   renderEconomicAudit();
+  renderStakeSensitivity();
   renderWalletEvidence();
   var r=state.shadowReport, err=state.shadowReportError;
   el("shadowLatencyStatus").textContent=err?"ERRO":state.shadowReportLoading?"CONSULTANDO":!r?"NÃO CONSULTADO":Number(r.qualified_delay_points||0)>0?"PARCIAL · COM DADOS":"SEM AMOSTRA VÁLIDA";
