@@ -3,7 +3,8 @@ import { CONFIG } from "../web/config.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[]};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null};
+const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
 function short(v,n){ n=n||6; var s=String(v||""); return s.length>n*2+1 ? s.slice(0,n)+"…"+s.slice(-n) : s; }
@@ -11,6 +12,7 @@ function fmtMs(v){ var n=Number(v); if(!Number.isFinite(n))return "—"; return 
 function fmtTime(v){ if(!v)return "—"; var d=new Date(v); return Number.isNaN(d.getTime())?"—":d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",second:"2-digit"}); }
 function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
 function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
+function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
 function showAuth(){ if(state.timer)clearInterval(state.timer); el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
@@ -46,10 +48,11 @@ async function refresh(){
       sb.from("pulse_signals").select("signature,wallet,mint,decision,skip_reason,wallet_category,received_to_decision_ms,engine_only_ms,decision_ts").order("decision_ts",{ascending:false}).limit(250),
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since),
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","PASS"),
-      sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","SKIP")
+      sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","SKIP"),
+      sb.from("pulse_feed_benchmarks").select("probe_wallet,duration_ms,pumpdev_connected,pumpportal_connected,pumpdev_events,pumpportal_events,matched_signatures,pumpdev_first,pumpportal_first,ties,avg_pumpdev_minus_pumpportal_ms,winner,created_at").order("created_at",{ascending:false}).limit(1)
     ]);
-    if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error;
-    state.wallets=results[0].data||[]; state.events=results[1].data||[]; state.signals=results[2].data||[];
+    if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error; if(results[6].error)throw results[6].error;
+    state.wallets=results[0].data||[]; state.events=results[1].data||[]; state.signals=results[2].data||[]; state.benchmark=(results[6].data&&results[6].data[0])||null;
     render({total:results[3].count||0,pass:results[4].count||0,skip:results[5].count||0});
   }catch(e){console.error("pulse dashboard",e);}
   finally{state.loading=false;}
@@ -63,7 +66,7 @@ function render(counts){
   var eng=state.signals.map(function(s){return s.engine_only_ms;});
   var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
   el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
-  renderStatus(); renderFeed(); renderAudit(); renderWallets();
+  renderStatus(); renderBenchmark(); renderFeed(); renderAudit(); renderWallets();
 }
 function renderStatus(){
   var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
@@ -73,6 +76,32 @@ function renderStatus(){
   pill.className="pill "+(recent?"ok":"idle"); pill.innerHTML="<i></i>"+(recent?"FEED RECENTE":"FEED OCIOSO");
   el("lastEventAt").textContent=fmtTime(latest.received_ts); el("lastDecisionAt").textContent=latestDecision?fmtTime(latestDecision.decision_ts):"—";
 }
+function renderBenchmark(){
+  var b=state.benchmark;
+  if(!b){
+    el("benchState").textContent="SEM TESTE";
+    el("benchPumpDev").textContent="—"; el("benchPumpPortal").textContent="—"; el("benchMatched").textContent="—"; el("benchWinner").textContent="—";
+    el("benchSummary").textContent="O benchmark compara os dois feeds na mesma wallet e registra qual recebeu a mesma transação primeiro.";
+    return;
+  }
+  var pd=Number(b.pumpdev_events||0),pp=Number(b.pumpportal_events||0),total=pd+pp,matched=Number(b.matched_signatures||0);
+  el("benchState").textContent=(b.pumpdev_connected&&b.pumpportal_connected)?"CONCLUÍDO":"INCOMPLETO";
+  el("benchPumpDev").textContent=(b.pumpdev_connected?"OK":"FALHA")+" · "+pd;
+  el("benchPumpPortal").textContent=(b.pumpportal_connected?"OK":"FALHA")+" · "+pp;
+  el("benchMatched").textContent=matched;
+  var winner={pumpdev:"PUMPDEV",pumpportal:"PUMPPORTAL",tie:"EMPATE",no_sample:"SEM AMOSTRA",connection_error:"ERRO DE CONEXÃO"}[b.winner]||"—";
+  el("benchWinner").textContent=winner;
+  var when=fmtTime(b.created_at),secs=Math.round(Number(b.duration_ms||0)/1000);
+  if(b.winner==="no_sample"){
+    el("benchSummary").textContent="Último teste "+when+" · "+secs+"s. Os dois feeds conectaram, mas a wallet não negociou nesse intervalo. Isso não é erro.";
+  }else if(b.winner==="connection_error"){
+    el("benchSummary").textContent="Último teste "+when+" · houve falha de conexão em pelo menos um feed.";
+  }else{
+    var delta=Number(b.avg_pumpdev_minus_pumpportal_ms),detail=Number.isFinite(delta)?" · diferença média "+fmtMs(Math.abs(delta)):"";
+    el("benchSummary").textContent="Último teste "+when+" · "+total+" evento(s) · "+matched+" transação(ões) pareadas · vencedor "+winner+detail+".";
+  }
+}
+
 function renderFeed(){
   var eventMap=new Map(state.events.map(function(e){return [e.signature,e];}));
   var html=state.signals.slice(0,16).map(function(s){var e=eventMap.get(s.signature),pass=s.decision==="PASS";return "<tr><td>"+fmtTime(s.decision_ts)+"</td><td class='mono' title='"+esc(s.wallet)+"'>"+esc(short(s.wallet,4))+"</td><td class='mono' title='"+esc(s.mint)+"'>"+esc(short(s.mint,4))+"</td><td class='"+(pass?"decision-pass":"decision-skip")+"'>"+esc(s.decision)+(s.skip_reason?" · "+esc(s.skip_reason):"")+"</td><td>"+fmtMs(s.received_to_decision_ms)+(e&&e.source_to_received_ms!=null?" <span class='muted'>/ src "+fmtMs(e.source_to_received_ms)+"</span>":"")+"</td></tr>";}).join("");
@@ -84,7 +113,7 @@ function renderAudit(){
   el("auditRows").innerHTML=html||"<tr><td colspan='8' class='empty'>Aguardando eventos.</td></tr>";
 }
 function renderWallets(){
-  var html=state.wallets.map(function(w){return "<tr><td><b>"+esc(w.alias||"Sem nome")+"</b></td><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,7))+"</td><td>"+esc(w.category)+"</td><td>"+Math.round(Number(w.max_copy_latency_ms)||0)+" ms</td><td class='"+(w.enabled?"decision-pass":"muted")+"'>"+(w.enabled?"ATIVA":"PAUSADA")+"</td></tr>";}).join("");
+  var html=state.wallets.map(function(w){var info=categoryInfo[w.category]||"";return "<tr><td><b>"+esc(w.alias||"Sem nome")+"</b></td><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,7))+"</td><td><span class='category-badge category-"+esc(w.category)+" tip' data-tip='"+esc(info)+"'>"+esc(w.category)+"</span></td><td><span class='tip' data-tip='Tempo máximo aceitável entre o evento de origem e o recebimento pelo Pulse.'>"+Math.round(Number(w.max_copy_latency_ms)||0)+" ms</span></td><td class='"+(w.enabled?"decision-pass":"muted")+"'>"+(w.enabled?"MONITORADA":"PAUSADA")+"</td></tr>";}).join("");
   el("walletRows").innerHTML=html||"<tr><td colspan='5' class='empty'>Nenhuma wallet cadastrada.</td></tr>";
 }
 boot().catch(function(e){console.error(e);showAuth();});
@@ -128,6 +157,8 @@ async function benchmarkFeeds(){
     var deltaText=Number.isFinite(Number(delta)) ? fmtMs(Math.abs(Number(delta))) : "sem amostra pareada";
     var winner=Number(delta)<0 ? "PumpDev antes" : Number(delta)>0 ? "PumpPortal antes" : "empate/sem amostra";
     pill.title="PumpDev "+Number(events.pumpdev||0)+" · PumpPortal "+Number(events.pumpportal||0)+" · pareados "+Number(cmp.matched_signatures||0)+" · "+winner+" "+deltaText;
+    if(Number(events.total||0)===0) pulseToast("Teste concluído: os dois feeds conectaram. Nenhum trade da wallet ocorreu nesses 20s — normal.");
+    else pulseToast("Teste concluído: "+Number(events.total||0)+" evento(s) capturado(s). Veja o card Benchmark de feeds.");
     await refresh(true);
   }catch(e){
     console.error("pulse feed benchmark",e);
