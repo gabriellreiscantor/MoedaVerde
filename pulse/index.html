@@ -267,6 +267,29 @@
         </div>
         <p class="shadow-analysis-note">* Cenário SHADOW reprecificado nas reservas da saída original. A regra de saída não é reexecutada. Não é negociação real, não inclui todos os custos e não valida lucratividade futura.</p>
       </article>
+      <article class="card shadow-analysis" aria-label="Auditoria econômica das operações SHADOW">
+        <div class="card-head">
+          <div><span class="kicker">ETAPA 2 · COST & LATENCY AUDIT</span><h2>Resultado econômico por rota e atraso</h2></div>
+          <span class="scanner-note tip" data-tip="Somente cenários sobre reservas observadas e o tick original de saída. Taxas adicionais de provedor e prioridade são hipóteses explícitas, não operações confirmadas.">MODELO · SEM EXECUÇÃO ⓘ</span>
+        </div>
+        <p id="economicNote" class="shadow-analysis-note">Clique em ATUALIZAR ANÁLISE acima para consultar o relatório autenticado. O lucro SHADOW já desconta a taxa da curva Pump.fun e inclui o impacto do tamanho; custos externos serão estimados separadamente.</p>
+        <div class="shadow-analysis-kpis">
+          <div><span>Auditoria</span><b id="economicStatus">NÃO CONSULTADA</b></div>
+          <div><span>Trades avaliáveis</span><b id="economicQualified">—</b></div>
+          <div><span>P/L imediato parcial</span><b id="economicBase">—</b></div>
+          <div><span>P/L hipotético Local*</span><b id="economicRoute">—</b></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>Atraso alvo</th><th>Cotações válidas</th><th>Atraso mediano observado</th>
+              <th>P/L original, mesmo grupo</th><th>P/L com cotação posterior</th><th>P/L Local estimado*</th>
+            </tr></thead>
+            <tbody id="economicRows"><tr><td colspan="6" class="empty">Nenhum cenário consultado.</td></tr></tbody>
+          </table>
+        </div>
+        <p id="economicFooter" class="shadow-analysis-note">* Cenário de sensibilidade, não preço confirmado: PumpPortal Local 0,5% na compra e 0,5% na venda, duas taxas-base de rede de 0,000005 SOL e prioridade suposta de 0,00005 SOL por lado. A taxa Pump.fun de 1,25% por lado já está no P/L inicial. Não inclui todos os custos nem perda por execução ou falhas. Cada linha tem uma amostra diferente; nunca compare totais entre linhas sem igualar os trades.</p>
+      </article>
     </section>
 
     <section id="feed" class="section">
@@ -295,6 +318,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-campaign-v1"></script>
+<script type="module" src="./dashboard.js?v=20261009-economic-audit-v1"></script>
 </body>
 </html>
