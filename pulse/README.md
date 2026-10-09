@@ -112,6 +112,20 @@ A partir da revisão:
 - **Não há evidência de um novo fechamento v17+ até rodar uma janela autenticada.** Uma versão publicada não significa que um trade ou P/L tenha sido registrado.
 - A decisão original permanece: **não contratar host 24/7 antes de demonstrar vantagem estatística em SHADOW**. O coletor persistente está preparado no código mas **não foi ativado** em infraestrutura paga. Sem ordem real.
 
+## Etapa 2d — banca pequena sem reutilizar dinheiro de posições abertas (somente staging)
+
+Em preparação na branch `pulse-etapa2-staging-20261009`, **NÃO PUBLICADO NO MAIN/VERCEL/SUPABASE** até aprovação de um único release, quando o limite de builds permitir. O relatório `pulse-shadow-report` passará a expor `capital_audit`, e a seção SHADOW do painel mostrará a simulação **"Quanto renderia uma banca limitada?"**. Nenhuma tabela de dinheiro real ou chave privada foi criada.
+
+- **Banca hipotética fixa** `0.20 SOL`, entradas em `0.01` e `0.02 SOL`, **uma posição de cada vez** e trava de perda acumulada `0.01 SOL` (5% da banca inicial, calculado depois da venda simulada). São parâmetros somente de estudo, não botões que autorizem execução.
+- Para cada trade elegível, exige reservas de entrada zero-delay observadas, reservas da saída original, timestamp coerente, status `CLOSED`, decimal 6 e reconciliação do P/L original a `1e-7 SOL`. Trades sem provas são excluídos, nunca recebem ganho/perda inventado.
+- Ordena trades por `entry_ts`; se uma posição ainda estaria aberta, **descarta oportunidades concomitantes**, não duplica os `0.20 SOL` da banca. Também informa exclusões por saldo insuficiente, duplicidade, dados inconsistentes e trava de perda.
+- Recalcula a quantidade de tokens pela bonding curve para a entrada escolhida (não escala o P/L linearmente). No cenário Local desconta **0,5% no valor bruto da compra e da venda**, duas taxas-base de rede `0.000005 SOL` e duas prioridades **hipotéticas** `0.00005 SOL`, sem cobrar de novo a taxa da curva Pump.fun (já contida no retorno).
+- O motor **não reexecuta gatilhos de saída** ao redimensionar stakes; usa a **mesma saída histórica original**. Não incorpora atraso, block inclusion, tx falhas/rent, Jito, streaming/RPC, token decimais verificados, queda de liquidez, MEV ou mudança de regras. Portanto o saldo final é **contrafactual**, não um backtest executável nem uma garantia de limite de perdas.
+
+**Reprodução local independente (snapshot dos 31 trades, 30 válidos em 2026-10-09):** banca inicial de `0.200000 SOL`, entrada `0.010000 SOL` => saldo final contrafactual `0.204958371 SOL` com 30 trades e nenhuma sobreposição; entrada `0.020000 SOL` => `0.212939936 SOL` com 30 trades e nenhuma sobreposição. Os custos continuam incompletos e a cotação posterior do estudo da Etapa 2 resultou negativa para a subamostra com atraso observado. **Não usar esses saldos para habilitar live trading.**
+
+Após testes e quando o plano Vercel aceitar novo build, fazer **uma só integração revisada à main** da branch de staging, depois verificar produção e deploy da Edge Function atualizado uma única vez. Enquanto isso, produção permanece em `pulse-shadow-report v7` e `pulse-benchmark-feeds v18` e o site usa última build bem-sucedida. Não confundir branch com deploy.
+
 ## Etapa 2c — trilhas de reserva e replay de saída atrasada (SHADOW somente)
 
 Publicado em 09/10/2026: `pulse-benchmark-feeds` **v18** captura `metadata.reserve_tape_v1` para cada entrada SHADOW a partir desta versão, sem modificar os antigos trades; `pulse-shadow-report` **v7** retorna `delayed_exit_replay`. O painel inclui **"E se entrássemos atrasados e vendêssemos depois?"**.
