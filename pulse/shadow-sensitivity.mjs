@@ -59,3 +59,40 @@ export function latencySensitivity({ stakeSol, snapshots, tokenDecimals = 6, pro
     return { delayMs, status: "OBSERVED_RESERVE_SCENARIO", entryTokens: tokens, priceSol: stakeSol / tokens };
   });
 }
+
+
+// Evaluate delayed ENTRY on the same observed V1 EXIT state. The V1 exit
+// reserve snapshot is not currently stored, so proportional proceeds are an
+// explicit approximation, not a replay of the bonding curve nor an executable
+// exit quote. Never change the original recorded trade or its P/L.
+export function delayedEntryPnlScenarios({
+  stakeSol, originalEntryTokens, exitGrossSol, exitProtocolFeeSol = 0,
+  latencySnapshots = [], additionalRoundTripCostsSol = null,
+} = {}) {
+  for (const [key, value] of Object.entries({
+    stakeSol, originalEntryTokens, exitGrossSol, exitProtocolFeeSol,
+  })) finiteNonnegative(value, key);
+  if (stakeSol === 0 || originalEntryTokens === 0) throw new RangeError("stake and tokens must be > 0");
+  if (additionalRoundTripCostsSol !== null) finiteNonnegative(additionalRoundTripCostsSol, "additionalRoundTripCostsSol");
+  const byDelay = new Map(latencySnapshots.map(s => [s.target_delay_ms, s]));
+  return LATENCY_DELAYS_MS.map(delayMs => {
+    const snapshot = byDelay.get(delayMs);
+    const tokens = Number(snapshot?.modeled_entry_tokens);
+    if (!snapshot || snapshot.status !== "MODELED_QUOTE_FROM_OBSERVED_RESERVES" ||
+        !Number.isFinite(tokens) || tokens <= 0) {
+      return { delayMs, status: "MISSING_VALID_OBSERVATION", approximateNetPnlSol: null,
+        approximateNetPnlPct: null, estimatedWithFullCosts: false };
+    }
+    const ratio = tokens / originalEntryTokens;
+    const gross = exitGrossSol * ratio;
+    const protocolFee = exitProtocolFeeSol * ratio;
+    const approximateNetPnlSol = gross - protocolFee - stakeSol -
+      (additionalRoundTripCostsSol ?? 0);
+    return { delayMs, status: "PROPORTIONAL_EXIT_APPROXIMATION",
+      approximateNetPnlSol, approximateNetPnlPct: 100 * approximateNetPnlSol / stakeSol,
+      entryTokens: tokens, ratioToOriginalEntry: ratio,
+      estimatedWithFullCosts: false,
+      additionalCostsIncluded: additionalRoundTripCostsSol !== null,
+      caveat: "Exit proceeds scaled by tokens. Not a reserve replay; extra costs unknown unless explicitly provided." };
+  });
+}
