@@ -267,6 +267,7 @@ async function benchmarkFeeds(){
     var prepared=Number(data.shadow_entries_created||0),closed=Number(data.shadow_closed_in_window||0);
     if(closed>0) pulseToast("Pulse SHADOW: "+closed+" saída(s) simulada(s) na mesma janela, "+prepared+" entrada(s) preparada(s). Nenhuma ordem real.");
     else if(prepared>0) pulseToast("Pulse SHADOW: "+prepared+" entrada(s) preparada(s); "+Number(data.shadow_marks_in_window||0)+" marcação(ões). Saída pode depender de outra janela.");
+    else if(Number(data.shadow_quote_quality?.missing_quote||0)>0) pulseToast("Atenção: "+Number(data.shadow_quote_quality.missing_quote)+" sinal(is) PASS não tiveram cotação SHADOW válida. Consulte a auditoria do feed; nenhuma entrada foi inventada.");
     else if(Number(events.total||0)===0) pulseToast("Observação concluída: nenhum trade recebido das wallets monitoradas nesta janela.");
     else pulseToast("Observação concluída: "+Number(events.total||0)+" evento(s). Sem nova entrada SHADOW válida.");
     await refresh(true);
