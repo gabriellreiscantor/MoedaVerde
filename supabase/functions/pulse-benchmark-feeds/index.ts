@@ -346,7 +346,10 @@ Deno.serve(async (req: Request) => {
 
   try {
     const registry = await getProbeWallets(userId);
-    const selection = selectProbeWallets(registry, Math.floor(Date.now() / PROBE_WINDOW_MS));
+    // Five anonymous subscription slots total; reserve stream capacity for exits.
+    const ANONYMOUS_FEED_SLOTS = 5;
+    const WALLET_PROBE_SLOTS = 3;
+    const selection = selectProbeWallets(registry, Math.floor(Date.now() / PROBE_WINDOW_MS), WALLET_PROBE_SLOTS);
     const probes = selection.selected;
     if (!probes.length) return json({ ok: false, error: "NO_ACTIVE_PULSE_WALLET" }, 409);
 
@@ -362,7 +365,9 @@ Deno.serve(async (req: Request) => {
     // Raw reserve observations are cold-path evidence, never executable quotes.
     const reserveObservations = new Map<string, Array<{ delay_ms: number; observed_ts: string; v_sol_raw: number; v_tokens_raw: number }>>();
     const pumpdevSubscriptions = new Set<string>();
-    const MAX_RESERVE_SUBSCRIPTIONS = 5;
+    const tokenStreamSkippedMints = new Set<string>();
+    const invalidEntryQuotes = new Set<string>();
+    const MAX_RESERVE_SUBSCRIPTIONS = Math.max(0, ANONYMOUS_FEED_SLOTS - wallets.length);
     let pumpdevSocket: WebSocket | null = null;
     const recordReserve = (signature: string, event: CapturedEvent, raw: Record<string, unknown>) => {
       const sol = numberOrNull(raw.vSolInBondingCurve);
@@ -379,15 +384,22 @@ Deno.serve(async (req: Request) => {
       shadowEntryEventBySignature.set(event.signature, event);
       recordReserve(event.signature, event, event.raw);
       const entry = buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1);
-      if (entry) {
-        entry.metadata.in_window_exit_monitoring = true;
-        inWindowPositions.set(event.signature, entry);
+      if (!entry) { invalidEntryQuotes.add(event.signature); return; }
+      entry.metadata.in_window_exit_monitoring = true;
+      inWindowPositions.set(event.signature, entry);
+      if (pumpdevSubscriptions.has(event.mint)) return;
+      if (pumpdevSubscriptions.size >= MAX_RESERVE_SUBSCRIPTIONS ||
+          pumpdevSocket?.readyState !== WebSocket.OPEN) {
+        tokenStreamSkippedMints.add(event.mint);
+        entry.metadata.no_token_stream_reason = "STREAM_CAPACITY_OR_CONNECTION_UNAVAILABLE";
+        return;
       }
-      if (!pumpdevSubscriptions.has(event.mint) &&
-          pumpdevSubscriptions.size < MAX_RESERVE_SUBSCRIPTIONS &&
-          pumpdevSocket?.readyState === WebSocket.OPEN) {
-        pumpdevSubscriptions.add(event.mint);
+      try {
         pumpdevSocket.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [event.mint] }));
+        pumpdevSubscriptions.add(event.mint);
+      } catch {
+        tokenStreamSkippedMints.add(event.mint);
+        entry.metadata.no_token_stream_reason = "TOKEN_SUBSCRIBE_SEND_FAILED";
       }
     };
     const status = {
@@ -428,7 +440,20 @@ Deno.serve(async (req: Request) => {
               if (rawSignature === signature) continue;
               recordReserve(signature, original, raw);
               const position = inWindowPositions.get(signature);
-              if (position && position.status === "OPEN") markShadowInWindow(position, raw, receivedTsMs);
+              if (position && position.status === "OPEN") {
+                markShadowInWindow(position, raw, receivedTsMs);
+                if (position.status === "CLOSED" && pumpdevSubscriptions.has(mint)) {
+                  const anyStillOpen = [...inWindowPositions.values()].some(p => p.mint === mint && p.status === "OPEN");
+                  if (!anyStillOpen) {
+                    pumpdevSubscriptions.delete(mint);
+                    try {
+                      pumpdevSocket?.send(JSON.stringify({ method: "unsubscribeTokenTrade", keys: [mint] }));
+                    } catch {
+                      status.pumpdev.error = status.pumpdev.error || "TOKEN_UNSUBSCRIBE_SEND_FAILED";
+                    }
+                  }
+                }
+              }
             }
           }
           const event = normalize(provider, raw, receivedTsMs);
@@ -550,6 +575,12 @@ Deno.serve(async (req: Request) => {
       pass_signals: passSignals,
       quoted_entries: shadowEntries.length,
       missing_quote: unquotedPasses,
+      rejected_entry_no_valid_reserves: invalidEntryQuotes.size,
+      missing_token_stream_count: tokenStreamSkippedMints.size,
+      missing_token_stream_mints: [...tokenStreamSkippedMints].slice(0,10),
+      max_wallet_streams: WALLET_PROBE_SLOTS,
+      max_token_streams: MAX_RESERVE_SUBSCRIPTIONS,
+      max_anonymous_subscriptions: ANONYMOUS_FEED_SLOTS,
       note: "A PASS is a decision, not an entry: only quoted entries are actual SHADOW simulations.",
     };
 
@@ -605,6 +636,8 @@ Deno.serve(async (req: Request) => {
       wallets: probes.map((p) => ({ address: p.address, alias: p.alias || null, category: p.category || null })),
       probe_coverage: selection.counts,
       probe_rotation_policy: selection.rotation_policy,
+      anonymous_feed_budget: { max_total: ANONYMOUS_FEED_SLOTS, wallet_keys: wallets.length,
+        token_stream_capacity: MAX_RESERVE_SUBSCRIPTIONS, sampled_not_full_market: true },
       duration_ms: durationMs,
       providers: status,
       events: {
