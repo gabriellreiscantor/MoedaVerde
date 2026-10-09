@@ -189,8 +189,54 @@ function renderShadow(){
   el("shadowRows").innerHTML=html||"<tr><td colspan='11' class='empty'>Ainda não existe entrada shadow.</td></tr>";
 }
 
+// Wallet discovery counts are observational, never proof of a copyable edge.
+function renderWalletEvidence(){
+  var summary=el("walletEvidenceSummary"), body=el("walletEvidenceRows");
+  if(!summary || !body)return;
+  if(state.shadowReportError){
+    summary.textContent="Falha ao consultar relatório autenticado. Nenhuma wallet foi qualificada.";
+    body.innerHTML="<tr><td colspan='7' class='empty'>Evidência indisponível.</td></tr>";
+    return;
+  }
+  var r=state.shadowReport;
+  if(!r || !Array.isArray(r.wallet_audit)){
+    summary.textContent="Aguardando análise. Scanner mede atividade; somente operações SHADOW completas podem sustentar avaliação de cópia.";
+    body.innerHTML="<tr><td colspan='7' class='empty'>Clique em Atualizar análise.</td></tr>";
+    return;
+  }
+  var audits=r.wallet_audit;
+  var discovery=audits.filter(function(w){return w.discovery!=null;}).length;
+  var copy=audits.filter(function(w){return Number(w.closed_trades)>0;}).length;
+  var allClosed=audits.reduce(function(sum,w){return sum+Number(w.closed_trades||0);},0);
+  var catalogOk=r.wallet_audit_scope?.discovered_catalog_available===true;
+  summary.textContent=audits.length+" wallet(s) no relatório · "+discovery+" do histórico de discovery · "+
+    copy+" com saída SHADOW · "+allClosed+" trade(s) encerrado(s). "+
+    (catalogOk?"Histórico de discovery disponível.":"Histórico de discovery indisponível: cobertura parcial. ")+
+    "São necessários mais dados, latência e custos verificados; nenhuma wallet foi aprovada.";
+  var html=audits.slice(0,20).map(function(w){
+    var closed=Number(w.closed_trades||0);
+    var pnl=w.modeled_pnl_sol==null?null:Number(w.modeled_pnl_sol);
+    var pnlClass=pnl==null?"muted":pnl>0?"decision-pass":pnl<0?"side-sell":"muted";
+    var samples=w.delayed_exit_revaluation||{};
+    var sample250=Number(samples["250ms"]?.sample_count||0);
+    var sample500=Number(samples["500ms"]?.sample_count||0);
+    var status=w.evaluation_status==="DISCOVERY_ONLY"?"APENAS DISCOVERY":
+      w.evaluation_status==="MANUAL_RESEARCH_REVIEW_ONLY"?"REVISÃO MANUAL":"EVIDÊNCIA INSUFICIENTE";
+    var reasons=Array.isArray(w.evidence_gaps)?w.evidence_gaps.join(", "):"";
+    var scans=w.discovery?.scan_count==null?"—":Number(w.discovery.scan_count);
+    return "<tr><td class='mono' title='"+esc(w.wallet)+"'>"+esc(short(w.wallet,5))+
+      "</td><td>"+scans+"</td><td>"+closed+"</td><td class='"+pnlClass+"'>"+
+      (pnl===null||!Number.isFinite(pnl)?"—":fmtSol(pnl,6))+"</td><td>"+
+      sample250+" / "+sample500+"</td><td>"+Number(w.costs_complete||0)+" / "+closed+
+      "</td><td class='tip muted' data-tip='"+esc(reasons||"Avaliação humana exigida; SHADOW não é execução.")+
+      "'>"+esc(status)+"</td></tr>";
+  }).join("");
+  body.innerHTML=html||"<tr><td colspan='7' class='empty'>Ainda sem wallets para avaliar.</td></tr>";
+}
+
 // Report is cold-path and refreshes on demand, never every 3s.
 function renderShadowLatency(){
+  renderWalletEvidence();
   var r=state.shadowReport, err=state.shadowReportError;
   el("shadowLatencyStatus").textContent=err?"ERRO":state.shadowReportLoading?"CONSULTANDO":!r?"NÃO CONSULTADO":Number(r.qualified_delay_points||0)>0?"PARCIAL · COM DADOS":"SEM AMOSTRA VÁLIDA";
   el("shadowLatencyTrades").textContent=r?Number(r.count||0):"—";
