@@ -258,13 +258,14 @@ function renderWalletEvidence(){
 // Report is cold-path and refreshes on demand, never every 3s.
 function renderCapitalAudit(){
   var audit=state.shadowReport?.capital_audit;
-  var note=el("capitalAuditNote"),table=el("capitalAuditRows"),footer=el("capitalAuditFooter");
-  if(!note||!table||!footer)return;
+  var note=el("capitalAuditNote"),table=el("capitalAuditRows"),footer=el("capitalAuditFooter"),paired=el("capitalPairedRows");
+  if(!note||!table||!footer||!paired)return;
   if(state.shadowReportError||audit?.status!=="CAPITAL_CONSTRAINED_SHADOW_HISTORICAL"||
     !Array.isArray(audit.cases)){
     note.textContent=state.shadowReportError?"Falha ao carregar o relatório autenticado.":
       "Clique em ATUALIZAR ANÁLISE para consultar a simulação histórica de banca.";
     table.innerHTML="<tr><td colspan='6' class='empty'>Sem auditoria de capital disponível.</td></tr>";
+    paired.innerHTML="<tr><td colspan='6' class='empty'>Sem amostra comparável disponível.</td></tr>";
     footer.textContent="Nenhuma carteira, depósito, saldo real ou ordem é acessada por este painel.";
     return;
   }
@@ -285,9 +286,22 @@ function renderCapitalAudit(){
       "<td>"+(x.halted_on_loss_limit?"SIM":"NÃO")+"</td></tr>";
   }).join("");
   table.innerHTML=html||"<tr><td colspan='6' class='empty'>Nenhuma posição válida.</td></tr>";
+  var pairedData=Array.isArray(audit.paired_cases)?audit.paired_cases:[];
+  paired.innerHTML=pairedData.map(function(x){
+    var pnl=x.modeled_net_pnl_sol,css=pnl==null?"muted":
+      Number(pnl)>0?"decision-pass":Number(pnl)<0?"side-sell":"muted";
+    return "<tr><td>"+Number(x.stake_sol).toFixed(3)+" SOL</td>"+
+      "<td>"+Number(x.target_delay_ms||0)+" ms</td>"+
+      "<td>"+Number(audit.paired_trade_count||0)+"</td>"+
+      "<td>"+Number(x.accepted_trades||0)+"</td>"+
+      "<td class='"+css+"'>"+fmtSol(Number(x.final_balance_sol),6)+"</td>"+
+      "<td class='"+css+"'>"+fmtSol(Number(pnl),6)+"</td></tr>";
+  }).join("")||"<tr><td colspan='6' class='empty'>Ainda sem pares validados.</td></tr>";
   footer.textContent="* Operações sobrepostas, insuficiência de saldo, limite de perda e dados inválidos são contabilizados separadamente. "+
     "Saldo é HIPOTÉTICO: compra por reserva observada e venda no tick original, sem nova regra de saída, sem fill on-chain. "+
     "Tarifa Pump.fun da curva incluída; taxa Local/priority é cenário, outras despesas faltam. "+
+    "O quadro pareado filtra as MESMAS operações cotáveis em 0 e 50 ms alvo; ausência de tick NÃO vira perda zero. "+
+    "Preço atrasado usa observação pós-alvo e saída original: NÃO reexecuta gatilho de venda. "+
     "Uma memecoin pode perder toda a exposição e stop não garante preservação do saldo.";
 }
 
