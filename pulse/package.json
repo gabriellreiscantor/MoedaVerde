@@ -7,7 +7,9 @@
   "scripts": {
     "start": "node --env-file=.env src/index.mjs",
     "mock": "node src/index.mjs --mock",
-    "test": "node --test"
+    "test": "node --test",
+    "observer": "node --env-file=.env src/observer.mjs",
+    "observer:mock": "node src/observer.mjs --mock"
   },
   "engines": {
     "node": ">=20"
