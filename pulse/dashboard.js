@@ -256,7 +256,52 @@ function renderWalletEvidence(){
 }
 
 // Report is cold-path and refreshes on demand, never every 3s.
+function renderEconomicAudit(){
+  var r=state.shadowReport?.economic_audit||null;
+  var failed=!!state.shadowReportError;
+  var status=el("economicStatus"),rows=el("economicRows"),notes=el("economicNote"),
+    foot=el("economicFooter"),base=el("economicBase"),route=el("economicRoute"),qualified=el("economicQualified");
+  if(!status||!rows||!notes||!foot||!base||!route||!qualified)return;
+  if(failed||!r||r.status!=="RESEARCH_SCENARIOS_NOT_EXECUTABLE_PNL"||!Array.isArray(r.scenario_delays)){
+    status.textContent=failed?"ERRO":r?"RELATÓRIO INVÁLIDO":"NÃO CONSULTADO";
+    qualified.textContent=base.textContent=route.textContent="—";
+    notes.textContent=failed?"Auditoria indisponível: nenhum valor econômico exibido.":"Clique em ATUALIZAR ANÁLISE para carregar o relatório econômico autenticado.";
+    rows.innerHTML="<tr><td colspan='6' class='empty'>Sem dados auditados.</td></tr>";
+    foot.textContent="Taxas reais de execução, prioridade, Jito e confirmação on-chain ainda NÃO foram medidas. Nenhuma ordem real foi feita.";
+    return;
+  }
+  status.textContent="PARCIAL · CUSTOS HIPOTÉTICOS";
+  qualified.textContent=String(Number(r.eligible_closed_trades||0))+" trades";
+  var immediate=r.scenario_delays.find(function(x){return x.target_delay_ms===0;})||null;
+  var immediateRoute=immediate?.profiles?.find(function(x){return x.id==="LOCAL_PRIORITY_50K";});
+  var immediatePnl=immediate?.delayed_same_exit_pnl_sol;
+  var routePnl=immediateRoute?.estimated_pnl_sol;
+  base.textContent=immediatePnl==null?"—":fmtSol(immediatePnl,6);
+  route.textContent=routePnl==null?"—":fmtSol(routePnl,6);
+  notes.textContent="Amostra: "+Number(r.eligible_closed_trades||0)+" trades de "+
+    Number(r.eligible_wallets||0)+" wallet(s) e "+Number(r.eligible_mints||0)+
+    " mint(s). Curva Pump.fun 1,25% por lado e impacto já descontados. Valores adicionais são ESTIMATIVAS de rota, não execuções.";
+  var html=r.scenario_delays.map(function(x){
+    var n=Number(x.observed_count||0),eligible=Number(x.eligible_total||0);
+    var route=x.profiles?.find(function(p){return p.id==="LOCAL_PRIORITY_50K";});
+    var a=x.comparable_original_pnl_sol,b=x.delayed_same_exit_pnl_sol,c=route?.estimated_pnl_sol;
+    var css=function(v){return v==null?"muted":Number(v)>0?"decision-pass":Number(v)<0?"side-sell":"muted";};
+    return "<tr><td>"+Number(x.target_delay_ms||0)+" ms</td>"+
+      "<td>"+n+" / "+eligible+"</td>"+
+      "<td>"+(x.median_observed_delay_ms==null?"—":fmtMs(x.median_observed_delay_ms))+"</td>"+
+      "<td class='"+css(a)+"'>"+(a==null?"—":fmtSol(a,6))+"</td>"+
+      "<td class='"+css(b)+"'>"+(b==null?"—":fmtSol(b,6))+"</td>"+
+      "<td class='"+css(c)+"'>"+(c==null?"—":fmtSol(c,6))+"</td></tr>";
+  }).join("");
+  rows.innerHTML=html||"<tr><td colspan='6' class='empty'>Sem cotações.</td></tr>";
+  foot.textContent="* PumpPortal Local 0,5% em cada lado + rede base 0,000005 SOL/lado + prioridade HIPOTÉTICA 0,00005 SOL/lado. NÃO é tarifa dinâmica medida. "+
+    "O P/L inicial já incorpora Pump.fun 1,25% por lado, evitando dupla cobrança. "+
+    "Cada atraso tem apenas os trades observados; preço depois do atraso pode ter ocorrido ainda mais tarde. "+
+    "Saída permanece no tick original: não é replay do Exit Engine. Falhas, rent, Jito, slippage de confirmação e custo de dados não modelados. Sem ordens reais.";
+}
+
 function renderShadowLatency(){
+  renderEconomicAudit();
   renderWalletEvidence();
   var r=state.shadowReport, err=state.shadowReportError;
   el("shadowLatencyStatus").textContent=err?"ERRO":state.shadowReportLoading?"CONSULTANDO":!r?"NÃO CONSULTADO":Number(r.qualified_delay_points||0)>0?"PARCIAL · COM DADOS":"SEM AMOSTRA VÁLIDA";
