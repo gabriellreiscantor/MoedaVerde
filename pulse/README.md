@@ -10,7 +10,7 @@ Fonte de verdade:
 
 - `/MOEDAVERDE_PULSE_SUPER_PROMPT.md`
 
-## Estado atual — Phase 1 + discovery scanner
+## Estado atual — listener + discovery + shadow entry + Exit Engine V1
 
 Implementado:
 
@@ -31,7 +31,12 @@ Implementado:
 - benchmark manual PumpDev × PumpPortal para a mesma wallet;
 - scanner manual de 30s em PumpDev para descobrir wallets candidatas em lançamentos novos;
 - ranking de candidatas por tamanho/frequência observados, sem previsão e sem autoaprovação;
-- persistência dos scans e candidatas no Supabase.
+- persistência dos scans e candidatas no Supabase;
+- PASS real de wallet B criando entrada shadow;
+- quote shadow V1 usando reservas pós-trade da bonding curve;
+- Exit Engine V1 experimental com take profit, trailing, hard stop e time stop;
+- persistência de MFE/MAE, tempo em posição e P/L shadow;
+- execução real continua desligada.
 
 Ainda NÃO implementado:
 
@@ -76,6 +81,16 @@ PumpDev foi adicionado como segundo feed. O Pulse compara PumpDev × PumpPortal 
 O scanner de discovery usa PumpDev em modo anônimo/shadow: assina `subscribeNewToken`, acompanha até 5 tokens recém-lançados via `subscribeTokenTrade`, ignora o creator da própria moeda e ranqueia outras wallets por compras observadas. O score é apenas triagem de atividade/tamanho; não prevê lucro e não promove automaticamente uma wallet para copy.
 
 As APIs internas/reverse-engineered do Pump.fun ficam como camada futura de enrichment/qualificação. Elas não entram no hot path e não são tratadas como dependência estável até serem validadas ao vivo.
+
+## Exit Engine V1 experimental
+
+Regras iniciais de laboratório:
+- take profit: +12% líquido modelado;
+- trailing: ativa em +6% e sai após devolução de 3 p.p.;
+- hard stop: -8%;
+- time stop: 20s quando o resultado líquido ainda está abaixo de +2%.
+
+Esses números são parâmetros experimentais para gerar amostra, não parâmetros validados nem instrução de execução real. O custo atual inclui fee da bonding curve e price impact modelado; network fee, priority fee e tips ainda não estão completos.
 
 ## Segurança
 
