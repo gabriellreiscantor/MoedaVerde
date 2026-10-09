@@ -98,11 +98,13 @@ function renderBenchmark(){
   el("benchPumpDev").textContent=(b.pumpdev_connected?"OK":"FALHA")+" · "+pd;
   el("benchPumpPortal").textContent=(b.pumpportal_connected?"OK":"FALHA")+" · "+pp;
   el("benchMatched").textContent=matched;
-  var winner={pumpdev:"PUMPDEV",pumpportal:"PUMPPORTAL",tie:"EMPATE",no_sample:"SEM AMOSTRA",connection_error:"ERRO DE CONEXÃO"}[b.winner]||"—";
+  var winner=(matched===0&&pd>0&&pp===0)?"PUMPDEV RECEBEU / PORTAL 0":(matched===0&&pp>0&&pd===0)?"PUMPPORTAL RECEBEU / DEV 0":({pumpdev:"PUMPDEV",pumpportal:"PUMPPORTAL",tie:"EMPATE",no_sample:"SEM PAREAMENTO",connection_error:"ERRO DE CONEXÃO"}[b.winner]||"—");
   el("benchWinner").textContent=winner;
   var when=fmtTime(b.created_at),secs=Math.round(Number(b.duration_ms||0)/1000);
   if(b.winner==="no_sample"){
-    el("benchSummary").textContent="Último teste "+when+" · "+secs+"s. Os dois feeds conectaram, mas a wallet não negociou nesse intervalo. Isso não é erro.";
+    if(pd>0&&pp===0) el("benchSummary").textContent="Último teste "+when+" · "+secs+"s. PumpDev recebeu "+pd+" evento(s); PumpPortal conectou, mas recebeu 0. Ainda não há comparação pareada de latência.";
+    else if(pp>0&&pd===0) el("benchSummary").textContent="Último teste "+when+" · "+secs+"s. PumpPortal recebeu "+pp+" evento(s); PumpDev recebeu 0. Ainda não há comparação pareada de latência.";
+    else el("benchSummary").textContent="Último teste "+when+" · "+secs+"s. Os dois feeds conectaram, mas nenhuma wallet monitorada negociou nesse intervalo.";
   }else if(b.winner==="connection_error"){
     el("benchSummary").textContent="Último teste "+when+" · houve falha de conexão em pelo menos um feed.";
   }else{
