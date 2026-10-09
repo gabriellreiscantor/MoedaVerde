@@ -256,6 +256,36 @@ function renderWalletEvidence(){
 }
 
 // Report is cold-path and refreshes on demand, never every 3s.
+function renderDelayedExitReplay(){
+  var data=state.shadowReport?.delayed_exit_replay;
+  var note=el("delayedExitReplayNote"),body=el("delayedExitReplayRows"),footer=el("delayedExitReplayFooter");
+  if(!note||!body||!footer)return;
+  if(state.shadowReportError||data?.status!=="SPARSE_TICK_RETRIGGER_RESEARCH_ONLY"||!Array.isArray(data.summary)){
+    note.textContent=state.shadowReportError?"Falha ao consultar o relatório autenticado.":"Clique em ATUALIZAR ANÁLISE para consultar o replay com dados reais.";
+    body.innerHTML="<tr><td colspan='5' class='empty'>"+(state.shadowReportError?"Sem relatório disponível.":"Ainda não consultado.")+"</td></tr>";
+    footer.textContent="Replay somente com ticks observados: P/L ausente continua ausente.";
+    return;
+  }
+  var noTape=Math.max(0,...data.summary.map(function(x){return Number(x.no_reserve_tape_count||0);}));
+  note.textContent="Amostra recente de "+Number(data.summary[0]?.closed_scanned||0)+
+    " trades encerrados. "+noTape+" ainda não têm a nova trilha de reservas. "+
+    "Saída reexecutada exige um gatilho observado após a entrada atrasada; não substitui confirmação on-chain.";
+  body.innerHTML=data.summary.map(function(x){
+    var pnl=x.modeled_pnl_sol;
+    var css=pnl==null?"muted":Number(pnl)>0?"decision-pass":Number(pnl)<0?"side-sell":"muted";
+    return "<tr><td>"+Number(x.target_delay_ms||0)+" ms</td>"+
+      "<td>"+Number(x.observed_exit_count||0)+" / "+Number(x.closed_scanned||0)+"</td>"+
+      "<td>"+Number(x.no_reserve_tape_count||0)+"</td>"+
+      "<td>"+Number(x.censored_count||0)+
+      (Number(x.other_excluded_count||0)>0?" · "+Number(x.other_excluded_count)+" excluído(s)":"")+"</td>"+
+      "<td class='"+css+"'>"+(pnl==null?"—":fmtSol(pnl,6))+"</td></tr>";
+  }).join("")||"<tr><td colspan='5' class='empty'>Sem operações.</td></tr>";
+  footer.textContent="* Replay somente dos trades que dispararam saída nos ticks esparsos observados. "+
+    "Não é possível afirmar que outros trades perderam ou ganharam. "+
+    "Horizonte futuro é limitado (até 5s de observação após saída original, se disponível), "+
+    "dados truncados e operações antigas ficam de fora. Não mede slippage de inclusão nem custos completos; SHADOW ONLY.";
+}
+
 function renderStakeSensitivity(){
   var r=state.shadowReport?.stake_sensitivity;
   var body=el("stakeSensitivityRows"),note=el("stakeSensitivityNote"),footer=el("stakeSensitivityFooter");
@@ -338,6 +368,7 @@ function renderEconomicAudit(){
 function renderShadowLatency(){
   renderEconomicAudit();
   renderStakeSensitivity();
+  renderDelayedExitReplay();
   renderWalletEvidence();
   var r=state.shadowReport, err=state.shadowReportError;
   el("shadowLatencyStatus").textContent=err?"ERRO":state.shadowReportLoading?"CONSULTANDO":!r?"NÃO CONSULTADO":Number(r.qualified_delay_points||0)>0?"PARCIAL · COM DADOS":"SEM AMOSTRA VÁLIDA";
