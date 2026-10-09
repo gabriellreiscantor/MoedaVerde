@@ -165,7 +165,11 @@ Deno.serve(async (req: Request) => {
     await new Promise<void>((resolve) => {
       ws = new WebSocket("wss://pumpdev.io/ws");
 
-      const finishTimer = setTimeout(() => resolve(), durationMs);
+      let rotationTimer: number;
+      const finishTimer = setTimeout(() => {
+        clearInterval(rotationTimer);
+        resolve();
+      }, durationMs);
       const sendRotation = (change: { subscribe: string[]; unsubscribe: string[] }) => {
         if (!ws || ws.readyState !== WebSocket.OPEN) return;
         // Unsubscribe before adding a replacement so the in-flight maximum
@@ -179,7 +183,7 @@ Deno.serve(async (req: Request) => {
           stats.token_subscriptions++;
         }
       };
-      const rotationTimer = setInterval(() => {
+      rotationTimer = setInterval(() => {
         if (ws?.readyState === WebSocket.OPEN) {
           try { sendRotation(rotation.rotate(Date.now())); }
           catch { stats.control_errors.push("TOKEN_ROTATION_SEND_FAILED"); }
@@ -266,11 +270,7 @@ Deno.serve(async (req: Request) => {
         if (event.code !== 1000) stats.control_errors.push(`CLOSED_${event.code}`);
       };
 
-      setTimeout(() => {
-        clearTimeout(finishTimer);
-        clearInterval(rotationTimer);
-        resolve();
-      }, durationMs + 250);
+
     });
 
     try { ws?.send(JSON.stringify({ method: "unsubscribeNewToken" })); } catch {}
