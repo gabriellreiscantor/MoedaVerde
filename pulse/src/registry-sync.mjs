@@ -10,7 +10,7 @@ export class PulseRegistrySync {
   constructor({ url, key, userId, request = fetch, clock = Date.now,
     refreshMs = DEFAULT_REFRESH_MS, staleMs = DEFAULT_STALE_MS } = {}) {
     if (!/^https:\/\//.test(String(url||"")) ||
-        !String(key||"") || !/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(String(userId||""))) {
+        !String(key||"") || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(userId||""))) {
       throw new Error("Registry sync requires server-side Supabase URL, key and user UUID");
     }
     if (!(staleMs > refreshMs) || refreshMs < 10000) throw new RangeError("Invalid registry refresh interval");
