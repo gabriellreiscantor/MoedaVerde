@@ -33,7 +33,7 @@ export function summarizeShadowCampaign(report, closedTotal, openTotal) {
 
 export function shouldContinueShadowCampaign({
   windowsCompleted, stopRequested, pageVisible, sameUser, qualifiedCount,
-  maxWindows=SHADOW_CAMPAIGN_MAX_WINDOWS
+  maxWindows=SHADOW_CAMPAIGN_MAX_WINDOWS, stopOnTarget=true
 }) {
   if (stopRequested) return {continue:false,reason:"STOP_REQUESTED"};
   if (!pageVisible) return {continue:false,reason:"PAGE_NOT_VISIBLE"};
@@ -42,7 +42,7 @@ export function shouldContinueShadowCampaign({
       !Number.isInteger(maxWindows) || maxWindows < 1) {
     return {continue:false,reason:"INVALID_WINDOW_COUNT"};
   }
-  if (qualifiedCount >= SHADOW_CAMPAIGN_TARGET) return {continue:false,reason:"TARGET_REACHED"};
+  if (stopOnTarget && qualifiedCount >= SHADOW_CAMPAIGN_TARGET) return {continue:false,reason:"TARGET_REACHED"};
   if (windowsCompleted >= maxWindows) return {continue:false,reason:"BATCH_LIMIT_REACHED"};
   return {continue:true,reason:"CONTINUE"};
 }
