@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="../web/assets/icons/favicon-16.png">
 <link rel="shortcut icon" href="../web/assets/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./dashboard.css?v=20261008-1843">
+<link rel="stylesheet" href="./dashboard.css?v=20261009-0030">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -59,6 +59,7 @@
       </div>
       <div class="top-pills">
         <button id="testApiBtn" class="api-test-btn" type="button">TESTAR API</button>
+        <button id="benchmarkFeedsBtn" class="api-test-btn" type="button">MEDIR FEEDS 20S</button>
         <span id="apiPill" class="pill idle"><i></i>API NÃO TESTADA</span>
         <span id="streamPill" class="pill idle"><i></i>SEM EVENTOS</span>
         <span class="pill shadow"><i></i>SHADOW</span>
@@ -123,8 +124,8 @@
       <article class="card">
         <div class="table-wrap tall">
           <table>
-            <thead><tr><th>Recebido</th><th>Side</th><th>Wallet</th><th>Mint</th><th>Pool</th><th>Source→Rx</th><th>Resultado</th></tr></thead>
-            <tbody id="auditRows"><tr><td colspan="7" class="empty">Aguardando eventos.</td></tr></tbody>
+            <thead><tr><th>Recebido</th><th>Provider</th><th>Side</th><th>Wallet</th><th>Mint</th><th>Pool</th><th>Source→Rx</th><th>Resultado</th></tr></thead>
+            <tbody id="auditRows"><tr><td colspan="8" class="empty">Aguardando eventos.</td></tr></tbody>
           </table>
         </div>
       </article>
@@ -144,6 +145,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261008-1843"></script>
+<script type="module" src="./dashboard.js?v=20261009-0030"></script>
 </body>
 </html>

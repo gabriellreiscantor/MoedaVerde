@@ -30,6 +30,7 @@ function bind(){
   el("logoutBtn").onclick=function(){sb.auth.signOut();};
   el("refreshBtn").onclick=function(){refresh(true);};
   el("testApiBtn").onclick=testPumpPortalApi;
+  el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
     document.querySelectorAll(".nav").forEach(function(x){x.classList.toggle("active",x===btn);});
     var target=document.getElementById(btn.dataset.target); if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
@@ -41,7 +42,7 @@ async function refresh(){
     var since=todayIso();
     var results=await Promise.all([
       sb.from("pulse_wallets").select("address,alias,category,enabled,max_copy_latency_ms").order("category"),
-      sb.from("pulse_events").select("signature,wallet,mint,side,pool,source_event_ts,received_ts,source_to_received_ms").order("received_ts",{ascending:false}).limit(100),
+      sb.from("pulse_events").select("provider,signature,wallet,mint,side,pool,source_event_ts,received_ts,source_to_received_ms").order("received_ts",{ascending:false}).limit(100),
       sb.from("pulse_signals").select("signature,wallet,mint,decision,skip_reason,wallet_category,received_to_decision_ms,engine_only_ms,decision_ts").order("decision_ts",{ascending:false}).limit(250),
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since),
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","PASS"),
@@ -79,8 +80,8 @@ function renderFeed(){
 }
 function renderAudit(){
   var sigMap=new Map(state.signals.map(function(s){return [s.signature,s];}));
-  var html=state.events.map(function(e){var s=sigMap.get(e.signature);return "<tr><td>"+fmtTime(e.received_ts)+"</td><td class='"+(e.side==="BUY"?"side-buy":"side-sell")+"'>"+esc(e.side)+"</td><td class='mono' title='"+esc(e.wallet)+"'>"+esc(short(e.wallet,4))+"</td><td class='mono' title='"+esc(e.mint)+"'>"+esc(short(e.mint,4))+"</td><td>"+esc(e.pool||"—")+"</td><td>"+fmtMs(e.source_to_received_ms)+"</td><td class='"+(s&&s.decision==="PASS"?"decision-pass":"decision-skip")+"'>"+(s?esc(s.decision+(s.skip_reason?" · "+s.skip_reason:"")):"—")+"</td></tr>";}).join("");
-  el("auditRows").innerHTML=html||"<tr><td colspan='7' class='empty'>Aguardando eventos.</td></tr>";
+  var html=state.events.map(function(e){var s=sigMap.get(e.signature);return "<tr><td>"+fmtTime(e.received_ts)+"</td><td>"+esc(String(e.provider||"—").toUpperCase())+"</td><td class='"+(e.side==="BUY"?"side-buy":"side-sell")+"'>"+esc(e.side)+"</td><td class='mono' title='"+esc(e.wallet)+"'>"+esc(short(e.wallet,4))+"</td><td class='mono' title='"+esc(e.mint)+"'>"+esc(short(e.mint,4))+"</td><td>"+esc(e.pool||"—")+"</td><td>"+fmtMs(e.source_to_received_ms)+"</td><td class='"+(s&&s.decision==="PASS"?"decision-pass":"decision-skip")+"'>"+(s?esc(s.decision+(s.skip_reason?" · "+s.skip_reason:"")):"—")+"</td></tr>";}).join("");
+  el("auditRows").innerHTML=html||"<tr><td colspan='8' class='empty'>Aguardando eventos.</td></tr>";
 }
 function renderWallets(){
   var html=state.wallets.map(function(w){return "<tr><td><b>"+esc(w.alias||"Sem nome")+"</b></td><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,7))+"</td><td>"+esc(w.category)+"</td><td>"+Math.round(Number(w.max_copy_latency_ms)||0)+" ms</td><td class='"+(w.enabled?"decision-pass":"muted")+"'>"+(w.enabled?"ATIVA":"PAUSADA")+"</td></tr>";}).join("");
@@ -108,5 +109,31 @@ async function testPumpPortalApi(){
     pill.innerHTML="<i></i>API COM ERRO";
   }finally{
     btn.disabled=false; btn.textContent="TESTAR API";
+  }
+}
+
+
+async function benchmarkFeeds(){
+  var btn=el("benchmarkFeedsBtn"),pill=el("apiPill");
+  btn.disabled=true; btn.textContent="MEDINDO 20S…";
+  pill.className="pill idle"; pill.innerHTML="<i></i>PUMPDEV + PUMPPORTAL";
+  try{
+    var r=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:20000}});
+    if(r.error) throw r.error;
+    var data=r.data||{},events=data.events||{},cmp=data.comparison||{};
+    if(!data.ok) throw new Error("Um dos feeds não conectou");
+    pill.className="pill ok";
+    pill.innerHTML="<i></i>2 FEEDS OK · "+Number(events.total||0)+" EVENTOS";
+    var delta=cmp.avg_pumpdev_minus_pumpportal_ms;
+    var deltaText=Number.isFinite(Number(delta)) ? fmtMs(Math.abs(Number(delta))) : "sem amostra pareada";
+    var winner=Number(delta)<0 ? "PumpDev antes" : Number(delta)>0 ? "PumpPortal antes" : "empate/sem amostra";
+    pill.title="PumpDev "+Number(events.pumpdev||0)+" · PumpPortal "+Number(events.pumpportal||0)+" · pareados "+Number(cmp.matched_signatures||0)+" · "+winner+" "+deltaText;
+    await refresh(true);
+  }catch(e){
+    console.error("pulse feed benchmark",e);
+    pill.className="pill";
+    pill.innerHTML="<i></i>BENCHMARK COM ERRO";
+  }finally{
+    btn.disabled=false; btn.textContent="MEDIR FEEDS 20S";
   }
 }
