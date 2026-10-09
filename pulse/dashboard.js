@@ -256,6 +256,41 @@ function renderWalletEvidence(){
 }
 
 // Report is cold-path and refreshes on demand, never every 3s.
+function renderCapitalAudit(){
+  var audit=state.shadowReport?.capital_audit;
+  var note=el("capitalAuditNote"),table=el("capitalAuditRows"),footer=el("capitalAuditFooter");
+  if(!note||!table||!footer)return;
+  if(state.shadowReportError||audit?.status!=="CAPITAL_CONSTRAINED_SHADOW_HISTORICAL"||
+    !Array.isArray(audit.cases)){
+    note.textContent=state.shadowReportError?"Falha ao carregar o relatório autenticado.":
+      "Clique em ATUALIZAR ANÁLISE para consultar a simulação histórica de banca.";
+    table.innerHTML="<tr><td colspan='6' class='empty'>Sem auditoria de capital disponível.</td></tr>";
+    footer.textContent="Nenhuma carteira, depósito, saldo real ou ordem é acessada por este painel.";
+    return;
+  }
+  note.textContent="Banca inicial 0,20 SOL; limite de perda acumulada 0,01 SOL; no máximo UMA posição SHADOW por vez. "+
+    "Taxas Local e prioridade são supostas. Não usamos saldo real e não garantimos preço de execução.";
+  var html=audit.cases.map(function(x){
+    var end=Number(x.final_balance_sol);
+    var delta=Number(x.modeled_net_pnl_sol);
+    var skip=Number(x.skipped_due_to_overlap||0)+Number(x.skipped_due_to_insufficient_funds||0)+
+      Number(x.skipped_after_loss_halt||0);
+    var css=!Number.isFinite(delta)?"muted":delta>0?"decision-pass":delta<0?"side-sell":"muted";
+    return "<tr><td>"+Number(x.initial_sol).toFixed(3)+" SOL</td>"+
+      "<td>"+Number(x.stake_sol).toFixed(3)+" SOL</td>"+
+      "<td>"+Number(x.accepted_trades||0)+"</td>"+
+      "<td>"+skip+" + "+Number(x.excluded_missing_or_inconsistent_data||0)+" sem evidência</td>"+
+      "<td class='"+css+"'>"+(Number.isFinite(end)?fmtSol(end,6):"—")+
+      " ("+(Number.isFinite(delta)?fmtSol(delta,6):"—")+")</td>"+
+      "<td>"+(x.halted_on_loss_limit?"SIM":"NÃO")+"</td></tr>";
+  }).join("");
+  table.innerHTML=html||"<tr><td colspan='6' class='empty'>Nenhuma posição válida.</td></tr>";
+  footer.textContent="* Operações sobrepostas, insuficiência de saldo, limite de perda e dados inválidos são contabilizados separadamente. "+
+    "Saldo é HIPOTÉTICO: compra por reserva observada e venda no tick original, sem nova regra de saída, sem fill on-chain. "+
+    "Tarifa Pump.fun da curva incluída; taxa Local/priority é cenário, outras despesas faltam. "+
+    "Uma memecoin pode perder toda a exposição e stop não garante preservação do saldo.";
+}
+
 function renderDelayedExitReplay(){
   var data=state.shadowReport?.delayed_exit_replay;
   var note=el("delayedExitReplayNote"),body=el("delayedExitReplayRows"),footer=el("delayedExitReplayFooter");
@@ -369,6 +404,7 @@ function renderShadowLatency(){
   renderEconomicAudit();
   renderStakeSensitivity();
   renderDelayedExitReplay();
+  renderCapitalAudit();
   renderWalletEvidence();
   var r=state.shadowReport, err=state.shadowReportError;
   el("shadowLatencyStatus").textContent=err?"ERRO":state.shadowReportLoading?"CONSULTANDO":!r?"NÃO CONSULTADO":Number(r.qualified_delay_points||0)>0?"PARCIAL · COM DADOS":"SEM AMOSTRA VÁLIDA";
