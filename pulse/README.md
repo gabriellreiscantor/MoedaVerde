@@ -112,6 +112,25 @@ A partir da revisão:
 - **Não há evidência de um novo fechamento v17+ até rodar uma janela autenticada.** Uma versão publicada não significa que um trade ou P/L tenha sido registrado.
 - A decisão original permanece: **não contratar host 24/7 antes de demonstrar vantagem estatística em SHADOW**. O coletor persistente está preparado no código mas **não foi ativado** em infraestrutura paga. Sem ordem real.
 
+## Etapa 2b — reprecificação por tamanho de entrada (SHADOW, não execução)
+
+O relatório autenticado `pulse-shadow-report` **v6** retorna `stake_sensitivity`; o painel exibe **"E se cada entrada fosse menor?"** na seção SHADOW após **ATUALIZAR ANÁLISE**. Isso **não** configura stake para ordens reais ou para a captura SHADOW; trata-se somente de estudo retrospectivo.
+
+O modelo reprecifica entradas de `0.01`, `0.02`, `0.05` e `0.10 SOL` usando **reserva de tokens + SOL do tick observado na entrada**, taxa da curva **1,25% na compra e na venda** e **reserva de saída observada no tick ORIGINAL da saída** (constante-produto Pump.fun). Não multiplica P/L por um fator, pois o price impact muda com a entrada. Verifica a aderência numérica da reprecificação de `0.10 SOL` ao P/L original antes de aceitar qualquer trade. Na comparação de entrada tardia, usa o primeiro tick com `target_delay_ms=50`, cujo atraso real médio era cerca de 188 ms, nunca uma ordem preenchida precisamente em 50 ms.
+
+O cenário-padrão **Local** acrescenta 0,5% PumpPortal Local na compra e na saída bruta reprecificada, 2 × 0,000005 SOL de taxa-base da rede e 2 × 0,00005 SOL de **prioridade HIPOTÉTICA** (não medida). O relatório também disponibiliza somente taxa-base e alternativa Lightning 1% por lado. Tarifa PumpPortal é calculada antes de slippage e pode diferir na execução. A taxa da curva já estava no P/L; não se subtrai novamente. A Data API PumpPortal divulga custo de **0,01 SOL a cada 10.000 trades transmitidos** para `subscribeAccountTrade`/`subscribeTokenTrade` com API key, relevante para operação 24/7. Despesas Jito, contas/rent, gas de tx falha, RPC e streaming não estão precificadas.
+
+**Verificação independente, 09/10/2026, snapshot sobre 30 SHADOW trades de 1 wallet/28 mints:**
+
+| Stake simulada | 0ms: n=30, Local hipotético | Alvo 50ms: n=18, atraso mediano observado 182,5ms, Local hipotético |
+| --- | --- | --- |
+| 0,01 SOL | +0,004958371 SOL | −0,010090489 SOL |
+| 0,02 SOL | +0,012939936 SOL | −0,018337487 SOL |
+| 0,05 SOL | +0,035227840 SOL | −0,043895738 SOL |
+| 0,10 SOL | +0,066875827 SOL | −0,089206257 SOL |
+
+**Limitação científica crítica:** cada cenário de atraso dispõe de subamostra diferente. As duas colunas não são comparações pareadas; a comparação pareada completa exige restringir o 0ms aos mesmos 18 trades. P/L de 0ms supõe entrada no tick observado pelo feed, não assinatura/inclusão. Nenhum replay completo de Exit Engine é possível ainda com essas 30 operações porque não persistimos trilha completa de ticks pós-entrada. Esses 30 SHADOW trades são amostra inicial, não prova de vantagem estatística/executável. Não promover wallets nem ativar carteira real com base neste relatório.
+
 ## Etapa 2 — auditoria econômica por atraso e taxa de execução (somente pesquisa)
 
 Publicada na função autenticada `pulse-shadow-report` **v5** e no painel **"Resultado econômico por rota e atraso"**, dentro da seção SHADOW. Não altera trades originais e não cria execução real.
