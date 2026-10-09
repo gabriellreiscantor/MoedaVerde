@@ -1,0 +1,125 @@
+// Persistent event/signal collector, deliberately NOT a trade executor.
+// Runs only on an always-on Node host; Supabase/Vercel are storage and UI.
+// No orders, no private keys, no trade-entry or exit simulation here.
+import { loadConfig } from "./config.mjs";
+import { HotDecisionEngine } from "./decision.mjs";
+import { AsyncColdSink } from "./sink.mjs";
+import { PumpDevListener } from "./pumpdev-listener.mjs";
+import { MockListener } from "./mock-listener.mjs";
+import { PulseRegistrySync } from "./registry-sync.mjs";
+import { selectProbeWallets } from "../../supabase/functions/pulse-benchmark-feeds/probe-rotation.mjs";
+
+const config=loadConfig();
+if (config.provider !== "pumpdev") throw new Error("Observer requires PULSE_PROVIDER=pumpdev");
+if (!config.mock && process.env.PULSE_CONTINUOUS_SHADOW_ENABLED !== "true")
+  throw new Error("Set PULSE_CONTINUOUS_SHADOW_ENABLED=true to explicitly run SHADOW observer");
+if (config.mock && (config.supabaseBackendKey || config.userId))
+  throw new Error("MOCK_CLOUD_WRITES_PROHIBITED");
+const remoteConfigured=Boolean(config.supabaseUrl && config.supabaseBackendKey && config.userId);
+const remotePartial=Boolean(config.supabaseUrl || config.supabaseBackendKey || config.userId);
+if (!config.mock && remotePartial && !remoteConfigured)
+  throw new Error("Partial Supabase backend configuration; refusing to start");
+
+const sink=new AsyncColdSink(config);
+const engine=new HotDecisionEngine(config);
+const counters={events:0,pass:0,skip:0};
+let shuttingDown=false,registry=null,syncBusy=false,lastRegistryState=null;
+let listener;
+
+function onTrade(event, receivedMonoNs) {
+  // Per-event hot path does not fetch registry or database.
+  if (shuttingDown || !config.walletMap.has(event.wallet)) return;
+  counters.events++;
+  sink.enqueue({kind:"event",event});
+  const decision=engine.decide(event,receivedMonoNs);
+  if(decision.decision==="PASS")counters.pass++;else counters.skip++;
+  sink.enqueue({kind:"signal",signature:event.signature,wallet:event.wallet,mint:event.mint,decision});
+}
+
+listener=config.mock?new MockListener(config,onTrade):new PumpDevListener(config,onTrade);
+if (remoteConfigured) {
+  registry=new PulseRegistrySync({
+    url:config.supabaseUrl,key:config.supabaseBackendKey,userId:config.userId,
+    refreshMs:60000,staleMs:180000
+  });
+} else if (!config.mock && !config.wallets.some(w=>w.enabled&&["B","C"].includes(w.category))) {
+  throw new Error("No enabled local B/C wallets or Supabase registry credentials");
+}
+
+function applySelected(wallets) {
+  const next=new Map(wallets.map(w=>[String(w.address),{
+    ...w,enabled:true,category:w.category,
+    maxCopyLatencyMs:Number.isFinite(Number(w.max_copy_latency_ms))?
+      Number(w.max_copy_latency_ms):Number(w.maxCopyLatencyMs??config.defaultMaxCopyLatencyMs),
+  }]));
+  // The engine lookup and websocket subscriptions use the same selection.
+  // A brief in-memory transition intentionally fails closed on skipped events.
+  config.walletMap.clear();
+  listener.updateWallets([...next.keys()]);
+  for(const [k,v] of next)config.walletMap.set(k,v);
+}
+async function synchronize() {
+  if(syncBusy || shuttingDown || config.mock)return;
+  syncBusy=true;
+  try{
+    const selection=registry
+      ? await registry.refresh()
+      : selectProbeWallets(config.wallets,Math.floor(Date.now()/120000));
+    // Unhealthy/stale registry => no subscriptions or PASS decisions.
+    applySelected(selection.selected);
+    lastRegistryState={
+      source:registry?"supabase":"static",
+      healthy:selection.healthy??true,
+      lastError:selection.lastError??null,
+      available:selection.counts?.total_available??0,
+      selected:selection.selected.length,
+      fetched:selection.totalFetched??config.wallets.length
+    };
+  }catch(e){
+    // Invalid state should not silently retain an old eligibility decision.
+    applySelected([]);
+    lastRegistryState={source:registry?"supabase":"static",healthy:false,
+      selected:0,lastError:String(e?.message||"REGISTRY_ERROR").slice(0,100)};
+  }finally{syncBusy=false;}
+}
+
+if(!config.mock)await synchronize();
+listener.start();
+console.log("[pulse-observer] SHADOW event/signal collection started; no real trades or continuous exits");
+
+const refreshInterval=setInterval(synchronize,60000);
+const healthInterval=setInterval(()=>{
+  console.log(JSON.stringify({
+    component:"pulse-continuous-observer",
+    mode:"SHADOW_EVENTS_ONLY",
+    feed:"pumpdev",
+    connected:listener.stats.connected,
+    watched_wallets:config.walletMap.size,
+    registry:lastRegistryState,
+    events:counters.events,
+    pass:counters.pass,
+    skip:counters.skip,
+    raw_messages:listener.stats.messages,
+    reconnects:listener.stats.reconnects,
+    control_errors:listener.stats.control_errors,
+    last_event_at:listener.stats.last_event_at??null,
+    cold_queue:sink.queue.length,
+    cold_written:sink.stats.written,
+    cold_remote_written:sink.stats.remoteWritten,
+    cold_errors:sink.stats.errors,
+    persistence:remoteConfigured?"LOCAL_AND_SUPABASE":"LOCAL_ONLY",
+    no_real_orders:true,
+    ts:new Date().toISOString()
+  }));
+},config.healthIntervalMs);
+
+async function shutdown(signal) {
+  if(shuttingDown)return;
+  shuttingDown=true;
+  clearInterval(refreshInterval);clearInterval(healthInterval);
+  listener.close();
+  console.log("[pulse-observer] shutdown "+signal);
+  await sink.close();
+}
+process.on("SIGTERM",()=>{shutdown("SIGTERM").then(()=>process.exit(0)).catch(()=>process.exit(1))});
+process.on("SIGINT",()=>{shutdown("SIGINT").then(()=>process.exit(0)).catch(()=>process.exit(1))});
