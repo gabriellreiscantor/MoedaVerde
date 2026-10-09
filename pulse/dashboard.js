@@ -458,6 +458,7 @@ function renderShadowCampaign(){
     b.missingStreams+" tokens sem stream · "+b.exits+" saídas reportadas. "+
     "Apenas fechamentos com reservas de saída e observação de atraso entram na meta; P/L e custos ainda são parciais.";
   el("campaignStartBtn").disabled=b.running;
+  el("campaignStartBtn").textContent=b.replayMode||p?.targetReached?"INICIAR LOTE DE REPLAY SHADOW":"INICIAR LOTE SHADOW";
   el("campaignStopBtn").disabled=!b.running||b.stopRequested;
   for(var key of ["benchmarkFeedsBtn","scanWalletsBtn","exitWindowBtn"]){
     var btn=el(key);
@@ -502,12 +503,15 @@ async function startShadowCampaign(){
     if(eligible.error)throw new Error("Não foi possível verificar as wallets B.");
     if(Number(eligible.count||0)<1)throw new Error("Nenhuma wallet B habilitada. Primeiro qualifique candidatas; o lote não promove wallets automaticamente.");
     var progress=await readShadowCampaignProgress();
+    b.replayMode=progress.targetReached;
+    if(b.replayMode){b.status="Meta histórica de 30 atingida. Este lote coletará NOVAS trilhas para auditar saídas após atraso, sem operar de verdade.";renderShadowCampaign();}
     while(true){
       const gate=shouldContinueShadowCampaign({
         windowsCompleted:b.windows,stopRequested:b.stopRequested,
         pageVisible:document.visibilityState==="visible",
         sameUser:state.session?.user?.id===userId,
-        qualifiedCount:progress.qualifiedCount
+        qualifiedCount:progress.qualifiedCount,
+        stopOnTarget:!b.replayMode
       });
       if(!gate.continue){
         const labels={
@@ -515,13 +519,13 @@ async function startShadowCampaign(){
           PAGE_NOT_VISIBLE:"Lote pausado: a aba deixou de ficar visível. Reinicie quando voltar.",
           AUTH_SESSION_CHANGED:"Lote interrompido: sessão alterada.",
           TARGET_REACHED:"Meta preliminar de 30 amostras auditáveis atingida. Ainda não comprova lucratividade.",
-          BATCH_LIMIT_REACHED:"Lote de seis janelas encerrado. Confira os novos trades e inicie outro lote quando desejar."
+          BATCH_LIMIT_REACHED:b.replayMode?"Lote de replay encerrado: atualize a análise de saída atrasada.":"Lote de seis janelas encerrado. Confira os novos trades e inicie outro lote quando desejar."
         };
         b.status=labels[gate.reason]||"Lote encerrado: "+gate.reason;
         break;
       }
       b.status="Janela "+(b.windows+1)+"/"+SHADOW_CAMPAIGN_MAX_WINDOWS+
-        ": observando compras das wallets B/C (SHADOW, sem ordens)...";
+        ": observando compras das wallets B/C e registrando reservas (SHADOW, sem ordens)...";
       renderShadowCampaign();
       const run=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:30000}});
       if(run.error||!run.data||run.data.ok!==true)
@@ -551,7 +555,8 @@ async function startShadowCampaign(){
       progress=await readShadowCampaignProgress();
       await refresh();
       b.status="Janela "+b.windows+" concluída: "+progress.qualifiedCount+
-        "/30 amostras recentes auditáveis; "+progress.openTotal+" posição(ões) ainda abertas.";
+        "/30 amostras recentes auditáveis; "+progress.openTotal+" posição(ões) ainda abertas. "+
+        (b.replayMode?"Acesse o relatório de replay para verificar as novas trilhas.":"");
       renderShadowCampaign();
     }
   }catch(e){
