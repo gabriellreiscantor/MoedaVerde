@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { modelRoundTripCosts, latencySensitivity, LATENCY_DELAYS_MS } from "./shadow-sensitivity.mjs";
+import { modelRoundTripCosts, latencySensitivity, LATENCY_DELAYS_MS, delayedEntryPnlScenarios } from "./shadow-sensitivity.mjs";
 
 test("does not double charge the entry protocol fee already included in stake", () => {
   const r = modelRoundTripCosts({ stakeSol: 0.1, exitGrossSol: 0.11, entryProtocolFeeSol: 0.00125,
@@ -22,4 +22,27 @@ test("missing reserve observations are never fabricated", () => {
 test("rejects invalid inputs", () => {
   assert.throws(()=>modelRoundTripCosts({stakeSol:0.1,exitGrossSol:-1}), RangeError);
   assert.throws(()=>latencySensitivity({stakeSol:0.1, tokenDecimals:99}), RangeError);
+});
+
+test("delayed entry PnL uses observed modeled tokens and states approximation", () => {
+  const r = delayedEntryPnlScenarios({stakeSol: 0.1, originalEntryTokens: 1000,
+    exitGrossSol: 0.12, exitProtocolFeeSol: 0.0015,
+    latencySnapshots: [{target_delay_ms: 50, status: "MODELED_QUOTE_FROM_OBSERVED_RESERVES",
+      modeled_entry_tokens: 900}]});
+  assert.equal(r[0].status, "MISSING_VALID_OBSERVATION");
+  assert.equal(r[0].approximateNetPnlSol, null);
+  assert.equal(r[1].status, "PROPORTIONAL_EXIT_APPROXIMATION");
+  assert.ok(Math.abs(r[1].approximateNetPnlSol - 0.00665) < 1e-12);
+  assert.equal(r[1].estimatedWithFullCosts, false);
+  assert.equal(r[1].additionalCostsIncluded, false);
+});
+test("cost assumptions reduce delayed-entry pnl, not historical trade", () => {
+  const inputs = {stakeSol: 0.1, originalEntryTokens: 1000, exitGrossSol: 0.12,
+    latencySnapshots: [{target_delay_ms: 0, status: "MODELED_QUOTE_FROM_OBSERVED_RESERVES",
+      modeled_entry_tokens: 1000}]};
+  const a = delayedEntryPnlScenarios(inputs)[0];
+  const b = delayedEntryPnlScenarios({...inputs, additionalRoundTripCostsSol: 0.002})[0];
+  assert.ok(Math.abs(a.approximateNetPnlSol - b.approximateNetPnlSol - 0.002) < 1e-12);
+  assert.equal(b.additionalCostsIncluded, true);
+  assert.throws(() => delayedEntryPnlScenarios({...inputs, additionalRoundTripCostsSol: -1}), RangeError);
 });
