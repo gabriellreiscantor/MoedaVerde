@@ -40,8 +40,8 @@ Implementado:
 
 Ainda NÃO implementado:
 
-- quote/entrada shadow com preço executável;
-- Exit Engine;
+- cotação shadow validada contra uma rota realmente executável, incluindo taxas completas e latência;
+- Exit Engine contínuo acoplado ao listener persistente (o V1 atual opera em janelas manuais);
 - assinatura/envio de transações;
 - dinheiro real.
 
