@@ -398,6 +398,19 @@ Deno.serve(async (req: Request) => {
 
     await persistEvents(userId, captured);
     await persistSignals(userId, [...signalBySignature.values()]);
+    // Cold-path latency valuation: each quote uses its own observed reserve state.
+    // No missing tick is fabricated; these are modeled entry quotes, NOT fills.
+    const quoteAtReserve = (entry: Record<string, unknown>, vSolRaw: number, vTokensRaw: number) => {
+      const stake = Number(entry.shadow_stake_sol);
+      const fee = Number(entry.entry_protocol_fee_rate);
+      if (![stake, fee, vSolRaw, vTokensRaw].every(Number.isFinite) ||
+          stake <= 0 || fee < 0 || fee >= 1 || vSolRaw <= 0 || vTokensRaw <= 0) return null;
+      const effectiveLamports = stake * 1e9 * (1 - fee);
+      const tokensRaw = vTokensRaw * effectiveLamports / (vSolRaw + effectiveLamports);
+      const tokens = tokensRaw / 1e6; // remains an explicit unverified V1 assumption
+      if (!Number.isFinite(tokens) || tokens <= 0) return null;
+      return { tokens, average_price_sol: stake / tokens };
+    };
     const shadowEntries = [...shadowEntryEventBySignature.values()]
       .map((event) => {
         const entry = buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1);
@@ -407,15 +420,23 @@ Deno.serve(async (req: Request) => {
         const delays = [0, 50, 100, 250, 500, 1000, 2000];
         const latencySnapshots = delays.map((target) => {
           const sample = observations.find((point) => point.delay_ms >= target);
-          return sample && sample.delay_ms <= target + 250
-            ? { target_delay_ms: target, ...sample, status: "OBSERVED_RESERVES" }
-            : { target_delay_ms: target, status: "MISSING_OBSERVATION" };
+          if (!sample || sample.delay_ms > target + 250) {
+            return { target_delay_ms: target, status: "MISSING_OBSERVATION", modeled_entry_price_sol: null };
+          }
+          const modeled = quoteAtReserve(entry, sample.v_sol_raw, sample.v_tokens_raw);
+          return modeled
+            ? { target_delay_ms: target, ...sample, status: "MODELED_QUOTE_FROM_OBSERVED_RESERVES",
+                modeled_entry_tokens: modeled.tokens, modeled_entry_price_sol: modeled.average_price_sol,
+                versus_entry_price_pct: 100 * (modeled.average_price_sol / Number(entry.entry_simulated_price_sol) - 1) }
+            : { target_delay_ms: target, status: "INVALID_OBSERVED_RESERVES", modeled_entry_price_sol: null };
         });
         return { ...entry, metadata: { ...entry.metadata,
           latency_observation_method: "pumpdev_token_trade_reserves_after_pass_v1",
           latency_not_transaction_execution: true,
           latency_time_origin: "pumpdev_wallet_event_received_ts",
           latency_resolution: "sparse_token_trade_ticks",
+          latency_quote_classification: "observed_reserves_modeled_not_executable",
+          latency_tokens_decimals_assumed: 6,
           latency_watch_limit: MAX_RESERVE_SUBSCRIPTIONS,
           latency_snapshots: latencySnapshots,
           network_priority_tip_costs: "UNKNOWN" } };
