@@ -29,5 +29,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install pinned Pulse websocket dependency
+        run: npm install --prefix pulse --ignore-scripts --no-audit --no-fund
       - name: Run independent SHADOW laboratory tests
         run: node --test pulse/shadow-*.test.mjs
