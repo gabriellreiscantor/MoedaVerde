@@ -278,6 +278,16 @@ function markShadowInWindow(position: Record<string, any>, raw: Record<string, u
   position.exit_rule_version = "EXIT_V1_EXP";
   position.metadata.exit_observation_method = "same_window_pumpdev_trade_reserves";
   position.metadata.exit_simulated_not_executed = true;
+  // Captured from the EXACT tick that triggered the modeled exit;
+  // this is NOT an actual exchange fill or executable route quote.
+  position.metadata.exit_reserve_snapshot_v1 = {
+    observed_ts: new Date(tsMs).toISOString(),
+    v_sol_raw: vSol,
+    v_tokens_raw: vTokens,
+    token_decimals_assumed: 6,
+    source: "pumpdev_bonding_curve_trade_event",
+    execution_status: "SHADOW_OBSERVED_RESERVES"
+  };
   return true;
 }
 
