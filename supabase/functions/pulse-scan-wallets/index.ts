@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createTokenRotation, DEFAULT_ROTATION } from "./token-rotation.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -7,7 +8,7 @@ const cors = {
 };
 
 const WSOL = "So11111111111111111111111111111111111111112";
-const MAX_TOKENS = 5;
+const MAX_TOKENS = DEFAULT_ROTATION.maxConcurrent; // simultaneous, not total sampled across scan
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -133,13 +134,13 @@ Deno.serve(async (req: Request) => {
   const durationMs = Math.max(10000, Math.min(30000, Number.isFinite(requested) ? requested : 30000));
 
   const startedAt = Date.now();
-  const tokenMints: string[] = [];
-  const tokenSet = new Set<string>();
+  const rotation = createTokenRotation();
   const creatorByMint = new Map<string, string>();
   const stats = {
     connected: false,
     launch_subscription: false,
     token_subscriptions: 0,
+    token_unsubscriptions: 0,
     launches_seen: 0,
     trades_seen: 0,
     ignored_creator_trades: 0,
@@ -165,6 +166,25 @@ Deno.serve(async (req: Request) => {
       ws = new WebSocket("wss://pumpdev.io/ws");
 
       const finishTimer = setTimeout(() => resolve(), durationMs);
+      const sendRotation = (change: { subscribe: string[]; unsubscribe: string[] }) => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        // Unsubscribe before adding a replacement so the in-flight maximum
+        // never intentionally exceeds the anonymous five-token allowance.
+        for (const mint of change.unsubscribe) {
+          ws.send(JSON.stringify({method:"unsubscribeTokenTrade",keys:[mint]}));
+          stats.token_unsubscriptions++;
+        }
+        for (const mint of change.subscribe) {
+          ws.send(JSON.stringify({method:"subscribeTokenTrade",keys:[mint]}));
+          stats.token_subscriptions++;
+        }
+      };
+      const rotationTimer = setInterval(() => {
+        if (ws?.readyState === WebSocket.OPEN) {
+          try { sendRotation(rotation.rotate(Date.now())); }
+          catch { stats.control_errors.push("TOKEN_ROTATION_SEND_FAILED"); }
+        }
+      }, 400);
 
       ws.onopen = () => {
         stats.connected = true;
@@ -192,16 +212,11 @@ Deno.serve(async (req: Request) => {
             stats.launches_seen++;
             if (mint && wallet) creatorByMint.set(mint, wallet);
 
-            if (mint && !tokenSet.has(mint) && tokenSet.size < MAX_TOKENS) {
-              tokenSet.add(mint);
-              tokenMints.push(mint);
-              ws?.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [mint] }));
-              stats.token_subscriptions++;
-            }
+            if (mint) sendRotation(rotation.onLaunch(mint, now));
             return;
           }
 
-          if ((txType !== "buy" && txType !== "sell") || !mint || !wallet || !tokenSet.has(mint)) return;
+          if ((txType !== "buy" && txType !== "sell") || !mint || !wallet || !rotation.isActive(mint)) return;
 
           stats.trades_seen++;
 
@@ -253,14 +268,16 @@ Deno.serve(async (req: Request) => {
 
       setTimeout(() => {
         clearTimeout(finishTimer);
+        clearInterval(rotationTimer);
         resolve();
       }, durationMs + 250);
     });
 
     try { ws?.send(JSON.stringify({ method: "unsubscribeNewToken" })); } catch {}
-    for (const mint of tokenMints) {
+    for (const mint of rotation.activeMints()) {
       try { ws?.send(JSON.stringify({ method: "unsubscribeTokenTrade", keys: [mint] })); } catch {}
     }
+    const discoveryCoverage = rotation.snapshot(Date.now());
     try { ws?.close(1000, "scan-complete"); } catch {}
 
     const ranked = [...candidates.values()]
@@ -303,13 +320,17 @@ Deno.serve(async (req: Request) => {
       source: "pumpdev",
       mode: "shadow",
       duration_ms: durationMs,
-      tokens_watched: tokenSet.size,
+      tokens_watched: discoveryCoverage.unique_tokens_subscribed,
       trades_seen: stats.trades_seen,
       candidate_count: ranked.length,
       status,
       metadata: {
         ...stats,
-        token_mints: tokenMints,
+        token_mints: discoveryCoverage.subscribed_mints,
+        discovery_coverage: { ...discoveryCoverage,
+          max_concurrent_subscriptions: MAX_TOKENS,
+          subscription_requests_not_provider_acknowledgements: true,
+          note: "Sequential subset sampling, not a complete view of all launches or wallet profitability." },
         min_candidate_buy_sol: 0.10,
         excludes_creator_wallet: true,
         started_at: new Date(startedAt).toISOString(),
@@ -325,7 +346,15 @@ Deno.serve(async (req: Request) => {
       mode: "shadow",
       scan_id: scan.id,
       duration_ms: durationMs,
-      tokens_watched: tokenSet.size,
+      tokens_watched: discoveryCoverage.unique_tokens_subscribed,
+      discovery_coverage: {
+        launches_seen: discoveryCoverage.unique_launches_seen,
+        tokens_sampled: discoveryCoverage.unique_tokens_subscribed,
+        max_concurrent: MAX_TOKENS,
+        rotations: discoveryCoverage.rotations,
+        coverage_pct: Number((discoveryCoverage.coverage_ratio_of_seen * 100).toFixed(1)),
+        pending_dropped_or_expired: discoveryCoverage.pending_dropped_or_expired,
+      },
       launches_seen: stats.launches_seen,
       trades_seen: stats.trades_seen,
       candidate_count: ranked.length,
