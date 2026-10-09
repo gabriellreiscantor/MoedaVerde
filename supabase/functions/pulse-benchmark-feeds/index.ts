@@ -328,8 +328,9 @@ Deno.serve(async (req: Request) => {
   const requested = Number(body.duration_ms || 20000);
   const durationMs = Math.max(5000, Math.min(30000, Number.isFinite(requested) ? requested : 20000));
 
+  // PumpPortal is benchmark-only: never block valid PumpDev SHADOW
+  // observations because the secondary provider is unavailable.
   const pumpPortalKey = Deno.env.get("PUMPPORTAL_API_KEY");
-  if (!pumpPortalKey) return json({ ok: false, error: "PUMPPORTAL_API_KEY_MISSING" }, 500);
 
   try {
     const probes = await getProbeWallets(userId);
@@ -463,7 +464,11 @@ Deno.serve(async (req: Request) => {
     };
 
     attach("pumpdev", "wss://pumpdev.io/ws");
-    attach("pumpportal", `wss://pumpportal.fun/api/data?api-key=${encodeURIComponent(pumpPortalKey)}`);
+    if (pumpPortalKey) {
+      attach("pumpportal", `wss://pumpportal.fun/api/data?api-key=${encodeURIComponent(pumpPortalKey)}`);
+    } else {
+      status.pumpportal.error = "PUMPPORTAL_API_KEY_MISSING";
+    }
 
     await new Promise((resolve) => setTimeout(resolve, durationMs));
     for (const ws of sockets) {
@@ -541,6 +546,7 @@ Deno.serve(async (req: Request) => {
     }
     const avgDelta = deltas.length ? deltas.reduce((a, b) => a + b, 0) / deltas.length : null;
     const bothConnected = status.pumpdev.connected && status.pumpportal.connected;
+    const pumpdevHealthy = status.pumpdev.connected && !status.pumpdev.error;
     const winner =
       !bothConnected ? "connection_error" :
       matched === 0 ? "no_sample" :
@@ -564,8 +570,10 @@ Deno.serve(async (req: Request) => {
     });
 
     return json({
-      ok: bothConnected,
+      ok: pumpdevHealthy,
       mode: "shadow",
+      secondary_provider_healthy: status.pumpportal.connected && !status.pumpportal.error,
+      benchmark_comparable: bothConnected && matched > 0,
       wallets: probes.map((p) => ({ address: p.address, alias: p.alias || null, category: p.category || null })),
       duration_ms: durationMs,
       providers: status,
@@ -587,7 +595,7 @@ Deno.serve(async (req: Request) => {
       },
       winner,
       checked_at: new Date().toISOString(),
-    }, bothConnected ? 200 : 502);
+    }, pumpdevHealthy ? 200 : 502);
   } catch (e) {
     return json({ ok: false, error: e instanceof Error ? e.message : "UNKNOWN_ERROR" }, 500);
   }
