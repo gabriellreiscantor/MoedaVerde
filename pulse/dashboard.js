@@ -3,7 +3,7 @@ import { CONFIG } from "../web/config.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[]};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map()};
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -59,6 +59,9 @@ async function refresh(){
       var cr=await sb.from("pulse_wallet_candidates").select("address,buy_count,sell_count,buy_sol_total,max_buy_sol,unique_mints,activity_score,category_suggestion,created_at").eq("scan_id",state.scan.id).order("activity_score",{ascending:false}).limit(20);
       if(cr.error)throw cr.error; state.candidates=cr.data||[];
     }
+    var rr=await sb.from("pulse_wallet_candidate_rollup").select("address,scan_count,distinct_mints,buy_count_total,buy_sol_total,max_buy_sol,qualification").limit(200);
+    if(rr.error)throw rr.error;
+    state.candidateRollup=new Map((rr.data||[]).map(function(x){return [x.address,x];}));
     render({total:results[3].count||0,pass:results[4].count||0,skip:results[5].count||0});
   }catch(e){console.error("pulse dashboard",e);}
   finally{state.loading=false;}
@@ -125,11 +128,14 @@ function renderScanner(){
   el("scanCandidates").textContent=Number(scan.candidate_count||0);
   el("scanWhen").textContent=fmtTime(scan.created_at);
   var html=state.candidates.map(function(c,i){
-    var sug=String(c.category_suggestion||"C");
-    var note=sug==="B"?"Compra grande/repetida nesta amostra. Ainda é só candidata; não está aprovada para copy.":"Observada no fluxo, mas ainda sem evidência suficiente para subir de categoria.";
-    return "<tr><td><b>#"+(i+1)+"</b></td><td class='mono' title='"+esc(c.address)+"'>"+esc(short(c.address,7))+"</td><td>"+Number(c.buy_sol_total||0).toFixed(3)+" SOL</td><td>"+Number(c.max_buy_sol||0).toFixed(3)+" SOL</td><td>"+Number(c.buy_count||0)+"</td><td>"+Number(c.unique_mints||0)+"</td><td><span class='category-badge category-"+esc(sug)+" tip' data-tip='"+esc(note)+"'>"+esc(sug)+" · "+Number(c.activity_score||0).toFixed(1)+"</span></td></tr>";
+    var strong=String(c.category_suggestion||"C")==="B";
+    var r=state.candidateRollup.get(c.address)||{};
+    var q=String(r.qualification||"ONE_SCAN_ONLY");
+    var qLabel=q==="READY_FOR_REGISTRY_C"?"PRONTA P/ REGISTRY C":q==="REPEAT_CANDIDATE"?"REPETIU":"1 SCAN SÓ";
+    var qNote=q==="READY_FOR_REGISTRY_C"?"Passou o gate acumulado de recorrência: pelo menos 3 scans, 2 tokens diferentes e 3 SOL observados. Ainda entra apenas em observação C.":q==="REPEAT_CANDIDATE"?"Apareceu em mais de um scan. Ainda precisa cumprir recorrência em tokens diferentes antes de entrar no registry.":"Apareceu somente em uma janela. Ainda não é evidência suficiente para chamar de big player.";
+    return "<tr><td><b>#"+(i+1)+"</b></td><td class='mono' title='"+esc(c.address)+"'>"+esc(short(c.address,7))+"</td><td>"+Number(c.buy_sol_total||0).toFixed(3)+" SOL</td><td>"+Number(c.max_buy_sol||0).toFixed(3)+" SOL</td><td>"+Number(c.buy_count||0)+"</td><td>"+Number(c.unique_mints||0)+"</td><td><span class='"+(strong?"decision-pass":"muted")+" tip' data-tip='Força somente desta amostra. Não é categoria A/B/C do registry.'>"+(strong?"FORTE":"OBSERVAR")+" · "+Number(c.activity_score||0).toFixed(1)+"</span></td><td><span class='tip qualification' data-tip='"+esc(qNote)+"'>"+esc(qLabel)+" · "+Number(r.scan_count||1)+"/3 scans</span></td></tr>";
   }).join("");
-  el("candidateRows").innerHTML=html||"<tr><td colspan='7' class='empty'>O scan terminou, mas nenhuma wallet passou do filtro mínimo de 0,10 SOL nesta amostra.</td></tr>";
+  el("candidateRows").innerHTML=html||"<tr><td colspan='8' class='empty'>O scan terminou, mas nenhuma wallet passou do filtro mínimo de 0,10 SOL nesta amostra.</td></tr>";
 }
 
 function renderFeed(){
