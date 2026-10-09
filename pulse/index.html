@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="../web/assets/icons/favicon-16.png">
 <link rel="shortcut icon" href="../web/assets/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./dashboard.css?v=20261009-0150">
+<link rel="stylesheet" href="./dashboard.css?v=20261009-0205">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -38,6 +38,7 @@
     </div>
     <nav>
       <button class="nav active" data-target="overview">⌂ <span>Visão geral</span></button>
+      <button class="nav" data-target="scanner">⌕ <span>Scanner</span></button>
       <button class="nav" data-target="wallets">◈ <span>Big players</span></button>
       <button class="nav" data-target="feed">≋ <span>Live feed</span></button>
       <button class="nav" data-target="latency">⚡ <span>Latência</span></button>
@@ -121,6 +122,41 @@
       </div>
     </section>
 
+
+    <section id="scanner" class="section">
+      <div class="section-head">
+        <div>
+          <span class="kicker">DISCOVERY</span>
+          <h2>Scanner automático de big players</h2>
+          <p>Observa compras reais em lançamentos novos e separa wallets candidatas por tamanho e frequência. É triagem, não aprovação.</p>
+        </div>
+        <button id="scanWalletsBtn" class="scanner-btn" type="button">ESCANEAR 30S</button>
+      </div>
+
+      <div class="scanner-metrics">
+        <article><span class="tip" data-tip="Estado do último scan manual de descoberta.">Último scan ⓘ</span><strong id="scanState">AINDA NÃO RODOU</strong><small id="scanWhen">—</small></article>
+        <article><span class="tip" data-tip="Quantidade de tokens novos que o scanner acompanhou simultaneamente. Na faixa gratuita anônima, usamos até 5.">Tokens observados ⓘ</span><strong id="scanTokens">0</strong><small>máximo atual: 5</small></article>
+        <article><span class="tip" data-tip="Trades BUY/SELL vistos nos tokens acompanhados durante a janela do scan.">Trades vistos ⓘ</span><strong id="scanTrades">0</strong><small>fluxo bruto da amostra</small></article>
+        <article><span class="tip" data-tip="Wallets que fizeram ao menos uma compra relevante na amostra e passaram pelo filtro mínimo do scanner.">Candidatas ⓘ</span><strong id="scanCandidates">0</strong><small>ainda não entram no copy</small></article>
+      </div>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <span class="kicker">CANDIDATE RANKING</span>
+            <h2>Wallets encontradas</h2>
+          </div>
+          <span class="scanner-note tip" data-tip="O score é só de atividade/tamanho observado: volume comprado, maior compra, frequência e número de tokens. Não prevê lucro.">SCORE DE TRIAGEM ⓘ</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th><th>Wallet</th><th>Comprou</th><th>Maior buy</th><th>Buys</th><th>Tokens</th><th>Sugestão</th></tr></thead>
+            <tbody id="candidateRows"><tr><td colspan="7" class="empty">Rode o scanner para descobrir wallets candidatas automaticamente.</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
     <section id="wallets" class="section">
       <div class="section-head"><div><span class="kicker">BIG PLAYERS</span><h2>Wallet Registry</h2><p>Lista completamente separada das configurações do Quant.</p></div></div>
       <div class="category-legend">
@@ -165,6 +201,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-0150"></script>
+<script type="module" src="./dashboard.js?v=20261009-0205"></script>
 </body>
 </html>
