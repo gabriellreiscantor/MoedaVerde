@@ -31,7 +31,6 @@ function bind(){
   });
   el("logoutBtn").onclick=function(){sb.auth.signOut();};
   el("refreshBtn").onclick=function(){refresh(true);};
-  el("testApiBtn").onclick=testPumpPortalApi;
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;
   document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
@@ -149,52 +148,21 @@ function renderWallets(){
 }
 boot().catch(function(e){console.error(e);showAuth();});
 
-async function testPumpPortalApi(){
-  var btn=el("testApiBtn"),pill=el("apiPill");
-  btn.disabled=true; btn.textContent="TESTANDO…";
-  pill.className="pill idle"; pill.innerHTML="<i></i>CONECTANDO";
-  try{
-    var r=await sb.functions.invoke("pulse-test-connection",{body:{}});
-    if(r.error) throw r.error;
-    var data=r.data||{};
-    if(data.ok){
-      pill.className="pill ok";
-      pill.innerHTML="<i></i>API CONECTADA · "+fmtMs(data.elapsed_ms);
-    }else{
-      throw new Error(data.error||"Falha na conexão");
-    }
-  }catch(e){
-    console.error("pulse api test",e);
-    pill.className="pill";
-    pill.innerHTML="<i></i>API COM ERRO";
-  }finally{
-    btn.disabled=false; btn.textContent="TESTAR API";
-  }
-}
-
 
 async function benchmarkFeeds(){
-  var btn=el("benchmarkFeedsBtn"),pill=el("apiPill");
+  var btn=el("benchmarkFeedsBtn");
   btn.disabled=true; btn.textContent="MEDINDO 20S…";
-  pill.className="pill idle"; pill.innerHTML="<i></i>PUMPDEV + PUMPPORTAL";
   try{
     var r=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:20000}});
     if(r.error) throw r.error;
-    var data=r.data||{},events=data.events||{},cmp=data.comparison||{};
+    var data=r.data||{},events=data.events||{};
     if(!data.ok) throw new Error("Um dos feeds não conectou");
-    pill.className="pill ok";
-    pill.innerHTML="<i></i>2 FEEDS OK · "+Number(events.total||0)+" EVENTOS";
-    var delta=cmp.avg_pumpdev_minus_pumpportal_ms;
-    var deltaText=Number.isFinite(Number(delta)) ? fmtMs(Math.abs(Number(delta))) : "sem amostra pareada";
-    var winner=Number(delta)<0 ? "PumpDev antes" : Number(delta)>0 ? "PumpPortal antes" : "empate/sem amostra";
-    pill.title="PumpDev "+Number(events.pumpdev||0)+" · PumpPortal "+Number(events.pumpportal||0)+" · pareados "+Number(cmp.matched_signatures||0)+" · "+winner+" "+deltaText;
-    if(Number(events.total||0)===0) pulseToast("Teste concluído: os dois feeds conectaram. Nenhum trade da wallet ocorreu nesses 20s — normal.");
-    else pulseToast("Teste concluído: "+Number(events.total||0)+" evento(s) capturado(s). Veja o card Benchmark de feeds.");
+    if(Number(events.total||0)===0) pulseToast("Benchmark concluído: PumpDev e PumpPortal conectaram, mas a wallet não operou nesses 20s.");
+    else pulseToast("Benchmark concluído: "+Number(events.total||0)+" evento(s) capturado(s). Veja o card de resultado.");
     await refresh(true);
   }catch(e){
     console.error("pulse feed benchmark",e);
-    pill.className="pill";
-    pill.innerHTML="<i></i>BENCHMARK COM ERRO";
+    pulseToast("Benchmark com erro. O último resultado válido foi mantido.");
   }finally{
     btn.disabled=false; btn.textContent="MEDIR FEEDS 20S";
   }
