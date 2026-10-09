@@ -1,0 +1,33 @@
+name: Pulse SHADOW tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pulse/**"
+      - "supabase/functions/pulse-benchmark-feeds/**"
+      - "supabase/functions/pulse-exit-window/**"
+      - "supabase/functions/pulse-shadow-report/**"
+      - ".github/workflows/pulse-shadow-tests.yml"
+  pull_request:
+    paths:
+      - "pulse/**"
+      - "supabase/functions/pulse-benchmark-feeds/**"
+      - "supabase/functions/pulse-exit-window/**"
+      - "supabase/functions/pulse-shadow-report/**"
+
+permissions:
+  contents: read
+
+jobs:
+  shadow-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run independent SHADOW laboratory tests
+        run: node --test pulse/shadow-sensitivity.test.mjs pulse/shadow-report-curve.test.mjs pulse/shadow-report-contract.test.mjs pulse/shadow-entry-gate.test.mjs
