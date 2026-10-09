@@ -267,6 +267,20 @@
         </div>
         <p class="shadow-analysis-note">* Cenário SHADOW reprecificado nas reservas da saída original. A regra de saída não é reexecutada. Não é negociação real, não inclui todos os custos e não valida lucratividade futura.</p>
       </article>
+      <article class="card shadow-analysis" aria-label="Replay da saída após entrada atrasada">
+        <div class="card-head">
+          <div><span class="kicker">ETAPA 2 · EXIT REPLAY EXPERIMENTAL</span><h2>E se entrássemos atrasados e vendêssemos depois?</h2></div>
+          <span class="scanner-note tip" data-tip="Reexecuta as regras de saída apenas sobre ticks de reservas que realmente foram armazenados. Se faltar preço futuro, o trade permanece inconclusivo.">NOVAS TRILHAS · SHADOW ⓘ</span>
+        </div>
+        <p class="shadow-analysis-note" id="delayedExitReplayNote">As operações antigas não tinham sequência completa de reservas. Este estudo depende dos ticks armazenados após a atualização do benchmark; clique em ATUALIZAR ANÁLISE após novos lotes de coleta.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Atraso alvo</th><th>Saídas observadas</th><th>Sem trilha antiga</th><th>Inconclusivos</th><th>P/L só das saídas reexecutadas*</th></tr></thead>
+            <tbody id="delayedExitReplayRows"><tr><td colspan="5" class="empty">Sem auditoria carregada.</td></tr></tbody>
+          </table>
+        </div>
+        <p class="shadow-analysis-note" id="delayedExitReplayFooter">* Replay dos gatilhos TAKE PROFIT, HARD STOP, TRAILING e TIME STOP nos ticks recebidos; não são cotações executáveis, nem série contínua. Custos extras não incluídos. Resultados censurados NÃO são calculados como zero.</p>
+      </article>
       <article class="card shadow-analysis" aria-label="Estudo de banca pequena e tamanho da entrada">
         <div class="card-head">
           <div><span class="kicker">ETAPA 2 · CAPITAL & STAKE</span><h2>E se cada entrada fosse menor?</h2></div>
@@ -337,6 +351,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-stake-repricing-v1"></script>
+<script type="module" src="./dashboard.js?v=20261009-exit-tape-v1"></script>
 </body>
 </html>
