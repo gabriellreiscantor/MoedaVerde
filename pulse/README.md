@@ -112,6 +112,25 @@ A partir da revisão:
 - **Não há evidência de um novo fechamento v17+ até rodar uma janela autenticada.** Uma versão publicada não significa que um trade ou P/L tenha sido registrado.
 - A decisão original permanece: **não contratar host 24/7 antes de demonstrar vantagem estatística em SHADOW**. O coletor persistente está preparado no código mas **não foi ativado** em infraestrutura paga. Sem ordem real.
 
+## Etapa 2c — trilhas de reserva e replay de saída atrasada (SHADOW somente)
+
+Publicado em 09/10/2026: `pulse-benchmark-feeds` **v18** captura `metadata.reserve_tape_v1` para cada entrada SHADOW a partir desta versão, sem modificar os antigos trades; `pulse-shadow-report` **v7** retorna `delayed_exit_replay`. O painel inclui **"E se entrássemos atrasados e vendêssemos depois?"**.
+
+**Dados:** até **192 ticks** por trade, separados por mint/sinal, persistidos no campo JSONB do trade junto ao P/L original. Cada tick contém `delay_ms`, `observed_ts`, `v_sol_raw` e `v_tokens_raw`. A coleta parte do tick pós-compra visto no feed PumpDev; amostra ticks recebidos de `subscribeAccountTrade`/`subscribeTokenTrade`, não um livro de ordens completo nem timestamp de inclusão em bloco. A gravação marca `truncated` ao exceder o limite e `full_future_price_path_available=false`. Ticks inválidos/fora de ordem são descartados. O mapa de latência anterior de até 2,2s e as regras originais do Exit Engine permanecem intocados.
+
+Para posições `CLOSED` numa janela, o benchmark agora mantém uma assinatura `subscribeTokenTrade` por até **5 segundos após a saída original** (ou até terminar a janela de 30s), tentando registrar a trajetória posterior. Durante esses 5s o slot conta no teto compartilhado **3 wallets + até 2 streams de token = 5 inscrições anônimas**; isso pode impedir outras coletas, o que deve ser observado nos diagnósticos. Ao final da janela os timers são cancelados; não alegar unsubscribe confirmado no servidor só porque enviamos o comando. O modo **lote supervisionado de 6 janelas** continua disponível para coleta de replay **mesmo após chegar a 30/30 trades**, mas nunca executa ordens e nunca roda continuamente sem um clique deliberado.
+
+**Replay independente, no relatório read-only:**
+1. Para atraso alvo 50/100/250/500ms, pega o primeiro tick realmente observado no intervalo `[alvo, alvo+250ms]`.
+2. Recalcula tokens de compra com `shadow_stake_sol`, `entry_protocol_fee_rate` da própria operação e reservas observadas daquele tick; não reaproveita os tokens da entrada instantânea.
+3. Só a partir dos ticks **estritamente posteriores** à entrada escolhida, reexecuta exatamente os critérios V1 (`HARD_STOP -8%`, `TAKE_PROFIT +12%`, `TRAILING ativa +6% e recuo 3p.p.`, `TIME_STOP >=20s quando <+2%`).
+4. A primeira regra acionada em um tick observado resulta em `TRIGGER_OBSERVED_SPARSE_TICK`, valor P/L modelado e nova razão de saída, **sem custos externos de execução**.
+5. Se faltarem ticks para entrada, pós-entrada ou saída, ou a trilha for truncada/inválida, devolve `NO_DELAYED_ENTRY_TICK`, `CENSORED_NO_POST_ENTRY_TICK`, `CENSORED_NO_EXIT_TRIGGER`, `TRUNCATED_TAPE`, etc. **Nunca inventa resultado final**. Saída possível em tick não observado pode alterar tudo; esse replay continua pesquisa esparsa, **não prova preenchimento executável, continuação real ou rentabilidade**.
+
+**Amostra anterior:** os 30 trades do início de 09/10/2026 NÃO têm `reserve_tape_v1` e são relatados como `NO_RESERVE_TAPE`. Não migre nem gere trilhas sintéticas para eles. O novo replay só terá dados reais após novas janelas com o benchmark v18. Testes de lógica usam ticks artificiais estritamente como fixtures de código e não são registrados como resultados de mercado.
+
+**Pendências ainda abertas na Etapa 2:** caminho completo de 20s para todos os cenários (o tail é apenas 5s), fills on-chain verificáveis, custo real de prioridade/Jito, tx falhas e rent de contas, cobertura de slots, backtest out-of-sample em mais carteiras, monitoramento contínuo somente depois de edge líquido. Nenhuma carteira privada, trade real ou servidor 24/7 foram habilitados.
+
 ## Etapa 2b — reprecificação por tamanho de entrada (SHADOW, não execução)
 
 O relatório autenticado `pulse-shadow-report` **v6** retorna `stake_sensitivity`; o painel exibe **"E se cada entrada fosse menor?"** na seção SHADOW após **ATUALIZAR ANÁLISE**. Isso **não** configura stake para ordens reais ou para a captura SHADOW; trata-se somente de estudo retrospectivo.
