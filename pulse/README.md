@@ -66,6 +66,39 @@ Ainda NÃO implementado:
 - Sem nova execução da janela após estas versões, **não existe ganho de cobertura medido**. Compare o próximo scan com os registros anteriores: quantidade de lançamentos vistos, tokens únicos inscritos, eventos, candidatas recorrentes, erros de controle e oportunidades SHADOW.
 - O fluxo não é monitoramento 24/7; as janelas manuais e os custos incompletos persistem. A API PumpPortal ainda não tem eventos pareados suficientes para declarar qual feed é mais rápido.
 
+## Coletor persistente SHADOW — estágio de observação
+
+**Entregue em código; não significa que um servidor 24/7 já esteja ligado.**
+As Edge Functions e o Vercel continuam servindo às janelas de laboratório, banco e dashboard. Como um WebSocket permanente excede os limites temporais de Edge Functions, o coletor Node precisa de um **host próprio sempre ligado**. Ele é independente do Quant.
+
+O arquivo de execução é `pulse/src/observer.mjs`; há um container isolado em `pulse/Dockerfile.observer` com configuração `pulse/docker-compose.observer.yml`.
+
+Funcionamento:
+- Feed **PumpDev** `subscribeAccountTrade` via websocket com reconexão exponencial, heartbeat e desinscrição antes de substituir wallets; no máximo **5 wallets simultaneamente**, B prioritária e C rotativa.
+- No início e a cada 60 segundos, lê a lista habilitada B/C do Supabase usando **chave de servidor** e filtro de usuário; essa leitura **nunca** ocorre no callback de trade. Após 180s sem resposta válida, o coletor **remove todas as assinaturas** (fail closed). O estado de cada ciclo aparece nos health logs.
+- Para eventos reais, grava registros de operações das wallets e decisões `PASS`/`SKIP` em log JSONL local; se URL/chave/id de usuário do Supabase forem configurados juntos, registra também `pulse_events` e `pulse_signals` no banco. Um erro de gravação remota usa retry com backoff e não duplica o JSONL.
+- **Não grava novas entradas ou saídas em `pulse_shadow_trades`**. O motor contínuo de execução SHADOW/Exit Engine ainda não está conectado a esse worker: fica como próxima etapa. Os códigos e P/L das janelas manuais são independentes.
+- **Não há assinaturas, ordens, carteira privada ou dinheiro real**. `PASS` significa somente sinal observacional no worker persistente, não operação feita.
+
+**Instalação quando um host permanente estiver disponível** (não executar `docker compose` no Vercel, nem colocar chaves no GitHub):
+
+```bash
+cp pulse/.env.example pulse/.env
+# Editar pulse/.env APENAS NO SERVIDOR:
+# PULSE_MODE=shadow
+# PULSE_PROVIDER=pumpdev
+# PULSE_CONTINUOUS_SHADOW_ENABLED=true
+# PULSE_SUPABASE_URL=https://seu-projeto.supabase.co
+# PULSE_SUPABASE_BACKEND_KEY=(apenas uma credencial de servidor)
+# PULSE_USER_ID=(UUID da conta dona das wallets)
+docker compose -f pulse/docker-compose.observer.yml up -d --build
+docker compose -f pulse/docker-compose.observer.yml logs -f
+```
+
+O exemplo acima **não contém chave alguma**. Configure uma única instância por usuário e proteja o ambiente de execução; valide em host próprio o consumo de rede, quotas do PumpDev, latência, gastos e recuperação após indisponibilidade. Os custos e a confiabilidade 24/7 **ainda não foram confirmados em produção**.
+
+O modo mock local, sem credenciais do Supabase, fica disponível via `cd pulse && npm run observer:mock`; ele gera somente eventos artificiais de teste em log local, nunca resultados reais.
+
 ## Rodar localmente
 
 Requer Node.js 20+.
