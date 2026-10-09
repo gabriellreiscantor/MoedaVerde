@@ -541,6 +541,14 @@ Deno.serve(async (req: Request) => {
       })
       .filter((row): row is Record<string, unknown> => row != null);
     await persistShadowEntries(userId, shadowEntries);
+    const passSignals = [...signalBySignature.values()].filter(row => row.decision === "PASS").length;
+    const unquotedPasses = Math.max(0, passSignals - shadowEntries.length);
+    const shadowQuoteQuality = {
+      pass_signals: passSignals,
+      quoted_entries: shadowEntries.length,
+      missing_quote: unquotedPasses,
+      note: "A PASS is a decision, not an entry: only quoted entries are actual SHADOW simulations.",
+    };
 
     const pairs = new Map<string, { pumpdev?: number; pumpportal?: number }>();
     for (const event of captured) {
@@ -582,7 +590,7 @@ Deno.serve(async (req: Request) => {
       ties,
       avg_pumpdev_minus_pumpportal_ms: avgDelta == null ? null : Number(avgDelta.toFixed(3)),
       winner,
-      provider_status: { ...status, monitored_wallets: wallets },
+      provider_status: { ...status, monitored_wallets: wallets, shadow_quote_quality: shadowQuoteQuality },
     });
 
     return json({
@@ -599,6 +607,7 @@ Deno.serve(async (req: Request) => {
         pumpportal: captured.filter((x) => x.provider === "pumpportal").length,
       },
       shadow_entries_created: shadowEntries.length,
+      shadow_quote_quality: shadowQuoteQuality,
       shadow_position_cap: MAX_SHADOW_POSITIONS,
       shadow_reserved_mints_in_window: openShadowMints.size,
       shadow_closed_in_window: shadowEntries.filter(x => x.status === "CLOSED").length,
