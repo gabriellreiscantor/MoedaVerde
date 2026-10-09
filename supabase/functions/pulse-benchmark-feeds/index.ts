@@ -282,6 +282,21 @@ Deno.serve(async (req: Request) => {
     const captured: CapturedEvent[] = [];
     const signalBySignature = new Map<string, Record<string, unknown>>();
     const shadowEntryEventBySignature = new Map<string, CapturedEvent>();
+    // Raw reserve observations are cold-path evidence, never executable quotes.
+    const reserveObservations = new Map<string, Array<{ delay_ms: number; observed_ts: string; v_sol_raw: number; v_tokens_raw: number }>>();
+    const pumpdevSubscriptions = new Set<string>();
+    let pumpdevSocket: WebSocket | null = null;
+    const recordReserve = (signature: string, event: CapturedEvent, raw: Record<string, unknown>) => {
+      const sol = numberOrNull(raw.vSolInBondingCurve);
+      const tokens = numberOrNull(raw.vTokensInBondingCurve);
+      if (sol == null || tokens == null || sol <= 0 || tokens <= 0) return;
+      const delay = Math.max(0, Date.now() - event.receivedTsMs);
+      if (delay > 2200) return;
+      const observations = reserveObservations.get(signature) || [];
+      if (observations.length >= 64) return;
+      observations.push({ delay_ms: delay, observed_ts: new Date().toISOString(), v_sol_raw: sol, v_tokens_raw: tokens });
+      reserveObservations.set(signature, observations);
+    };
     const status = {
       pumpdev: { connected: false, subscribed: false, error: null as string | null },
       pumpportal: { connected: false, subscribed: false, error: null as string | null },
@@ -290,6 +305,7 @@ Deno.serve(async (req: Request) => {
 
     const attach = (provider: "pumpdev" | "pumpportal", endpoint: string) => {
       const ws = new WebSocket(endpoint);
+      if (provider === "pumpdev") pumpdevSocket = ws;
       sockets.push(ws);
       ws.onopen = () => {
         status[provider].connected = true;
@@ -307,6 +323,13 @@ Deno.serve(async (req: Request) => {
           if (raw?.error) {
             status[provider].error = String(raw.error);
             return;
+          }
+          // Token stream marks recorded only after our first PASS observation.
+          if (provider === "pumpdev" && raw?.mint) {
+            const mint = String(raw.mint);
+            for (const [signature, original] of shadowEntryEventBySignature) {
+              if (original.mint === mint && receivedTsMs > original.receivedTsMs) recordReserve(signature, original, raw);
+            }
           }
           const event = normalize(provider, raw, receivedTsMs);
           if (event && walletSet.has(event.wallet)) {
@@ -335,12 +358,24 @@ Deno.serve(async (req: Request) => {
               });
               if (decision === "PASS") {
                 openShadowMints.add(event.mint);
-                if (provider === "pumpdev") shadowEntryEventBySignature.set(event.signature, event);
+                if (provider === "pumpdev") {
+                  shadowEntryEventBySignature.set(event.signature, event);
+                  recordReserve(event.signature, event, event.raw);
+                  if (!pumpdevSubscriptions.has(event.mint) && pumpdevSocket?.readyState === WebSocket.OPEN) {
+                    pumpdevSubscriptions.add(event.mint);
+                    pumpdevSocket.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [event.mint] }));
+                  }
+                }
               }
             } else {
               const existing = signalBySignature.get(event.signature);
               if (existing?.decision === "PASS" && provider === "pumpdev" && !shadowEntryEventBySignature.has(event.signature)) {
                 shadowEntryEventBySignature.set(event.signature, event);
+                recordReserve(event.signature, event, event.raw);
+                if (!pumpdevSubscriptions.has(event.mint) && pumpdevSocket?.readyState === WebSocket.OPEN) {
+                  pumpdevSubscriptions.add(event.mint);
+                  pumpdevSocket.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [event.mint] }));
+                }
               }
             }
           }
@@ -363,7 +398,24 @@ Deno.serve(async (req: Request) => {
     await persistEvents(userId, captured);
     await persistSignals(userId, [...signalBySignature.values()]);
     const shadowEntries = [...shadowEntryEventBySignature.values()]
-      .map((event) => buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1))
+      .map((event) => {
+        const entry = buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1);
+        if (!entry) return null;
+        const observations = reserveObservations.get(event.signature) || [];
+        // Sampling is sparse and exchange-tick dependent; missing delays stay missing.
+        const delays = [0, 50, 100, 250, 500, 1000, 2000];
+        const latencySnapshots = delays.map((target) => {
+          const sample = observations.find((point) => point.delay_ms >= target);
+          return sample && sample.delay_ms <= target + 250
+            ? { target_delay_ms: target, ...sample, status: "OBSERVED_RESERVES" }
+            : { target_delay_ms: target, status: "MISSING_OBSERVATION" };
+        });
+        return { ...entry, metadata: { ...entry.metadata,
+          latency_observation_method: "pumpdev_token_trade_reserves_after_pass_v1",
+          latency_not_transaction_execution: true,
+          latency_snapshots: latencySnapshots,
+          network_priority_tip_costs: "UNKNOWN" } };
+      })
       .filter((row): row is Record<string, unknown> => row != null);
     await persistShadowEntries(userId, shadowEntries);
 
