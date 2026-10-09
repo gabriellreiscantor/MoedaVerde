@@ -1,0 +1,309 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const WSOL = "So11111111111111111111111111111111111111112";
+const MAX_TOKENS = 5;
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json" },
+  });
+}
+
+function decodeUserId(req: Request) {
+  const auth = req.headers.get("authorization") || "";
+  const token = auth.replace(/^Bearer\s+/i, "");
+  const part = token.split(".")[1];
+  if (!part) return null;
+  try {
+    const normalized = part.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+    const payload = JSON.parse(atob(padded));
+    return typeof payload?.sub === "string" ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+function n(value: unknown) {
+  const x = Number(value);
+  return Number.isFinite(x) ? x : null;
+}
+
+async function insertScan(userId: string, row: Record<string, unknown>) {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
+  const res = await fetch(`${url}/rest/v1/pulse_scans`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      Prefer: "return=representation",
+    },
+    body: JSON.stringify([{ user_id: userId, ...row }]),
+  });
+  if (!res.ok) throw new Error(`SCAN_PERSIST_HTTP_${res.status}`);
+  const rows = await res.json();
+  return rows?.[0] ?? null;
+}
+
+async function insertCandidates(userId: string, scanId: string, rows: Record<string, unknown>[]) {
+  if (!rows.length) return;
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
+  const payload = rows.map((row) => ({ user_id: userId, scan_id: scanId, ...row }));
+  const res = await fetch(`${url}/rest/v1/pulse_wallet_candidates`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      Prefer: "return=minimal",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`CANDIDATE_PERSIST_HTTP_${res.status}`);
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ ok: false, error: "METHOD_NOT_ALLOWED" }, 405);
+
+  const userId = decodeUserId(req);
+  if (!userId) return json({ ok: false, error: "AUTH_USER_MISSING" }, 401);
+
+  let body: Record<string, unknown> = {};
+  try { body = await req.json(); } catch {}
+
+  const requested = Number(body.duration_ms || 30000);
+  const durationMs = Math.max(10000, Math.min(30000, Number.isFinite(requested) ? requested : 30000));
+
+  const startedAt = Date.now();
+  const tokenMints: string[] = [];
+  const tokenSet = new Set<string>();
+  const creatorByMint = new Map<string, string>();
+  const stats = {
+    connected: false,
+    launch_subscription: false,
+    token_subscriptions: 0,
+    launches_seen: 0,
+    trades_seen: 0,
+    ignored_creator_trades: 0,
+    control_errors: [] as string[],
+  };
+
+  type Candidate = {
+    address: string;
+    buyCount: number;
+    sellCount: number;
+    buySolTotal: number;
+    maxBuySol: number;
+    mints: Set<string>;
+    firstSeenMs: number;
+    lastSeenMs: number;
+  };
+
+  const candidates = new Map<string, Candidate>();
+  let ws: WebSocket | null = null;
+
+  try {
+    await new Promise<void>((resolve) => {
+      ws = new WebSocket("wss://pumpdev.io/ws");
+
+      const finishTimer = setTimeout(() => resolve(), durationMs);
+
+      ws.onopen = () => {
+        stats.connected = true;
+        ws?.send(JSON.stringify({ method: "subscribeNewToken" }));
+        stats.launch_subscription = true;
+      };
+
+      ws.onmessage = (message) => {
+        const now = Date.now();
+        try {
+          const raw = JSON.parse(String(message.data));
+
+          if (raw?.type) {
+            if (raw.type === "error") {
+              stats.control_errors.push(String(raw.code || raw.message || "PROVIDER_ERROR"));
+            }
+            return;
+          }
+
+          const txType = String(raw?.txType || "").toLowerCase();
+          const mint = String(raw?.mint || "").trim();
+          const wallet = String(raw?.traderPublicKey || "").trim();
+
+          if (txType === "create") {
+            stats.launches_seen++;
+            if (mint && wallet) creatorByMint.set(mint, wallet);
+
+            if (mint && !tokenSet.has(mint) && tokenSet.size < MAX_TOKENS) {
+              tokenSet.add(mint);
+              tokenMints.push(mint);
+              ws?.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [mint] }));
+              stats.token_subscriptions++;
+            }
+            return;
+          }
+
+          if ((txType !== "buy" && txType !== "sell") || !mint || !wallet || !tokenSet.has(mint)) return;
+
+          stats.trades_seen++;
+
+          if (creatorByMint.get(mint) === wallet) {
+            stats.ignored_creator_trades++;
+            return;
+          }
+
+          let solAmount: number | null = null;
+          const quoteMint = String(raw?.quoteMint || "");
+          if (quoteMint === WSOL) solAmount = n(raw?.quoteAmount ?? raw?.solAmount);
+          else solAmount = n(raw?.solAmount);
+
+          const current = candidates.get(wallet) || {
+            address: wallet,
+            buyCount: 0,
+            sellCount: 0,
+            buySolTotal: 0,
+            maxBuySol: 0,
+            mints: new Set<string>(),
+            firstSeenMs: now,
+            lastSeenMs: now,
+          };
+
+          current.lastSeenMs = now;
+          current.mints.add(mint);
+
+          if (txType === "buy") {
+            current.buyCount++;
+            if (solAmount != null && solAmount > 0) {
+              current.buySolTotal += solAmount;
+              current.maxBuySol = Math.max(current.maxBuySol, solAmount);
+            }
+          } else {
+            current.sellCount++;
+          }
+
+          candidates.set(wallet, current);
+        } catch {}
+      };
+
+      ws.onerror = () => {
+        stats.control_errors.push("WEBSOCKET_ERROR");
+      };
+
+      ws.onclose = (event) => {
+        if (event.code !== 1000) stats.control_errors.push(`CLOSED_${event.code}`);
+      };
+
+      setTimeout(() => {
+        clearTimeout(finishTimer);
+        resolve();
+      }, durationMs + 250);
+    });
+
+    try { ws?.send(JSON.stringify({ method: "unsubscribeNewToken" })); } catch {}
+    for (const mint of tokenMints) {
+      try { ws?.send(JSON.stringify({ method: "unsubscribeTokenTrade", keys: [mint] })); } catch {}
+    }
+    try { ws?.close(1000, "scan-complete"); } catch {}
+
+    const ranked = [...candidates.values()]
+      .filter((c) => c.buyCount > 0 && c.maxBuySol >= 0.10)
+      .map((c) => {
+        const uniqueMints = c.mints.size;
+        const score =
+          c.buySolTotal * 10 +
+          c.maxBuySol * 5 +
+          uniqueMints * 2 +
+          Math.min(c.buyCount, 10);
+
+        const suggestion =
+          (c.maxBuySol >= 2 || (c.buySolTotal >= 3 && c.buyCount >= 2))
+            ? "B"
+            : "C";
+
+        return {
+          address: c.address,
+          buy_count: c.buyCount,
+          sell_count: c.sellCount,
+          buy_sol_total: Number(c.buySolTotal.toFixed(6)),
+          max_buy_sol: Number(c.maxBuySol.toFixed(6)),
+          unique_mints: uniqueMints,
+          activity_score: Number(score.toFixed(3)),
+          category_suggestion: suggestion,
+          raw_summary: {
+            mints: [...c.mints].slice(0, 20),
+            first_seen_at: new Date(c.firstSeenMs).toISOString(),
+            last_seen_at: new Date(c.lastSeenMs).toISOString(),
+            scoring: "buy_sol_total*10 + max_buy_sol*5 + unique_mints*2 + min(buy_count,10)",
+          },
+        };
+      })
+      .sort((a, b) => b.activity_score - a.activity_score)
+      .slice(0, 20);
+
+    const status = stats.connected ? "complete" : "error";
+    const scan = await insertScan(userId, {
+      source: "pumpdev",
+      mode: "shadow",
+      duration_ms: durationMs,
+      tokens_watched: tokenSet.size,
+      trades_seen: stats.trades_seen,
+      candidate_count: ranked.length,
+      status,
+      metadata: {
+        ...stats,
+        token_mints: tokenMints,
+        min_candidate_buy_sol: 0.10,
+        excludes_creator_wallet: true,
+        started_at: new Date(startedAt).toISOString(),
+      },
+    });
+
+    if (!scan?.id) throw new Error("SCAN_ID_MISSING");
+    await insertCandidates(userId, scan.id, ranked);
+
+    return json({
+      ok: status === "complete",
+      mode: "shadow",
+      scan_id: scan.id,
+      duration_ms: durationMs,
+      tokens_watched: tokenSet.size,
+      launches_seen: stats.launches_seen,
+      trades_seen: stats.trades_seen,
+      candidate_count: ranked.length,
+      top_candidates: ranked.slice(0, 5).map((c) => ({
+        address: c.address,
+        buy_sol_total: c.buy_sol_total,
+        max_buy_sol: c.max_buy_sol,
+        buy_count: c.buy_count,
+        unique_mints: c.unique_mints,
+        activity_score: c.activity_score,
+        category_suggestion: c.category_suggestion,
+      })),
+      provider: {
+        connected: stats.connected,
+        control_errors: stats.control_errors,
+      },
+      checked_at: new Date().toISOString(),
+    }, status === "complete" ? 200 : 502);
+  } catch (e) {
+    try { ws?.close(); } catch {}
+    return json({
+      ok: false,
+      mode: "shadow",
+      error: e instanceof Error ? e.message : "UNKNOWN_ERROR",
+    }, 500);
+  }
+});
