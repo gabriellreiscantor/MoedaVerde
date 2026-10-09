@@ -1,8 +1,8 @@
 // Deterministic, read-only discovery rotation for the PumpDev SHADOW scanner.
 // More launches can be sampled sequentially without exceeding the provider
-// anonymous allowance of 5 simultaneous token subscriptions.
+// anonymous allowance of 5 total subscriptions (conservatively count new-token stream).
 export const DEFAULT_ROTATION = Object.freeze({
-  maxConcurrent: 5,
+  maxConcurrent: 4, // conservative allowance: 1 separate new-token subscription
   minDwellMs: 7000,
   minIntervalMs: 2000,
   maxPending: 30,
