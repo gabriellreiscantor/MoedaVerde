@@ -220,6 +220,67 @@ function buildShadowEntry(event: CapturedEvent, stakeMultiplier: number) {
   };
 }
 
+
+// Same-window SHADOW marks use the unchanged EXIT_V1_EXP rules.
+// Prices and P/L are modeled from bonding-curve reserves, never real fills.
+const IN_WINDOW_EXIT_RULES = {
+  hardStopPct: -8, takeProfitPct: 12, trailingActivationPct: 6,
+  trailingGivebackPct: 3, timeStopMs: 20000, timeStopMinNetPct: 2,
+};
+function markShadowInWindow(position: Record<string, any>, raw: Record<string, unknown>, tsMs: number) {
+  if (position.status !== "OPEN") return false;
+  const vSol = numberOrNull(raw.vSolInBondingCurve);
+  const vTokens = numberOrNull(raw.vTokensInBondingCurve);
+  const entryTokens = numberOrNull(position.entry_tokens);
+  const stake = numberOrNull(position.shadow_stake_sol);
+  const feeRate = numberOrNull(position.entry_protocol_fee_rate);
+  if (vSol == null || vTokens == null || entryTokens == null || stake == null || feeRate == null ||
+      vSol <= 0 || vTokens <= 0 || entryTokens <= 0 || stake <= 0 ||
+      feeRate < 0 || feeRate >= 1) return false;
+  const rawTokens = entryTokens * 1e6; // V1 token-decimals assumption
+  const nextVSol = (vSol * vTokens) / (vTokens + rawTokens);
+  const grossOut = (vSol - nextVSol) / 1e9;
+  if (!Number.isFinite(grossOut) || grossOut <= 0) return false;
+  const exitFee = grossOut * feeRate;
+  const netOut = grossOut - exitFee;
+  const netPnl = netOut - stake;
+  const pct = 100 * netPnl / stake;
+  const prevMfe = numberOrNull(position.max_favorable_excursion_pct);
+  const prevMae = numberOrNull(position.max_adverse_excursion_pct);
+  const mfe = prevMfe == null ? pct : Math.max(prevMfe, pct);
+  const mae = prevMae == null ? pct : Math.min(prevMae, pct);
+  const ageMs = Math.max(0, tsMs - Date.parse(String(position.entry_ts)));
+  let reason: string | null = null;
+  if (pct <= IN_WINDOW_EXIT_RULES.hardStopPct) reason = "HARD_STOP";
+  else if (pct >= IN_WINDOW_EXIT_RULES.takeProfitPct) reason = "TAKE_PROFIT";
+  else if (mfe >= IN_WINDOW_EXIT_RULES.trailingActivationPct &&
+           pct <= mfe - IN_WINDOW_EXIT_RULES.trailingGivebackPct) reason = "TRAILING";
+  else if (ageMs >= IN_WINDOW_EXIT_RULES.timeStopMs &&
+           pct < IN_WINDOW_EXIT_RULES.timeStopMinNetPct) reason = "TIME_STOP";
+  position.max_favorable_excursion_pct = mfe;
+  position.max_adverse_excursion_pct = mae;
+  position.last_mark_ts = new Date(tsMs).toISOString();
+  position.last_mark_net_pnl_pct = pct;
+  position.metadata.in_window_exit_marks = (position.metadata.in_window_exit_marks || 0) + 1;
+  if (!reason) return true;
+  const spot = (vSol / 1e9) / (vTokens / 1e6);
+  const avgGrossPrice = grossOut / entryTokens;
+  position.status = "CLOSED";
+  position.exit_reason = reason;
+  position.exit_gross_proceeds_sol = grossOut;
+  position.exit_protocol_fee_sol = exitFee;
+  position.exit_price_impact_pct = spot > 0 ? Math.max(0, 100 * (1 - avgGrossPrice / spot)) : null;
+  position.exit_simulated_price_sol = netOut / entryTokens;
+  position.exit_ts = new Date(tsMs).toISOString();
+  position.gross_pnl_sol = grossOut - stake;
+  position.net_pnl_sol = netPnl;
+  position.hold_ms = Math.round(ageMs);
+  position.exit_rule_version = "EXIT_V1_EXP";
+  position.metadata.exit_observation_method = "same_window_pumpdev_trade_reserves";
+  position.metadata.exit_simulated_not_executed = true;
+  return true;
+}
+
 async function persistShadowEntries(userId: string, rows: Record<string, unknown>[]) {
   if (!rows.length) return;
   const url = Deno.env.get("SUPABASE_URL");
@@ -282,6 +343,7 @@ Deno.serve(async (req: Request) => {
     const captured: CapturedEvent[] = [];
     const signalBySignature = new Map<string, Record<string, unknown>>();
     const shadowEntryEventBySignature = new Map<string, CapturedEvent>();
+    const inWindowPositions = new Map<string, Record<string, any>>();
     // Raw reserve observations are cold-path evidence, never executable quotes.
     const reserveObservations = new Map<string, Array<{ delay_ms: number; observed_ts: string; v_sol_raw: number; v_tokens_raw: number }>>();
     const pumpdevSubscriptions = new Set<string>();
@@ -297,6 +359,21 @@ Deno.serve(async (req: Request) => {
       if (observations.length >= 64) return;
       observations.push({ delay_ms: delay, observed_ts: new Date().toISOString(), v_sol_raw: sol, v_tokens_raw: tokens });
       reserveObservations.set(signature, observations);
+    };
+    const stageShadowEntry = (event: CapturedEvent) => {
+      shadowEntryEventBySignature.set(event.signature, event);
+      recordReserve(event.signature, event, event.raw);
+      const entry = buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1);
+      if (entry) {
+        entry.metadata.in_window_exit_monitoring = true;
+        inWindowPositions.set(event.signature, entry);
+      }
+      if (!pumpdevSubscriptions.has(event.mint) &&
+          pumpdevSubscriptions.size < MAX_RESERVE_SUBSCRIPTIONS &&
+          pumpdevSocket?.readyState === WebSocket.OPEN) {
+        pumpdevSubscriptions.add(event.mint);
+        pumpdevSocket.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [event.mint] }));
+      }
     };
     const status = {
       pumpdev: { connected: false, subscribed: false, error: null as string | null },
@@ -329,7 +406,14 @@ Deno.serve(async (req: Request) => {
           if (provider === "pumpdev" && raw?.mint) {
             const mint = String(raw.mint);
             for (const [signature, original] of shadowEntryEventBySignature) {
-              if (original.mint === mint && receivedTsMs > original.receivedTsMs) recordReserve(signature, original, raw);
+              if (original.mint !== mint || receivedTsMs <= original.receivedTsMs) continue;
+              const rawSignature = String(raw.signature || raw.txSignature || raw.tx || "");
+              // The subscribed account and token feeds can emit the SAME swap.
+              // Never mark an entry at its own transaction's preexisting reserves.
+              if (rawSignature === signature) continue;
+              recordReserve(signature, original, raw);
+              const position = inWindowPositions.get(signature);
+              if (position && position.status === "OPEN") markShadowInWindow(position, raw, receivedTsMs);
             }
           }
           const event = normalize(provider, raw, receivedTsMs);
@@ -360,23 +444,13 @@ Deno.serve(async (req: Request) => {
               if (decision === "PASS") {
                 openShadowMints.add(event.mint);
                 if (provider === "pumpdev") {
-                  shadowEntryEventBySignature.set(event.signature, event);
-                  recordReserve(event.signature, event, event.raw);
-                  if (!pumpdevSubscriptions.has(event.mint) && pumpdevSubscriptions.size < MAX_RESERVE_SUBSCRIPTIONS && pumpdevSocket?.readyState === WebSocket.OPEN) {
-                    pumpdevSubscriptions.add(event.mint);
-                    pumpdevSocket.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [event.mint] }));
-                  }
+                  stageShadowEntry(event);
                 }
               }
             } else {
               const existing = signalBySignature.get(event.signature);
               if (existing?.decision === "PASS" && provider === "pumpdev" && !shadowEntryEventBySignature.has(event.signature)) {
-                shadowEntryEventBySignature.set(event.signature, event);
-                recordReserve(event.signature, event, event.raw);
-                if (!pumpdevSubscriptions.has(event.mint) && pumpdevSubscriptions.size < MAX_RESERVE_SUBSCRIPTIONS && pumpdevSocket?.readyState === WebSocket.OPEN) {
-                  pumpdevSubscriptions.add(event.mint);
-                  pumpdevSocket.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [event.mint] }));
-                }
+                stageShadowEntry(event);
               }
             }
           }
@@ -413,7 +487,7 @@ Deno.serve(async (req: Request) => {
     };
     const shadowEntries = [...shadowEntryEventBySignature.values()]
       .map((event) => {
-        const entry = buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1);
+        const entry = inWindowPositions.get(event.signature) || buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1);
         if (!entry) return null;
         const observations = reserveObservations.get(event.signature) || [];
         // Sampling is sparse and exchange-tick dependent; missing delays stay missing.
@@ -439,7 +513,10 @@ Deno.serve(async (req: Request) => {
           latency_tokens_decimals_assumed: 6,
           latency_watch_limit: MAX_RESERVE_SUBSCRIPTIONS,
           latency_snapshots: latencySnapshots,
-          network_priority_tip_costs: "UNKNOWN" } };
+          network_priority_tip_costs: "UNKNOWN",
+          in_window_monitoring_result: entry.status === "CLOSED" ? "CLOSED_IN_WINDOW" :
+            Number(entry.metadata.in_window_exit_marks || 0) > 0 ? "OPEN_WITH_MARKS" : "OPEN_NO_MARKS",
+          in_window_marks: Number(entry.metadata.in_window_exit_marks || 0) } };
       })
       .filter((row): row is Record<string, unknown> => row != null);
     await persistShadowEntries(userId, shadowEntries);
@@ -498,6 +575,9 @@ Deno.serve(async (req: Request) => {
         pumpportal: captured.filter((x) => x.provider === "pumpportal").length,
       },
       shadow_entries_created: shadowEntries.length,
+      shadow_closed_in_window: shadowEntries.filter(x => x.status === "CLOSED").length,
+      shadow_open_after_window: shadowEntries.filter(x => x.status === "OPEN").length,
+      shadow_marks_in_window: shadowEntries.reduce((sum,x) => sum + Number((x.metadata as Record<string,unknown>)?.in_window_marks || 0),0),
       comparison: {
         matched_signatures: matched,
         pumpdev_first: pumpdevFirst,
