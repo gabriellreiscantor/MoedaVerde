@@ -157,9 +157,9 @@ boot().catch(function(e){console.error(e);showAuth();});
 
 async function benchmarkFeeds(){
   var btn=el("benchmarkFeedsBtn");
-  btn.disabled=true; btn.textContent="MEDINDO 20S…";
+  btn.disabled=true; btn.textContent="OBSERVANDO 30S…";
   try{
-    var r=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:20000}});
+    var r=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:30000}});
     if(r.error) throw r.error;
     var data=r.data||{},events=data.events||{};
     if(!data.ok) throw new Error("Um dos feeds não conectou");
@@ -170,7 +170,7 @@ async function benchmarkFeeds(){
     console.error("pulse feed benchmark",e);
     pulseToast("Benchmark com erro. O último resultado válido foi mantido.");
   }finally{
-    btn.disabled=false; btn.textContent="MEDIR FEEDS 20S";
+    btn.disabled=false; btn.textContent="OBSERVAR CANDIDATAS 30S";
   }
 }
 
