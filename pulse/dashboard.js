@@ -136,6 +136,23 @@ function renderBenchmark(){
   var coverage=b.provider_status?.probe_coverage;
   if(coverage) el("benchSummary").textContent+=" · Wallets B/C nesta janela: "+Number(coverage.selected_total||0)+" de "+Number(coverage.total_available||0)+
     " (B "+Number(coverage.selected_B||0)+", C "+Number(coverage.selected_C||0)+"). Amostragem rotativa; não valida lucratividade.";
+  var q=b.provider_status?.shadow_quote_quality;
+  if(q){
+    el("benchSummary").textContent+=" · SHADOW: "+Number(q.pass_signals||0)+" PASS, "+
+      Number(q.quoted_entries||0)+" entrada(s) cotada(s), "+
+      Number(q.missing_quote||0)+" sem cotação.";
+    if(q.max_anonymous_subscriptions){
+      el("benchSummary").textContent+=" Orçamento PumpDev anônimo: até "+
+        Number(q.max_wallet_streams||0)+" wallets + "+Number(q.max_token_streams||0)+
+        " streams de preço (limite "+Number(q.max_anonymous_subscriptions)+").";
+    }
+    if(Number(q.missing_token_stream_count||0)>0)
+      el("benchSummary").textContent+=" ATENÇÃO: "+Number(q.missing_token_stream_count)+
+        " token(s) sem stream de preço; saída/latência SHADOW possivelmente incompletas.";
+    if(Number(q.rejected_entry_no_valid_reserves||0)>0)
+      el("benchSummary").textContent+=" "+Number(q.rejected_entry_no_valid_reserves)+
+        " PASS sem reservas válidas para construir entrada.";
+  }
 }
 
 function renderScanner(){
