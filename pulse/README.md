@@ -112,6 +112,19 @@ A partir da revisão:
 - **Não há evidência de um novo fechamento v17+ até rodar uma janela autenticada.** Uma versão publicada não significa que um trade ou P/L tenha sido registrado.
 - A decisão original permanece: **não contratar host 24/7 antes de demonstrar vantagem estatística em SHADOW**. O coletor persistente está preparado no código mas **não foi ativado** em infraestrutura paga. Sem ordem real.
 
+## Coleta supervisionada — meta inicial de 30 operações SHADOW
+
+O dashboard agora inclui um bloco **"Coleta supervisionada rumo a 30 trades"** na seção SHADOW. A coleta **não é ativada automaticamente**: o usuário autenticado deve clicar em **INICIAR LOTE SHADOW**, com a aba aberta e visível.
+
+- Cada acionamento executa no máximo **6 janelas de benchmark de 30 segundos**, sequencialmente. Se houver posições SHADOW abertas, o lote pode chamar o **Exit Engine manual por outra janela de 30 segundos** antes de avançar. Somente uma janela de benchmark/exit do lote fica pendente de cada vez. O usuário pode clicar **PARAR APÓS A JANELA**; sair ou ocultar a aba interrompe novas janelas.
+- Antes de iniciar, o front-end exige uma **wallet categoria B habilitada**. O lote **não** promove automaticamente candidatas do scanner, nem altera categorias, stakes, gatilhos ou taxas.
+- Ao terminar cada janela, consulta as contagens `CLOSED` e `OPEN` diretamente do banco sob RLS e chama o relatório autenticado `pulse-shadow-report`. A meta preliminar **30/30 auditáveis** conta apenas trades distintos `CLOSED` com **reservas observadas do tick de saída** e **ao menos uma cotação de atraso modelada a partir de reservas observadas** (`modeled_exit_ready=true`, `valid_delay_points>0`). Dados artificiais, PASS/SKIP, entradas OPEN e saídas sem observação completa não contam.
+- O relatório atual examina as **100 trades mais recentes**. A métrica auditável reflete esse recorte, enquanto o contador de `CLOSED` consulta o total do banco. Com muito mais de 100 trades, o recorte precisa ser ampliado para uma contagem exaustiva.
+- **30 operações auditáveis não significam 30 trades com custos completos ou lucro comprovado.** O modelo ainda é `PARTIAL`, inclui cenário no mesmo tick de saída e não simula execução on-chain. São evidências para pesquisa inicial, não autorização de operações reais.
+- Se uma janela receber zero compras elegíveis, o lote registra a ausência e segue até o limite; **não gera trades fictícios**. Caso o feed/relatório falhe, interrompe a coleta sem prosseguir silenciosamente.
+- Um lote **não é 24/7**. Não requer contratar servidor, mas precisa que o navegador esteja aberto. Com poucas wallets B habilitadas, podem ser necessários muitos lotes ou mais descobertas/validação humana de candidatas. O critério não é simplesmente quantidade de memecoins em alta.
+- O Quant permanece completamente separado. Nenhum envio ou assinatura de ordem real é habilitado.
+
 ## Rodar localmente
 
 Requer Node.js 20+.
