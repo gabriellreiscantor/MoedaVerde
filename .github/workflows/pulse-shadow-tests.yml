@@ -30,4 +30,4 @@ jobs:
         with:
           node-version: "22"
       - name: Run independent SHADOW laboratory tests
-        run: node --test pulse/shadow-sensitivity.test.mjs pulse/shadow-report-curve.test.mjs pulse/shadow-report-contract.test.mjs pulse/shadow-entry-gate.test.mjs
+        run: node --test pulse/shadow-*.test.mjs
