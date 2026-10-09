@@ -10,7 +10,7 @@ import { PulseRegistrySync } from "./registry-sync.mjs";
 import { selectProbeWallets } from "../../supabase/functions/pulse-benchmark-feeds/probe-rotation.mjs";
 
 const config=loadConfig();
-if (config.provider !== "pumpdev") throw new Error("Observer requires PULSE_PROVIDER=pumpdev");
+if (!config.mock && config.provider !== "pumpdev") throw new Error("Observer requires PULSE_PROVIDER=pumpdev");
 if (!config.mock && process.env.PULSE_CONTINUOUS_SHADOW_ENABLED !== "true")
   throw new Error("Set PULSE_CONTINUOUS_SHADOW_ENABLED=true to explicitly run SHADOW observer");
 if (config.mock && (config.supabaseBackendKey || config.userId))
@@ -92,7 +92,7 @@ const healthInterval=setInterval(()=>{
   console.log(JSON.stringify({
     component:"pulse-continuous-observer",
     mode:"SHADOW_EVENTS_ONLY",
-    feed:"pumpdev",
+    feed:config.mock?"mock":"pumpdev",
     connected:listener.stats.connected,
     watched_wallets:config.walletMap.size,
     registry:lastRegistryState,
