@@ -3,7 +3,7 @@ import { CONFIG } from "../web/config.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[]};
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -33,6 +33,7 @@ function bind(){
   el("refreshBtn").onclick=function(){refresh(true);};
   el("testApiBtn").onclick=testPumpPortalApi;
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
+  el("scanWalletsBtn").onclick=scanWallets;
   document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
     document.querySelectorAll(".nav").forEach(function(x){x.classList.toggle("active",x===btn);});
     var target=document.getElementById(btn.dataset.target); if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
@@ -49,10 +50,16 @@ async function refresh(){
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since),
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","PASS"),
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","SKIP"),
-      sb.from("pulse_feed_benchmarks").select("probe_wallet,duration_ms,pumpdev_connected,pumpportal_connected,pumpdev_events,pumpportal_events,matched_signatures,pumpdev_first,pumpportal_first,ties,avg_pumpdev_minus_pumpportal_ms,winner,created_at").order("created_at",{ascending:false}).limit(1)
+      sb.from("pulse_feed_benchmarks").select("probe_wallet,duration_ms,pumpdev_connected,pumpportal_connected,pumpdev_events,pumpportal_events,matched_signatures,pumpdev_first,pumpportal_first,ties,avg_pumpdev_minus_pumpportal_ms,winner,created_at").order("created_at",{ascending:false}).limit(1),
+      sb.from("pulse_scans").select("id,source,duration_ms,tokens_watched,trades_seen,candidate_count,status,metadata,created_at").order("created_at",{ascending:false}).limit(1)
     ]);
-    if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error; if(results[6].error)throw results[6].error;
-    state.wallets=results[0].data||[]; state.events=results[1].data||[]; state.signals=results[2].data||[]; state.benchmark=(results[6].data&&results[6].data[0])||null;
+    if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error; if(results[6].error)throw results[6].error; if(results[7].error)throw results[7].error;
+    state.wallets=results[0].data||[]; state.events=results[1].data||[]; state.signals=results[2].data||[]; state.benchmark=(results[6].data&&results[6].data[0])||null; state.scan=(results[7].data&&results[7].data[0])||null;
+    state.candidates=[];
+    if(state.scan&&state.scan.id){
+      var cr=await sb.from("pulse_wallet_candidates").select("address,buy_count,sell_count,buy_sol_total,max_buy_sol,unique_mints,activity_score,category_suggestion,created_at").eq("scan_id",state.scan.id).order("activity_score",{ascending:false}).limit(20);
+      if(cr.error)throw cr.error; state.candidates=cr.data||[];
+    }
     render({total:results[3].count||0,pass:results[4].count||0,skip:results[5].count||0});
   }catch(e){console.error("pulse dashboard",e);}
   finally{state.loading=false;}
@@ -66,7 +73,7 @@ function render(counts){
   var eng=state.signals.map(function(s){return s.engine_only_ms;});
   var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
   el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
-  renderStatus(); renderBenchmark(); renderFeed(); renderAudit(); renderWallets();
+  renderStatus(); renderBenchmark(); renderScanner(); renderFeed(); renderAudit(); renderWallets();
 }
 function renderStatus(){
   var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
@@ -100,6 +107,30 @@ function renderBenchmark(){
     var delta=Number(b.avg_pumpdev_minus_pumpportal_ms),detail=Number.isFinite(delta)?" · diferença média "+fmtMs(Math.abs(delta)):"";
     el("benchSummary").textContent="Último teste "+when+" · "+total+" evento(s) · "+matched+" transação(ões) pareadas · vencedor "+winner+detail+".";
   }
+}
+
+function renderScanner(){
+  var scan=state.scan;
+  if(!scan){
+    el("scanState").textContent="AINDA NÃO RODOU";
+    el("scanTokens").textContent="0";
+    el("scanTrades").textContent="0";
+    el("scanCandidates").textContent="0";
+    el("scanWhen").textContent="—";
+    el("candidateRows").innerHTML="<tr><td colspan='7' class='empty'>Rode o scanner para descobrir wallets candidatas automaticamente.</td></tr>";
+    return;
+  }
+  el("scanState").textContent=scan.status==="complete"?"CONCLUÍDO":String(scan.status||"—").toUpperCase();
+  el("scanTokens").textContent=Number(scan.tokens_watched||0);
+  el("scanTrades").textContent=Number(scan.trades_seen||0);
+  el("scanCandidates").textContent=Number(scan.candidate_count||0);
+  el("scanWhen").textContent=fmtTime(scan.created_at);
+  var html=state.candidates.map(function(c,i){
+    var sug=String(c.category_suggestion||"C");
+    var note=sug==="B"?"Compra grande/repetida nesta amostra. Ainda é só candidata; não está aprovada para copy.":"Observada no fluxo, mas ainda sem evidência suficiente para subir de categoria.";
+    return "<tr><td><b>#"+(i+1)+"</b></td><td class='mono' title='"+esc(c.address)+"'>"+esc(short(c.address,7))+"</td><td>"+Number(c.buy_sol_total||0).toFixed(3)+" SOL</td><td>"+Number(c.max_buy_sol||0).toFixed(3)+" SOL</td><td>"+Number(c.buy_count||0)+"</td><td>"+Number(c.unique_mints||0)+"</td><td><span class='category-badge category-"+esc(sug)+" tip' data-tip='"+esc(note)+"'>"+esc(sug)+" · "+Number(c.activity_score||0).toFixed(1)+"</span></td></tr>";
+  }).join("");
+  el("candidateRows").innerHTML=html||"<tr><td colspan='7' class='empty'>O scan terminou, mas nenhuma wallet passou do filtro mínimo de 0,10 SOL nesta amostra.</td></tr>";
 }
 
 function renderFeed(){
@@ -166,5 +197,26 @@ async function benchmarkFeeds(){
     pill.innerHTML="<i></i>BENCHMARK COM ERRO";
   }finally{
     btn.disabled=false; btn.textContent="MEDIR FEEDS 20S";
+  }
+}
+
+
+async function scanWallets(){
+  var btn=el("scanWalletsBtn");
+  btn.disabled=true; btn.textContent="ESCANEANDO 30S…";
+  el("scanState").textContent="AO VIVO";
+  try{
+    var r=await sb.functions.invoke("pulse-scan-wallets",{body:{duration_ms:30000}});
+    if(r.error) throw r.error;
+    var data=r.data||{};
+    if(!data.ok) throw new Error(data.error||"Falha no scanner");
+    pulseToast("Scanner concluído: "+Number(data.trades_seen||0)+" trades observados · "+Number(data.candidate_count||0)+" candidata(s).");
+    await refresh(true);
+  }catch(e){
+    console.error("pulse wallet scanner",e);
+    pulseToast("Scanner não concluiu. Vou manter os dados anteriores.");
+    el("scanState").textContent="ERRO";
+  }finally{
+    btn.disabled=false; btn.textContent="ESCANEAR 30S";
   }
 }
