@@ -208,6 +208,23 @@
           </table>
         </div>
       </article>
+      <article class="card" aria-label="Auditoria de wallets e big players">
+        <div class="card-head">
+          <div>
+            <span class="kicker">DISCOVERY × COPY · SHADOW</span>
+            <h2>Qualificação por evidências</h2>
+          </div>
+          <span class="scanner-note tip" data-tip="Nenhuma wallet é promovida automaticamente. Volume e frequência não provam rentabilidade copiável.">SOMENTE PESQUISA ⓘ</span>
+        </div>
+        <p class="shadow-analysis-note" id="walletEvidenceSummary">Aguardando relatório. Uma carteira frequente não é necessariamente lucrativa de copiar.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Wallet</th><th>Scans</th><th>Trades SHADOW fechados</th><th>P/L modelado*</th><th>Amostras 250 / 500 ms</th><th>Custos completos</th><th>Evidência</th></tr></thead>
+            <tbody id="walletEvidenceRows"><tr><td colspan="7" class="empty">Atualize a análise SHADOW para avaliar as wallets sem aprová-las.</td></tr></tbody>
+          </table>
+        </div>
+        <p class="shadow-analysis-note">* Resultado SHADOW parcial e amostras reprecificadas no tick de saída original; sem garantia de lucratividade. Uma candidata do scanner permanece apenas observacional até existir prova independente.</p>
+      </article>
       <article class="card shadow-analysis" aria-label="Análise de P/L por atraso">
         <div class="card-head">
           <div><span class="kicker">LATENCY × P/L · SHADOW</span><h2>Sensibilidade ao atraso de entrada</h2></div>
@@ -256,6 +273,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-discovery-rotation-v2"></script>
+<script type="module" src="./dashboard.js?v=20261009-wallet-evidence-v1"></script>
 </body>
 </html>
