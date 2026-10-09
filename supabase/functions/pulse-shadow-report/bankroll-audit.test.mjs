@@ -80,3 +80,55 @@ test("negative/nonfinite inputs are rejected and model never handles signing",()
  assert.throws(()=>simulateCapital(null,[]),TypeError);
  assert.throws(()=>audit([a],{initial_sol:0,stake_sol:.02,max_realized_loss_sol:.01}),RangeError);
 });
+
+test("paired immediate vs delayed 50ms cases use the exact same trade IDs, not 30 vs 18",()=>{
+ const a=trade("a",0,1000,31.5e9),b=trade("b",1100,2000,31.5e9);
+ // a has a valid tick at 175ms; b has none, so both paired scenarios must use only a.
+ const seen=ts(175);
+ const inSol=31e9,inTok=999e9;
+ const exit=b.raw.metadata.exit_reserve_snapshot_v1;
+ const ea=a.raw.metadata.exit_reserve_snapshot_v1;
+ a.raw.metadata.latency_snapshots.push({
+  target_delay_ms:50,delay_ms:175,status:"MODELED_QUOTE_FROM_OBSERVED_RESERVES",
+  observed_ts:seen,v_sol_raw:inSol,v_tokens_raw:inTok
+ });
+ a.analysis.points.push({delay_ms:50,status:"CURVE_EXIT_REPLAY_SCENARIO",
+  approximate_pnl_sol:quote(.1,inSol,inTok,Number(ea.v_sol_raw),Number(ea.v_tokens_raw))});
+ const r=auditCapital([a.raw,b.raw],[a.analysis,b.analysis]);
+ assert.equal(r.paired_trade_count,1);
+ for(const stake of [.01,.02]){
+  const immediate=r.paired_cases.find(x=>x.stake_sol===stake&&x.target_delay_ms===0);
+  const delayed=r.paired_cases.find(x=>x.stake_sol===stake&&x.target_delay_ms===50);
+  assert.equal(immediate.accepted_trades,1);
+  assert.equal(delayed.accepted_trades,1);
+  assert.equal(immediate.trade_audit[0].trade_id,"a");
+  assert.equal(delayed.trade_audit[0].trade_id,"a");
+  assert.equal(delayed.trade_audit[0].entry_ts,seen);
+  assert.equal(immediate.sample_restricted_to_paired_ids,true);
+  assert.equal(delayed.sample_restricted_to_paired_ids,true);
+ }
+ assert.equal(r.cases[0].accepted_trades,2);
+});
+test("late quote after original exit never qualifies as an executed trade",()=>{
+ const a=trade("a",0,1000);
+ a.raw.metadata.latency_snapshots.push({
+  target_delay_ms:50,delay_ms:175,status:"MODELED_QUOTE_FROM_OBSERVED_RESERVES",
+  observed_ts:ts(1200),v_sol_raw:31e9,v_tokens_raw:999e9
+ });
+ a.analysis.points.push({delay_ms:50,status:"CURVE_EXIT_REPLAY_SCENARIO",
+  approximate_pnl_sol:quote(.1,31e9,999e9,31.5e9,995e9)});
+ const r=auditCapital([a.raw],[a.analysis]);
+ assert.equal(r.paired_trade_count,0);
+ assert.equal(r.paired_cases[0].accepted_trades,0);
+});
+test("finite delayed observations must align with benchmark quote and curve reconciliation",()=>{
+ const a=trade("a",0,1000);
+ a.raw.metadata.latency_snapshots.push({
+  target_delay_ms:50,delay_ms:180,status:"MODELED_QUOTE_FROM_OBSERVED_RESERVES",
+  observed_ts:ts(180),v_sol_raw:31e9,v_tokens_raw:999e9
+ });
+ a.analysis.points.push({delay_ms:50,status:"CURVE_EXIT_REPLAY_SCENARIO",
+  approximate_pnl_sol:9000});
+ const r=auditCapital([a.raw],[a.analysis]);
+ assert.equal(r.paired_trade_count,0);
+});
