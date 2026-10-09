@@ -47,6 +47,14 @@ test("stop, hidden browser, changed auth and completed limit all stop",()=>{
   assert.equal(shouldContinueShadowCampaign({...base,qualifiedCount:30}).reason,"TARGET_REACHED");
 });
 
+test("30-trade goal reached can continue only in explicit bounded replay research mode",()=>{
+ const base={windowsCompleted:0,stopRequested:false,pageVisible:true,sameUser:true,qualifiedCount:30};
+ assert.equal(shouldContinueShadowCampaign(base).reason,"TARGET_REACHED");
+ assert.equal(shouldContinueShadowCampaign({...base,stopOnTarget:false}).reason,"CONTINUE");
+ assert.equal(shouldContinueShadowCampaign({...base,stopOnTarget:false,windowsCompleted:6}).reason,"BATCH_LIMIT_REACHED");
+ assert.equal(shouldContinueShadowCampaign({...base,stopOnTarget:false,stopRequested:true}).reason,"STOP_REQUESTED");
+});
+
 test("batch cannot silently run unlimited 30-second windows",()=>{
   assert.equal(SHADOW_CAMPAIGN_MAX_WINDOWS,6);
   assert.equal(SHADOW_CAMPAIGN_TARGET,30);
