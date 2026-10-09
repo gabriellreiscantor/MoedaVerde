@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
 import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
+import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -364,6 +365,8 @@ Deno.serve(async (req: Request) => {
     const inWindowPositions = new Map<string, Record<string, any>>();
     // Raw reserve observations are cold-path evidence, never executable quotes.
     const reserveObservations = new Map<string, Array<{ delay_ms: number; observed_ts: string; v_sol_raw: number; v_tokens_raw: number }>>();
+    const reserveTapes = new Map<string, ReturnType<typeof createReserveTape>>();
+    const pendingTokenReleases = new Map<string, ReturnType<typeof setTimeout>>();
     const pumpdevSubscriptions = new Set<string>();
     const tokenStreamSkippedMints = new Set<string>();
     const invalidEntryQuotes = new Set<string>();
@@ -373,11 +376,18 @@ Deno.serve(async (req: Request) => {
       const sol = numberOrNull(raw.vSolInBondingCurve);
       const tokens = numberOrNull(raw.vTokensInBondingCurve);
       if (sol == null || tokens == null || sol <= 0 || tokens <= 0) return;
-      const delay = Math.max(0, Date.now() - event.receivedTsMs);
+      const now=Date.now();
+      const delay = Math.max(0, now - event.receivedTsMs);
+      const observed_ts = new Date(now).toISOString();
+      // Tape can follow post-exit price ticks if a monitored token stream remains.
+      const tape=reserveTapes.get(signature)||createReserveTape();
+      appendReserveTick(tape,{delay_ms:delay,observed_ts,v_sol_raw:sol,v_tokens_raw:tokens});
+      reserveTapes.set(signature,tape);
+      // Keep the old 2.2s latency probes unchanged for comparability.
       if (delay > 2200) return;
       const observations = reserveObservations.get(signature) || [];
       if (observations.length >= 64) return;
-      observations.push({ delay_ms: delay, observed_ts: new Date().toISOString(), v_sol_raw: sol, v_tokens_raw: tokens });
+      observations.push({ delay_ms: delay, observed_ts, v_sol_raw: sol, v_tokens_raw: tokens });
       reserveObservations.set(signature, observations);
     };
     const stageShadowEntry = (event: CapturedEvent) => {
@@ -387,6 +397,8 @@ Deno.serve(async (req: Request) => {
       if (!entry) { invalidEntryQuotes.add(event.signature); return; }
       entry.metadata.in_window_exit_monitoring = true;
       inWindowPositions.set(event.signature, entry);
+      const pending=pendingTokenReleases.get(event.mint);
+      if(pending){clearTimeout(pending);pendingTokenReleases.delete(event.mint);}
       if (pumpdevSubscriptions.has(event.mint)) return;
       if (pumpdevSubscriptions.size >= MAX_RESERVE_SUBSCRIPTIONS ||
           pumpdevSocket?.readyState !== WebSocket.OPEN) {
@@ -444,16 +456,22 @@ Deno.serve(async (req: Request) => {
                 markShadowInWindow(position, raw, receivedTsMs);
                 if (position.status === "CLOSED" && pumpdevSubscriptions.has(mint)) {
                   const anyStillOpen = [...inWindowPositions.values()].some(p => p.mint === mint && p.status === "OPEN");
-                  if (!anyStillOpen) {
-                    try {
-                      if (!pumpdevSocket || pumpdevSocket.readyState !== WebSocket.OPEN) throw new Error("SOCKET_NOT_OPEN");
-                      pumpdevSocket.send(JSON.stringify({ method: "unsubscribeTokenTrade", keys: [mint] }));
-                      pumpdevSubscriptions.delete(mint);
-                    } catch {
-                      // Keep slot reserved if we cannot prove we unsubscribed.
-                      // Never oversubscribe just because a send() failed.
-                      status.pumpdev.error = status.pumpdev.error || "TOKEN_UNSUBSCRIBE_SEND_FAILED";
-                    }
+                  if (!anyStillOpen && !pendingTokenReleases.has(mint)) {
+                    // Keep sparse provider ticks briefly AFTER the ORIGINAL exit
+                    // to see whether an entry delayed by 50-500ms would exit later.
+                    // Slots remain reserved during the tail; never oversubscribe.
+                    const timer=setTimeout(()=>{
+                      pendingTokenReleases.delete(mint);
+                      if([...inWindowPositions.values()].some(p=>p.mint===mint&&p.status==="OPEN"))return;
+                      try{
+                        if(!pumpdevSocket || pumpdevSocket.readyState!==WebSocket.OPEN)throw new Error("SOCKET_NOT_OPEN");
+                        pumpdevSocket.send(JSON.stringify({method:"unsubscribeTokenTrade",keys:[mint]}));
+                        pumpdevSubscriptions.delete(mint);
+                      }catch{
+                        status.pumpdev.error=status.pumpdev.error||"TOKEN_UNSUBSCRIBE_SEND_FAILED";
+                      }
+                    },POST_EXIT_TAIL_MS);
+                    pendingTokenReleases.set(mint,timer);
                   }
                 }
               }
@@ -518,6 +536,8 @@ Deno.serve(async (req: Request) => {
     }
 
     await new Promise((resolve) => setTimeout(resolve, durationMs));
+    for(const timer of pendingTokenReleases.values())clearTimeout(timer);
+    pendingTokenReleases.clear();
     for (const ws of sockets) {
       try { ws.close(1000, "benchmark-complete"); } catch {}
     }
@@ -565,6 +585,12 @@ Deno.serve(async (req: Request) => {
           latency_tokens_decimals_assumed: 6,
           latency_watch_limit: MAX_RESERVE_SUBSCRIPTIONS,
           latency_snapshots: latencySnapshots,
+          reserve_tape_v1: {
+            ...(reserveTapes.get(event.signature) || createReserveTape()),
+            observation_window_ended:true,
+            full_future_price_path_available:false,
+            unsubscribe_ack_not_verified:true
+          },
           network_priority_tip_costs: "UNKNOWN",
           in_window_monitoring_result: entry.status === "CLOSED" ? "CLOSED_IN_WINDOW" :
             Number(entry.metadata.in_window_exit_marks || 0) > 0 ? "OPEN_WITH_MARKS" : "OPEN_NO_MARKS",
@@ -584,6 +610,9 @@ Deno.serve(async (req: Request) => {
       max_wallet_streams: WALLET_PROBE_SLOTS,
       max_token_streams: MAX_RESERVE_SUBSCRIPTIONS,
       max_anonymous_subscriptions: ANONYMOUS_FEED_SLOTS,
+      reserve_tape_count: reserveTapes.size,
+      post_original_exit_tail_ms: POST_EXIT_TAIL_MS,
+      reserve_tape_max_ticks: 192,
       note: "A PASS is a decision, not an entry: only quoted entries are actual SHADOW simulations.",
     };
 
