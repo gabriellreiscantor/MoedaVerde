@@ -8,6 +8,9 @@ export class AsyncColdSink {
     this.queue = [];
     this.flushing = false;
     this.closed = false;
+    this.locallyWritten = new WeakSet();
+    this.retryTimer = null;
+    this.retryAttempt = 0;
     this.stats = { queued: 0, written: 0, remoteWritten: 0, errors: 0 };
   }
 
@@ -19,21 +22,36 @@ export class AsyncColdSink {
   }
 
   async flush() {
-    if (this.flushing || this.queue.length === 0) return;
+    if (this.flushing || this.queue.length === 0 || this.retryTimer) return;
     this.flushing = true;
     const batch = this.queue.splice(0, 100);
     try {
-      await mkdir(dirname(this.path), { recursive: true });
-      await appendFile(this.path, batch.map((x) => JSON.stringify(x)).join("\n") + "\n", "utf8");
-      this.stats.written += batch.length;
+      // Local append is exactly once per in-memory record, even if the
+      // remote PostgREST request fails and needs a retry.
+      const unwritten = batch.filter(item => !this.locallyWritten.has(item));
+      if (unwritten.length) {
+        await mkdir(dirname(this.path), { recursive: true });
+        await appendFile(this.path, unwritten.map(x => JSON.stringify(x)).join("\n") + "\n", "utf8");
+        for (const item of unwritten) this.locallyWritten.add(item);
+        this.stats.written += unwritten.length;
+      }
       await this.flushSupabase(batch);
+      this.retryAttempt = 0;
     } catch (error) {
       this.stats.errors++;
       this.queue.unshift(...batch);
+      this.retryAttempt++;
+      const delay = Math.min(30000, 500 * 2 ** Math.min(6, this.retryAttempt - 1));
+      if (!this.retryTimer) {
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null;
+          this.flush();
+        }, delay);
+      }
       console.error("[pulse:cold-sink]", error?.message || error);
     } finally {
       this.flushing = false;
-      if (this.queue.length) setTimeout(() => this.flush(), 25).unref?.();
+      if (this.queue.length && !this.retryTimer) queueMicrotask(() => this.flush());
     }
   }
 
@@ -106,9 +124,15 @@ export class AsyncColdSink {
 
   async close() {
     this.closed = true;
-    while (this.queue.length || this.flushing) {
+    // Do not hang termination forever if Supabase is down. The append-only
+    // local WAL is still written; remote sync may be incomplete and is
+    // explicitly reported rather than claimed successful.
+    const until = Date.now() + 5000;
+    while ((this.queue.length || this.flushing) && Date.now() < until) {
+      if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
       await this.flush();
-      await new Promise((r) => setTimeout(r, 10));
+      await new Promise(resolve => setTimeout(resolve, 50));
     }
+    if (this.queue.length) console.error("[pulse:cold-sink] shutdown with pending remote records:", this.queue.length);
   }
 }
