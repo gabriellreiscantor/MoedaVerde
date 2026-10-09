@@ -285,6 +285,7 @@ Deno.serve(async (req: Request) => {
     // Raw reserve observations are cold-path evidence, never executable quotes.
     const reserveObservations = new Map<string, Array<{ delay_ms: number; observed_ts: string; v_sol_raw: number; v_tokens_raw: number }>>();
     const pumpdevSubscriptions = new Set<string>();
+    const MAX_RESERVE_SUBSCRIPTIONS = 5;
     let pumpdevSocket: WebSocket | null = null;
     const recordReserve = (signature: string, event: CapturedEvent, raw: Record<string, unknown>) => {
       const sol = numberOrNull(raw.vSolInBondingCurve);
@@ -361,7 +362,7 @@ Deno.serve(async (req: Request) => {
                 if (provider === "pumpdev") {
                   shadowEntryEventBySignature.set(event.signature, event);
                   recordReserve(event.signature, event, event.raw);
-                  if (!pumpdevSubscriptions.has(event.mint) && pumpdevSocket?.readyState === WebSocket.OPEN) {
+                  if (!pumpdevSubscriptions.has(event.mint) && pumpdevSubscriptions.size < MAX_RESERVE_SUBSCRIPTIONS && pumpdevSocket?.readyState === WebSocket.OPEN) {
                     pumpdevSubscriptions.add(event.mint);
                     pumpdevSocket.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [event.mint] }));
                   }
@@ -372,7 +373,7 @@ Deno.serve(async (req: Request) => {
               if (existing?.decision === "PASS" && provider === "pumpdev" && !shadowEntryEventBySignature.has(event.signature)) {
                 shadowEntryEventBySignature.set(event.signature, event);
                 recordReserve(event.signature, event, event.raw);
-                if (!pumpdevSubscriptions.has(event.mint) && pumpdevSocket?.readyState === WebSocket.OPEN) {
+                if (!pumpdevSubscriptions.has(event.mint) && pumpdevSubscriptions.size < MAX_RESERVE_SUBSCRIPTIONS && pumpdevSocket?.readyState === WebSocket.OPEN) {
                   pumpdevSubscriptions.add(event.mint);
                   pumpdevSocket.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [event.mint] }));
                 }
@@ -413,6 +414,9 @@ Deno.serve(async (req: Request) => {
         return { ...entry, metadata: { ...entry.metadata,
           latency_observation_method: "pumpdev_token_trade_reserves_after_pass_v1",
           latency_not_transaction_execution: true,
+          latency_time_origin: "pumpdev_wallet_event_received_ts",
+          latency_resolution: "sparse_token_trade_ticks",
+          latency_watch_limit: MAX_RESERVE_SUBSCRIPTIONS,
           latency_snapshots: latencySnapshots,
           network_priority_tip_costs: "UNKNOWN" } };
       })
