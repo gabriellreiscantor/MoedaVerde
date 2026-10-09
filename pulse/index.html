@@ -281,6 +281,20 @@
         </div>
         <p class="shadow-analysis-note" id="delayedExitReplayFooter">* Replay dos gatilhos TAKE PROFIT, HARD STOP, TRAILING e TIME STOP nos ticks recebidos; não são cotações executáveis, nem série contínua. Custos extras não incluídos. Resultados censurados NÃO são calculados como zero.</p>
       </article>
+      <article class="card shadow-analysis" aria-label="Auditoria de banca limitada SHADOW">
+        <div class="card-head">
+          <div><span class="kicker">ETAPA 2 · BANKROLL SHADOW</span><h2>Quanto renderia uma banca limitada?</h2></div>
+          <span class="scanner-note tip" data-tip="Simulação histórica com saldo limitado, uma posição de cada vez, taxas Local e prioridade hipotéticas. Nenhum saldo real é acessado.">BANCA HIPOTÉTICA ⓘ</span>
+        </div>
+        <p id="capitalAuditNote" class="shadow-analysis-note">Clique em ATUALIZAR ANÁLISE. O estudo usa uma banca inicial de 0,20 SOL, entradas de 0,01 ou 0,02 SOL e interrompe o cenário se o prejuízo acumulado alcançar 0,01 SOL.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Banca inicial</th><th>Por entrada</th><th>Fechadas no modelo</th><th>Puladas*</th><th>Saldo final simulado</th><th>Parou por perda?</th></tr></thead>
+            <tbody id="capitalAuditRows"><tr><td colspan="6" class="empty">Aguardando auditoria.</td></tr></tbody>
+          </table>
+        </div>
+        <p id="capitalAuditFooter" class="shadow-analysis-note">* Puladas: sem saldo, posições sobrepostas, dados faltantes ou após limite de perda. Reutiliza capital somente após a venda. Os resultados assumem entrada imediata e saída histórica original; custos de rota são hipóteses. NÃO é o saldo de uma carteira nem comprova execução real ou segurança do capital.</p>
+      </article>
       <article class="card shadow-analysis" aria-label="Estudo de banca pequena e tamanho da entrada">
         <div class="card-head">
           <div><span class="kicker">ETAPA 2 · CAPITAL & STAKE</span><h2>E se cada entrada fosse menor?</h2></div>
@@ -351,6 +365,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-exit-tape-v2"></script>
+<script type="module" src="./dashboard.js?v=20261009-capital-stage-v1"></script>
 </body>
 </html>
