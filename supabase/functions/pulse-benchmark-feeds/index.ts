@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -433,12 +434,17 @@ Deno.serve(async (req: Request) => {
             if (!signalBySignature.has(event.signature)) {
               const engineStart = performance.now();
               const category = categoryByWallet.get(event.wallet) || "C";
-              const alreadyOpen = openShadowMints.has(event.mint);
-              const decision = event.side === "BUY" && category === "B" && !alreadyOpen ? "PASS" : "SKIP";
-              const skipReason =
-                event.side !== "BUY" ? "NOT_BUY" :
-                alreadyOpen ? "POSITION_ALREADY_OPEN" :
-                category === "C" ? "OBSERVE_ONLY_CATEGORY_C" : null;
+              // Strict SHADOW-only reservation cap (existing OPEN mints + this window).
+              // Conservative: closed positions do not release a slot until next window.
+              const gate = decideShadowCopy({
+                side: event.side,
+                category,
+                mintAlreadyReserved: openShadowMints.has(event.mint),
+                reservedMintCount: openShadowMints.size,
+                maxPositions: MAX_SHADOW_POSITIONS,
+              });
+              const decision = gate.decision;
+              const skipReason = gate.skipReason;
               const decisionTsMs = Date.now();
               signalBySignature.set(event.signature, {
                 signature: event.signature,
@@ -593,6 +599,8 @@ Deno.serve(async (req: Request) => {
         pumpportal: captured.filter((x) => x.provider === "pumpportal").length,
       },
       shadow_entries_created: shadowEntries.length,
+      shadow_position_cap: MAX_SHADOW_POSITIONS,
+      shadow_reserved_mints_in_window: openShadowMints.size,
       shadow_closed_in_window: shadowEntries.filter(x => x.status === "CLOSED").length,
       shadow_open_after_window: shadowEntries.filter(x => x.status === "OPEN").length,
       shadow_marks_in_window: shadowEntries.reduce((sum,x) => sum + Number((x.metadata as Record<string,unknown>)?.in_window_marks || 0),0),
