@@ -16,7 +16,7 @@ function fmtTiny(v){var n=Number(v);return Number.isFinite(n)?n.toExponential(4)
 function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
 function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
-function showAuth(){ state.campaign.stopRequested=true; if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
+function showAuth(){ state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
 function ensurePolling(){ if(!state.timer)state.timer=setInterval(refresh,3000); }
@@ -31,7 +31,7 @@ async function boot(){
       state.session=session;
       if(session){
         showApp();ensurePolling();refresh();
-        if(priorUser!==nextUser)loadShadowReport();
+        if(priorUser!==nextUser){state.campaign.stopRequested=true;state.campaign.progress=null;renderShadowCampaign();loadShadowReport();}
       }else{
         state.shadowReport=null;state.shadowReportError=null;
         showAuth();
@@ -414,6 +414,8 @@ async function startShadowCampaign(){
       const run=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:30000}});
       if(run.error||!run.data||run.data.ok!==true)
         throw new Error("Benchmark falhou: "+String(run.data?.error||run.error?.message||"FEED_UNAVAILABLE"));
+      if(state.session?.user?.id!==userId)
+        throw new Error("Sessão mudou durante a janela; os resultados não serão misturados.");
       const result=run.data;
       b.windows++;
       b.passes+=Number(result.shadow_quote_quality?.pass_signals||0);
@@ -432,6 +434,8 @@ async function startShadowCampaign(){
           throw new Error("Exit Engine falhou: "+String(exit.data?.error||exit.error?.message||"EXIT_UNAVAILABLE"));
         b.exits+=Number(exit.data.closed_count??exit.data.closed??0);
       }
+      if(state.session?.user?.id!==userId)
+        throw new Error("Sessão alterada; interrompendo a validação das amostras.");
       progress=await readShadowCampaignProgress();
       await refresh();
       b.status="Janela "+b.windows+" concluída: "+progress.qualifiedCount+
