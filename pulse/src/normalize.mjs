@@ -45,3 +45,10 @@ export function normalizePumpPortalTrade(raw, receivedWallMs) {
     raw
   };
 }
+
+// PumpDev sends the same wallet/txType/mint/signature core event fields used
+// above, with additional observed bonding-curve reserves in raw metadata.
+export function normalizePumpDevTrade(raw, receivedWallMs) {
+  const event = normalizePumpPortalTrade(raw, receivedWallMs);
+  return event ? { ...event, provider: "pumpdev" } : null;
+}
