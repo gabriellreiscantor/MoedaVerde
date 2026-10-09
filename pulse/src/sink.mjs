@@ -129,7 +129,12 @@ export class AsyncColdSink {
     // explicitly reported rather than claimed successful.
     const until = Date.now() + 5000;
     while ((this.queue.length || this.flushing) && Date.now() < until) {
-      if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
+      if (this.retryTimer) {
+        // A remote failure was already persisted in the local append-only log.
+        // Stop remote retries during shutdown instead of hammering Supabase.
+        clearTimeout(this.retryTimer); this.retryTimer = null;
+        break;
+      }
       await this.flush();
       await new Promise(resolve => setTimeout(resolve, 50));
     }
