@@ -3,7 +3,7 @@ import { CONFIG } from "../web/config.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[]};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null};
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -22,8 +22,8 @@ async function boot(){
   bind();
   var r=await sb.auth.getSession();
   if(r.error||!r.data||!r.data.session){showAuth();return;}
-  state.session=r.data.session; showApp(); await refresh(); state.timer=setInterval(refresh,3000);
-  sb.auth.onAuthStateChange(function(_e,session){ state.session=session; if(session){showApp();refresh();} else showAuth(); });
+  state.session=r.data.session; showApp(); await refresh(); await loadShadowReport(); state.timer=setInterval(refresh,3000);
+  sb.auth.onAuthStateChange(function(_e,session){ state.session=session; if(session){showApp();refresh();loadShadowReport();} else {state.shadowReport=null;state.shadowReportError=null;showAuth();} });
 }
 function bind(){
   el("loginForm").addEventListener("submit",async function(e){
@@ -36,6 +36,7 @@ function bind(){
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;
   el("exitWindowBtn").onclick=runExitWindow;
+  el("shadowLatencyBtn").onclick=loadShadowReport;
   document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
     document.querySelectorAll(".nav").forEach(function(x){x.classList.toggle("active",x===btn);});
     var target=document.getElementById(btn.dataset.target); if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
@@ -79,7 +80,7 @@ function render(counts){
   var eng=state.signals.map(function(s){return s.engine_only_ms;});
   var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
   el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
-  renderStatus(); renderBenchmark(); renderScanner(); renderShadow(); renderFeed(); renderAudit(); renderWallets();
+  renderStatus(); renderBenchmark(); renderScanner(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
 }
 function renderStatus(){
   var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
@@ -162,6 +163,65 @@ function renderShadow(){
   el("shadowRows").innerHTML=html||"<tr><td colspan='11' class='empty'>Ainda não existe entrada shadow.</td></tr>";
 }
 
+// Report is cold-path and refreshes on demand, never every 3s.
+function renderShadowLatency(){
+  var r=state.shadowReport, err=state.shadowReportError;
+  el("shadowLatencyStatus").textContent=err?"ERRO":state.shadowReportLoading?"CONSULTANDO":!r?"NÃO CONSULTADO":Number(r.qualified_delay_points||0)>0?"PARCIAL · COM DADOS":"SEM AMOSTRA VÁLIDA";
+  el("shadowLatencyTrades").textContent=r?Number(r.count||0):"—";
+  el("shadowLatencySamples").textContent=r?Number(r.qualified_delay_points||0):"—";
+  el("shadowLatencyWallets").textContent=r&&Array.isArray(r.wallets)?r.wallets.length:"—";
+  if(err){
+    el("shadowLatencyNote").textContent="Não foi possível consultar a função autenticada. Os números anteriores foram descartados. Tente novamente.";
+    el("shadowLatencyRows").innerHTML="<tr><td colspan='4' class='empty'>Relatório indisponível; nenhum P/L foi estimado.</td></tr>";
+    return;
+  }
+  if(!r){
+    el("shadowLatencyNote").textContent="Aguardando consulta. Nenhum cenário pode ser validado sem reservas observadas e saída SHADOW registrada.";
+    el("shadowLatencyRows").innerHTML="<tr><td colspan='4' class='empty'>Clique em Atualizar análise.</td></tr>";
+    return;
+  }
+  var trades=Array.isArray(r.trades)?r.trades:[];
+  var chosen=trades.find(function(t){return t.status==="CLOSED" && Number(t.valid_delay_points)>0;})||
+    trades.find(function(t){return t.status==="CLOSED";});
+  el("shadowLatencyNote").textContent=chosen?
+    "Trade SHADOW "+short(chosen.trade_id,6)+" · wallet "+short(chosen.wallet,6)+" · custos "+String(chosen.cost_model_status||"DESCONHECIDOS")+
+    " · saída proporcional estimada, não executável. Rede, prioridade e tips não medidos.":
+    "Ainda não existe trade SHADOW encerrado com dados suficientes para calcular P/L por atraso.";
+  if(!chosen||!Array.isArray(chosen.points)){
+    el("shadowLatencyRows").innerHTML="<tr><td colspan='4' class='empty'>Sem trade encerrado utilizável.</td></tr>";
+    return;
+  }
+  var html=chosen.points.map(function(p){
+    var ok=p.status==="PROPORTIONAL_EXIT_APPROXIMATION" && p.approximate_pnl_sol!=null && Number.isFinite(Number(p.approximate_pnl_sol));
+    var amount=ok?Number(p.approximate_pnl_sol):null;
+    var pct=ok&&p.approximate_pnl_pct!=null?Number(p.approximate_pnl_pct):null;
+    var style=!ok?"muted":amount>0?"decision-pass":amount<0?"side-sell":"muted";
+    return "<tr><td>"+Number(p.delay_ms||0)+" ms</td><td>"+(ok?"COTAÇÃO MODELADA":"SEM OBSERVAÇÃO")+
+      "</td><td class='"+style+"'>"+(ok?fmtSol(amount,6):"—")+"</td><td class='"+style+"'>"+
+      (pct!==null&&Number.isFinite(pct)?pct.toFixed(2)+"%":"—")+"</td></tr>";
+  }).join("");
+  el("shadowLatencyRows").innerHTML=html||"<tr><td colspan='4' class='empty'>Sem medições válidas.</td></tr>";
+}
+async function loadShadowReport(){
+  if(!state.session || state.shadowReportLoading) return;
+  var button=el("shadowLatencyBtn");
+  state.shadowReportLoading=true;state.shadowReportError=null;
+  if(button){button.disabled=true;button.textContent="CONSULTANDO…";}
+  renderShadowLatency();
+  try{
+    var result=await sb.functions.invoke("pulse-shadow-report",{body:{}});
+    if(result.error || !result.data || result.data.ok!==true)throw result.error||new Error("INVALID_SHADOW_REPORT");
+    state.shadowReport=result.data; state.shadowReportError=null;
+  }catch(e){
+    console.error("pulse shadow latency report",e);
+    state.shadowReport=null;state.shadowReportError=String(e&&e.message||"RELATORIO_INDISPONIVEL");
+  }finally{
+    state.shadowReportLoading=false;
+    if(button){button.disabled=false;button.textContent="ATUALIZAR ANÁLISE";}
+    renderShadowLatency();
+  }
+}
+
 function renderFeed(){
   var eventMap=new Map(state.events.map(function(e){return [e.signature,e];}));
   var html=state.signals.slice(0,16).map(function(s){var e=eventMap.get(s.signature),pass=s.decision==="PASS";return "<tr><td>"+fmtTime(s.decision_ts)+"</td><td class='mono' title='"+esc(s.wallet)+"'>"+esc(short(s.wallet,4))+"</td><td class='mono' title='"+esc(s.mint)+"'>"+esc(short(s.mint,4))+"</td><td class='"+(pass?"decision-pass":"decision-skip")+"'>"+esc(s.decision)+(s.skip_reason?" · "+esc(s.skip_reason):"")+"</td><td>"+fmtMs(s.received_to_decision_ms)+(e&&e.source_to_received_ms!=null?" <span class='muted'>/ src "+fmtMs(e.source_to_received_ms)+"</span>":"")+"</td></tr>";}).join("");
@@ -232,6 +292,7 @@ async function runExitWindow(){
     else if(Number(data.closed_count||0)>0) pulseToast("Exit Engine fechou "+Number(data.closed_count)+" posição(ões) shadow. Veja o P/L.");
     else pulseToast("Exit Engine observou "+Number(data.marks||0)+" atualização(ões); posição continua aberta.");
     await refresh(true);
+    await loadShadowReport();
   }catch(e){
     console.error("pulse exit window",e);
     pulseToast("Exit Engine com erro. Nenhuma posição real foi afetada.");
