@@ -114,7 +114,7 @@ A partir da revisão:
 
 ## Etapa 2d — banca pequena sem reutilizar dinheiro de posições abertas (somente staging)
 
-Em preparação na branch `pulse-etapa2-staging-20261009`, **NÃO PUBLICADO NO MAIN/VERCEL/SUPABASE** até aprovação de um único release, quando o limite de builds permitir. O relatório `pulse-shadow-report` passará a expor `capital_audit`, e a seção SHADOW do painel mostrará a simulação **"Quanto renderia uma banca limitada?"**. Nenhuma tabela de dinheiro real ou chave privada foi criada.
+Implementação testada na branch `pulse-etapa2-staging-20261009`. A disponibilidade no site depende de deploy Vercel confirmado e o backend exige `pulse-shadow-report` incluindo `bankroll-audit.mjs`. O relatório `pulse-shadow-report` passará a expor `capital_audit`, e a seção SHADOW do painel mostrará a simulação **"Quanto renderia uma banca limitada?"**. Nenhuma tabela de dinheiro real ou chave privada foi criada.
 
 - **Banca hipotética fixa** `0.20 SOL`, entradas em `0.01` e `0.02 SOL`, **uma posição de cada vez** e trava de perda acumulada `0.01 SOL` (5% da banca inicial, calculado depois da venda simulada). São parâmetros somente de estudo, não botões que autorizem execução.
 - Para cada trade elegível, exige reservas de entrada zero-delay observadas, reservas da saída original, timestamp coerente, status `CLOSED`, decimal 6 e reconciliação do P/L original a `1e-7 SOL`. Trades sem provas são excluídos, nunca recebem ganho/perda inventado.
@@ -131,7 +131,16 @@ Resultado para a banca hipotética de 0,2 SOL na amostra de 18 IDs comparáveis 
 - 0,02 SOL por trade: cenário a 0ms `+0.001929793 SOL` (18 aceitos); com cotação posterior observada `-0.010040663 SOL` (**12 aceitos e trava de perda acionada**).
 - Preços posteriores ocorreram em média aproximadamente 188ms após a origem do feed, não exatamente em 50ms. Não há execução confirmada, o EXIT original ainda é usado e taxas são hipóteses; esse estudo é só para isolamento de risco/viabilidade, não edge validado.
 
-Após testes e quando o plano Vercel aceitar novo build, fazer **uma só integração revisada à main** da branch de staging, depois verificar produção e deploy da Edge Function atualizado uma única vez. Enquanto isso, produção permanece em `pulse-shadow-report v7` e `pulse-benchmark-feeds v18` e o site usa última build bem-sucedida. Não confundir branch com deploy.
+**Auditoria pareada de latência sobre 18 sinais elegíveis (apenas comparação retrospectiva):**
+
+| Stake | 0ms, só 18 elegíveis (banca 0,20 SOL) | Cotação observada após alvo 50ms, mesma lista elegível | Trades aceitos no cenário atrasado |
+| --- | --- | --- | --- |
+| 0,01 SOL | +0,000049981 SOL | −0,010090489 SOL | 18/18; trava de perda atingida no último |
+| 0,02 SOL | +0,001929793 SOL | −0,010040663 SOL | 12/18; 6 não operados após trava de perda |
+
+No cenário atrasado, os sinais que faltam cotação são excluídos dos **dois** lados, não contabilizados como empate, lucro ou prejuízo. A carteira modelada pode aceitar menos operações em um braço da comparação por saldo/trava/concorrência, o que impede interpretações causais simplistas. A medição "50ms" significa primeiro tick após o alvo, não fill on-chain aos 50ms. **A saída permanece no tick original**; o resultado ainda não prova edge executável.
+
+Após testes, fazer **uma só integração revisada à main** da branch de staging; confirmar separadamente o status Vercel e publicar a Edge Function com os módulos completos e JWT obrigatório.  Enquanto isso, produção permanece em `pulse-shadow-report v7` e `pulse-benchmark-feeds v18` e o site usa última build bem-sucedida. Não confundir branch com deploy.
 
 ## Etapa 2c — trilhas de reserva e replay de saída atrasada (SHADOW somente)
 
