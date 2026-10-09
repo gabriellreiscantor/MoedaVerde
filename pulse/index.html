@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="../web/assets/icons/favicon-16.png">
 <link rel="shortcut icon" href="../web/assets/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./dashboard.css?v=20261009-0335">
+<link rel="stylesheet" href="./dashboard.css?v=20261009-shadow-report-v1">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -193,7 +193,7 @@
       <div class="shadow-metrics">
         <article><span class="tip" data-tip="Posições shadow abertas. Ainda aguardam o Exit Engine para serem encerradas.">Abertas ⓘ</span><strong id="shadowOpenCount">0</strong><small>sem dinheiro real</small></article>
         <article><span class="tip" data-tip="Posições que já receberam uma saída simulada.">Fechadas ⓘ</span><strong id="shadowClosedCount">0</strong><small>Exit Engine</small></article>
-        <article><span class="tip" data-tip="Soma do P/L líquido das posições shadow fechadas. Só aparece depois do Exit Engine.">P/L líquido ⓘ</span><strong id="shadowNetPnl">—</strong><small>após custos</small></article>
+        <article><span class="tip" data-tip="Soma do P/L modelado das posições SHADOW fechadas. Taxas de rede, prioridade e tips ainda não estão incluídas.">P/L parcial ⓘ</span><strong id="shadowNetPnl">—</strong><small>taxas incompletas</small></article>
         <article><span class="tip" data-tip="Percentual de trades shadow fechados com P/L líquido positivo.">Win rate ⓘ</span><strong id="shadowWinRate">—</strong><small>amostra fechada</small></article>
       </div>
       <article class="card">
@@ -203,10 +203,30 @@
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Entrada</th><th>Wallet</th><th>Mint</th><th>Stake</th><th>Preço sim.</th><th>Impacto</th><th>Fee entrada</th><th>Status</th><th>Saída</th><th>Tempo</th><th>P/L líquido*</th></tr></thead>
+            <thead><tr><th>Entrada</th><th>Wallet</th><th>Mint</th><th>Stake</th><th>Preço sim.</th><th>Impacto</th><th>Fee entrada</th><th>Status</th><th>Saída</th><th>Tempo</th><th>P/L parcial*</th></tr></thead>
             <tbody id="shadowRows"><tr><td colspan="11" class="empty">Ainda não existe entrada shadow.</td></tr></tbody>
           </table>
         </div>
+      </article>
+      <article class="card shadow-analysis" aria-label="Análise de P/L por atraso">
+        <div class="card-head">
+          <div><span class="kicker">LATENCY × P/L · SHADOW</span><h2>Sensibilidade ao atraso de entrada</h2></div>
+          <button id="shadowLatencyBtn" class="scanner-btn" type="button">ATUALIZAR ANÁLISE</button>
+        </div>
+        <p id="shadowLatencyNote" class="shadow-analysis-note">Sem relatório carregado. O preço e o P/L por atraso são aproximações, não ordens executadas. Custos de rede, prioridade e tips ainda não foram medidos.</p>
+        <div class="shadow-analysis-kpis">
+          <div><span>Estado</span><b id="shadowLatencyStatus">NÃO CONSULTADO</b></div>
+          <div><span>Trades no relatório</span><b id="shadowLatencyTrades">—</b></div>
+          <div><span>Pontos com dados</span><b id="shadowLatencySamples">—</b></div>
+          <div><span>Wallets observadas</span><b id="shadowLatencyWallets">—</b></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Atraso alvo</th><th>Observação</th><th>P/L aproximado*</th><th>Variação sobre stake*</th></tr></thead>
+            <tbody id="shadowLatencyRows"><tr><td colspan="4" class="empty">Clique em Atualizar análise. Sem dados válidos, os valores permanecem vazios.</td></tr></tbody>
+          </table>
+        </div>
+        <p class="shadow-analysis-note">* Cenário ilustrativo baseado em reservas observadas e saída proporcional. Não é uma execução real, não inclui todos os custos e não valida lucratividade futura.</p>
       </article>
     </section>
 
@@ -236,6 +256,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-0342"></script>
+<script type="module" src="./dashboard.js?v=20261009-shadow-report-v1"></script>
 </body>
 </html>
