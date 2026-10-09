@@ -2,8 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createTokenRotation } from "../supabase/functions/pulse-scan-wallets/token-rotation.mjs";
 
-test("first five launches subscribed, sixth queued, cap never exceeded",()=>{
+test("scanner default reserves one anonymous slot for new-token stream",()=>{
   const r=createTokenRotation();
+  for(let i=1;i<=5;i++)r.onLaunch("t"+i,0);
+  assert.equal(r.snapshot(0).concurrent_subscriptions,4);
+  assert.equal(r.snapshot(0).max_concurrent,4);
+  assert.equal(r.snapshot(0).unique_tokens_subscribed,4);
+});
+
+test("first five launches subscribed, sixth queued, cap never exceeded",()=>{
+  const r=createTokenRotation({maxConcurrent:5});
   for(let i=1;i<=5;i++)assert.deepEqual(r.onLaunch("t"+i,0),{subscribe:["t"+i],unsubscribe:[]});
   assert.deepEqual(r.onLaunch("t6",100),{subscribe:[],unsubscribe:[]});
   assert.equal(r.snapshot(100).concurrent_subscriptions,5);
@@ -11,7 +19,7 @@ test("first five launches subscribed, sixth queued, cap never exceeded",()=>{
 });
 
 test("rotate after minimum dwell, unsub before new token subscription",()=>{
-  const r=createTokenRotation();
+  const r=createTokenRotation({maxConcurrent:5});
   for(let i=1;i<=6;i++)r.onLaunch("t"+i,0);
   assert.deepEqual(r.rotate(6999),{subscribe:[],unsubscribe:[]});
   assert.deepEqual(r.rotate(7000),{subscribe:["t6"],unsubscribe:["t1"]});
@@ -22,7 +30,7 @@ test("rotate after minimum dwell, unsub before new token subscription",()=>{
 });
 
 test("fast launch bursts prefer fresh mints while maintaining simultaneous limit",()=>{
-  const r=createTokenRotation();
+  const r=createTokenRotation({maxConcurrent:5});
   for(let i=1;i<=5;i++)r.onLaunch("t"+i,0);
   for(let i=6;i<=14;i++)r.onLaunch("t"+i,i*10);
   const result=r.rotate(7100);
@@ -45,7 +53,7 @@ test("expired launches are discarded, never counted as watched",()=>{
 });
 
 test("old token cannot be reactivated by duplicate create; invalid mint rejected",()=>{
-  const r=createTokenRotation();
+  const r=createTokenRotation({maxConcurrent:5});
   for(let i=1;i<=6;i++)r.onLaunch("t"+i,0);
   r.rotate(7000);
   assert.deepEqual(r.onLaunch("t1",7200),{subscribe:[],unsubscribe:[]});
