@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="../web/assets/icons/favicon-16.png">
 <link rel="shortcut icon" href="../web/assets/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./dashboard.css?v=20261009-0134">
+<link rel="stylesheet" href="./dashboard.css?v=20261009-0150">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -68,11 +68,25 @@
 
     <section id="overview" class="section">
       <div class="metrics">
-        <article><span>Feed Pulse</span><strong id="feedStatus">—</strong><small id="feedMeta">aguardando dados</small></article>
-        <article><span>Sinais hoje</span><strong id="signalsToday">0</strong><small><b id="passToday">0 PASS</b> · <span id="skipToday">0 SKIP</span></small></article>
-        <article><span>Decisão p50</span><strong id="latencyP50">—</strong><small id="latencyP95Mini">p95 —</small></article>
-        <article><span>Wallets ativas</span><strong id="walletCount">0</strong><small id="walletBreakdown">A 0 · B 0 · C 0</small></article>
+        <article><span class="tip" data-tip="Eventos reais recebidos dos feeds monitorados. Zero significa que nenhuma operação da wallet foi capturada ainda.">Feed Pulse ⓘ</span><strong id="feedStatus">—</strong><small id="feedMeta">aguardando dados</small></article>
+        <article><span class="tip" data-tip="Decisões PASS/SKIP do motor do Pulse. O teste dos feeds não cria sinal por si só.">Sinais hoje ⓘ</span><strong id="signalsToday">0</strong><small><b id="passToday">0 PASS</b> · <span id="skipToday">0 SKIP</span></small></article>
+        <article><span class="tip" data-tip="Mediana do tempo interno entre receber um evento e o motor terminar a decisão. Só aparece quando houver decisões shadow.">Decisão p50 ⓘ</span><strong id="latencyP50">—</strong><small id="latencyP95Mini">p95 —</small></article>
+        <article><span class="tip" data-tip="Wallets atualmente monitoradas. Categoria C também conta aqui, embora seja somente observação.">Wallets monitoradas ⓘ</span><strong id="walletCount">0</strong><small id="walletBreakdown">A 0 · B 0 · C 0</small></article>
       </div>
+
+      <article class="card benchmark-card">
+        <div class="benchmark-head">
+          <div><span class="kicker">FEED BENCHMARK</span><h2>Último teste PumpDev × PumpPortal</h2></div>
+          <strong id="benchState">SEM TESTE</strong>
+        </div>
+        <div class="benchmark-grid">
+          <div><span class="tip" data-tip="Quantidade de eventos recebidos pelo PumpDev durante o último teste.">PumpDev ⓘ</span><b id="benchPumpDev">—</b></div>
+          <div><span class="tip" data-tip="Quantidade de eventos recebidos pelo PumpPortal durante o último teste.">PumpPortal ⓘ</span><b id="benchPumpPortal">—</b></div>
+          <div><span class="tip" data-tip="Mesma assinatura de transação vista pelos dois feeds. Só essas amostras permitem comparar velocidade de forma justa.">Pareadas ⓘ</span><b id="benchMatched">—</b></div>
+          <div><span class="tip" data-tip="Feed que recebeu primeiro mais transações pareadas. Sem amostra significa que a wallet não operou durante a janela.">Vencedor ⓘ</span><b id="benchWinner">—</b></div>
+        </div>
+        <p id="benchSummary">O benchmark compara os dois feeds na mesma wallet e registra qual recebeu a mesma transação primeiro.</p>
+      </article>
 
       <div class="grid-two">
         <article class="card">
@@ -109,6 +123,12 @@
 
     <section id="wallets" class="section">
       <div class="section-head"><div><span class="kicker">BIG PLAYERS</span><h2>Wallet Registry</h2><p>Lista completamente separada das configurações do Quant.</p></div></div>
+      <div class="category-legend">
+        <span class="tip" data-tip="Validada para shadow copy. Maior confiança."><b>A</b> validada</span>
+        <span class="tip" data-tip="Candidata em teste. Ainda precisa provar consistência."><b>B</b> teste</span>
+        <span class="tip" data-tip="Somente observação. Nunca gera PASS. A wallet sonda atual está aqui."><b>C</b> observar</span>
+        <span class="tip" data-tip="Wallet ignorada pelo motor."><b>BLOCKED</b> ignorada</span>
+      </div>
       <article class="card">
         <div class="table-wrap">
           <table>
@@ -145,6 +165,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-0030"></script>
+<script type="module" src="./dashboard.js?v=20261009-0150"></script>
 </body>
 </html>
