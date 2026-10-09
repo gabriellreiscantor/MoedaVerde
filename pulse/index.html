@@ -47,7 +47,7 @@
     <div class="mode-card">
       <span>● SHADOW ONLY</span>
       <b>Nenhuma ordem real</b>
-      <small>O Pulse está separado do Quant e nesta fase só mede fluxo, decisão e latência.</small>
+      <small>O Pulse está separado do Quant e nesta fase mede fluxo, decisão e trades shadow. Nenhuma ordem real.</small>
     </div>
     <div class="user-box"><span id="userEmail"></span><button id="logoutBtn">Sair</button></div>
   </aside>
@@ -69,7 +69,7 @@
     <section id="overview" class="section">
       <div class="metrics">
         <article><span class="tip" data-tip="Eventos reais recebidos dos feeds monitorados. Zero significa que nenhuma operação da wallet foi capturada ainda.">Feed Pulse ⓘ</span><strong id="feedStatus">—</strong><small id="feedMeta">aguardando dados</small></article>
-        <article><span class="tip" data-tip="Decisões PASS/SKIP do motor do Pulse. O teste dos feeds não cria sinal por si só.">Sinais hoje ⓘ</span><strong id="signalsToday">0</strong><small><b id="passToday">0 PASS</b> · <span id="skipToday">0 SKIP</span></small></article>
+        <article><span class="tip" data-tip="Decisões PASS/SKIP geradas pelos eventos monitorados. Scanner de discovery não cria trade; observação de wallets B/C cria decisão shadow.">Sinais hoje ⓘ</span><strong id="signalsToday">0</strong><small><b id="passToday">0 PASS</b> · <span id="skipToday">0 SKIP</span></small></article>
         <article><span class="tip" data-tip="Mediana do tempo interno entre receber um evento e o motor terminar a decisão. Só aparece quando houver decisões shadow.">Decisão p50 ⓘ</span><strong id="latencyP50">—</strong><small id="latencyP95Mini">p95 —</small></article>
         <article><span class="tip" data-tip="Wallets atualmente monitoradas. Categoria C também conta aqui, embora seja somente observação.">Wallets monitoradas ⓘ</span><strong id="walletCount">0</strong><small id="walletBreakdown">A 0 · B 0 · C 0</small></article>
       </div>
@@ -236,6 +236,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-0335"></script>
+<script type="module" src="./dashboard.js?v=20261009-0342"></script>
 </body>
 </html>
