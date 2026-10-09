@@ -45,6 +45,18 @@ Ainda NÃO implementado:
 - assinatura/envio de transações;
 - dinheiro real.
 
+## Estado do laboratório — 2026-10-09
+
+- O backend SHADOW possui benchmark PumpDev com acompanhamento de saída na própria janela de observação, além do Exit Engine manual. A regra de saída **continua V1 experimental** (versões de deploy não representam estratégia nova).
+- O gate de entrada só admite BUY de wallet **B**, limita a **3 mints reservados por janela** (incluindo posições já abertas) e mantém wallet **C** em observação. Reservas são mantidas até acabar a janela: política conservadora.
+- O benchmark distingue **sinais PASS** de **entradas realmente cotadas** no campo shadow_quote_quality. Uma decisão PASS sem cotação PumpDev válida não é considerada trade.
+- Entradas guardam amostras esparsas de reservas nos atrasos 0/50/100/250/500/1000/2000 ms. Um atraso sem tick compatível permanece MISSING_OBSERVATION.
+- Saídas futuras guardam reservas do tick de fechamento SHADOW. O relatório reprecifica cada entrada hipotética na curva do **tick de saída original**, mas **não** reexecuta regras de saída nem produz cotação executável.
+- Decimais de token assumidos como 6. Rede, prioridade, tips, slippage adicional e taxas de transferência **não validados**; cost_model_status permanece **PARTIAL**.
+- Não inventar amostras. Precisamos validar dezenas de operações completas (30–100+ como amostra inicial), o que não garante vantagem financeira.
+- Não é um serviço persistente 24/7: funções seguem sendo acionadas por janelas. **Sem ordens, sem carteira assinante e sem dinheiro real.**
+- CI: executar node --test pulse/shadow-*.test.mjs na raiz do repositório. GitHub Actions em .github/workflows/pulse-shadow-tests.yml.
+
 ## Rodar localmente
 
 Requer Node.js 20+.
