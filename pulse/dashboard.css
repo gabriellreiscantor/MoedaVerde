@@ -84,3 +84,16 @@ main{padding:27px 30px 70px;min-width:0;max-width:1660px;width:100%;margin:0 aut
 .exit-rules{display:flex;gap:7px;flex-wrap:wrap;margin:-2px 0 12px}
 .exit-rules>span{border:1px solid var(--line);border-radius:999px;padding:6px 9px;color:#7e9185;font-size:9px;background:rgba(255,255,255,.015)}
 .exit-rules b{color:#e7d889}
+
+
+/* SHADOW LATENCY REPORT — cold-path observational analysis */
+.shadow-analysis{margin-top:14px}
+.shadow-analysis .card-head{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.shadow-analysis-note{font-size:11px;line-height:1.6;color:#91a398;margin:10px 0 15px}
+.shadow-analysis-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:14px}
+.shadow-analysis-kpis>div{border:1px solid var(--line);background:rgba(255,255,255,.018);padding:12px;border-radius:11px}
+.shadow-analysis-kpis span,.shadow-analysis-kpis b{display:block}
+.shadow-analysis-kpis span{font-size:9px;color:var(--muted);margin-bottom:8px}
+.shadow-analysis-kpis b{font-size:13px;line-height:1.3;overflow-wrap:anywhere;color:#e1f2e7}
+@media(max-width:850px){.shadow-analysis-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:430px){.shadow-analysis .scanner-btn{width:100%}.shadow-analysis-kpis b{font-size:12px}}
