@@ -213,7 +213,7 @@
           <div><span class="kicker">LATENCY × P/L · SHADOW</span><h2>Sensibilidade ao atraso de entrada</h2></div>
           <button id="shadowLatencyBtn" class="scanner-btn" type="button">ATUALIZAR ANÁLISE</button>
         </div>
-        <p id="shadowLatencyNote" class="shadow-analysis-note">Sem relatório carregado. O preço e o P/L por atraso são aproximações, não ordens executadas. Custos de rede, prioridade e tips ainda não foram medidos.</p>
+        <p id="shadowLatencyNote" class="shadow-analysis-note">Sem relatório carregado. O P/L por atraso utiliza reservas observadas da curva no tick de saída original, quando disponíveis. Não é execução real nem simulação de uma nova regra de saída. Custos de rede, prioridade e tips não foram medidos.</p>
         <div class="shadow-analysis-kpis">
           <div><span>Estado</span><b id="shadowLatencyStatus">NÃO CONSULTADO</b></div>
           <div><span>Trades no relatório</span><b id="shadowLatencyTrades">—</b></div>
@@ -226,7 +226,7 @@
             <tbody id="shadowLatencyRows"><tr><td colspan="4" class="empty">Clique em Atualizar análise. Sem dados válidos, os valores permanecem vazios.</td></tr></tbody>
           </table>
         </div>
-        <p class="shadow-analysis-note">* Cenário ilustrativo baseado em reservas observadas e saída proporcional. Não é uma execução real, não inclui todos os custos e não valida lucratividade futura.</p>
+        <p class="shadow-analysis-note">* Cenário SHADOW reprecificado nas reservas da saída original. A regra de saída não é reexecutada. Não é negociação real, não inclui todos os custos e não valida lucratividade futura.</p>
       </article>
     </section>
 
@@ -256,6 +256,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-pulse-window-v12"></script>
+<script type="module" src="./dashboard.js?v=20261009-pulse-exit-reserves-v1"></script>
 </body>
 </html>
