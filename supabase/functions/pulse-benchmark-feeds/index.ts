@@ -87,7 +87,7 @@ async function getProbeWallets(userId: string) {
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
   const query = new URLSearchParams({
-    select: "address,alias,category,created_at",
+    select: "address,alias,category,stake_multiplier,created_at",
     user_id: `eq.${userId}`,
     enabled: "eq.true",
     category: "in.(B,C)",
@@ -154,6 +154,90 @@ async function persistSignals(userId: string, rows: Record<string, unknown>[]) {
   if (!res.ok) throw new Error(`SIGNAL_PERSIST_HTTP_${res.status}`);
 }
 
+async function getOpenShadowMints(userId: string) {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
+  const query = new URLSearchParams({
+    select: "mint",
+    user_id: `eq.${userId}`,
+    status: "eq.OPEN",
+  });
+  const res = await fetch(`${url}/rest/v1/pulse_shadow_trades?${query}`, {
+    headers: { apikey: key, Authorization: `Bearer ${key}` },
+  });
+  if (!res.ok) throw new Error(`SHADOW_OPEN_LOOKUP_HTTP_${res.status}`);
+  const rows = await res.json();
+  return new Set((Array.isArray(rows) ? rows : []).map((x) => String(x.mint || "")).filter(Boolean));
+}
+
+function buildShadowEntry(event: CapturedEvent, stakeMultiplier: number) {
+  const vSolRaw = numberOrNull(event.raw.vSolInBondingCurve);
+  const vTokensRaw = numberOrNull(event.raw.vTokensInBondingCurve);
+  if (event.provider !== "pumpdev" || vSolRaw == null || vTokensRaw == null || vSolRaw <= 0 || vTokensRaw <= 0) return null;
+
+  const feeRate = 0.0125;
+  const stakeSol = Math.max(0.01, 0.1 * (Number.isFinite(stakeMultiplier) ? stakeMultiplier : 1));
+  const effectiveLamports = stakeSol * 1e9 * (1 - feeRate);
+  const k = vSolRaw * vTokensRaw;
+  const tokensOutRaw = vTokensRaw - k / (vSolRaw + effectiveLamports);
+  if (!Number.isFinite(tokensOutRaw) || tokensOutRaw <= 0) return null;
+
+  const entryTokens = tokensOutRaw / 1e6;
+  const spotPrice = (vSolRaw / 1e9) / (vTokensRaw / 1e6);
+  const simulatedPrice = stakeSol / entryTokens;
+  const impactPct = (simulatedPrice / spotPrice - 1) * 100;
+
+  return {
+    signal_signature: event.signature,
+    wallet: event.wallet,
+    mint: event.mint,
+    status: "OPEN",
+    quote_provider: event.provider,
+    quote_method: "pump_curve_reserves_v1",
+    shadow_stake_sol: stakeSol,
+    entry_event_received_ts: new Date(event.receivedTsMs).toISOString(),
+    entry_ts: new Date(event.receivedTsMs).toISOString(),
+    entry_delay_ms: 0,
+    entry_tokens: entryTokens,
+    entry_spot_price_sol: spotPrice,
+    entry_simulated_price_sol: simulatedPrice,
+    entry_protocol_fee_rate: feeRate,
+    entry_protocol_fee_sol: stakeSol * feeRate,
+    entry_price_impact_pct: impactPct,
+    entry_vsol_raw: vSolRaw,
+    entry_vtokens_raw: vTokensRaw,
+    cost_model_status: "PARTIAL",
+    metadata: {
+      shadow_only: true,
+      base_shadow_stake_sol: 0.1,
+      stake_multiplier: stakeMultiplier,
+      token_decimals_assumed: 6,
+      quote_state: "post_observed_big_player_trade",
+      protocol_fee_source: "pump.fun/docs/fees",
+      network_priority_fees_included: false
+    }
+  };
+}
+
+async function persistShadowEntries(userId: string, rows: Record<string, unknown>[]) {
+  if (!rows.length) return;
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
+  const res = await fetch(`${url}/rest/v1/pulse_shadow_trades?on_conflict=user_id,signal_signature`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      Prefer: "resolution=ignore-duplicates,return=minimal",
+    },
+    body: JSON.stringify(rows.map((row) => ({ user_id: userId, ...row }))),
+  });
+  if (!res.ok) throw new Error(`SHADOW_ENTRY_PERSIST_HTTP_${res.status}`);
+}
+
 async function persistBenchmark(userId: string, row: Record<string, unknown>) {
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -193,8 +277,11 @@ Deno.serve(async (req: Request) => {
     const wallets = probes.map((x) => String(x.address)).filter(Boolean);
     const walletSet = new Set(wallets);
     const categoryByWallet = new Map(probes.map((x) => [String(x.address), String(x.category || "C")]));
+    const stakeByWallet = new Map(probes.map((x) => [String(x.address), Number(x.stake_multiplier || 1)]));
+    const openShadowMints = await getOpenShadowMints(userId);
     const captured: CapturedEvent[] = [];
     const signalBySignature = new Map<string, Record<string, unknown>>();
+    const shadowEntryEventBySignature = new Map<string, CapturedEvent>();
     const status = {
       pumpdev: { connected: false, subscribed: false, error: null as string | null },
       pumpportal: { connected: false, subscribed: false, error: null as string | null },
@@ -227,8 +314,12 @@ Deno.serve(async (req: Request) => {
             if (!signalBySignature.has(event.signature)) {
               const engineStart = performance.now();
               const category = categoryByWallet.get(event.wallet) || "C";
-              const decision = event.side === "BUY" && category === "B" ? "PASS" : "SKIP";
-              const skipReason = event.side !== "BUY" ? "NOT_BUY" : category === "C" ? "OBSERVE_ONLY_CATEGORY_C" : null;
+              const alreadyOpen = openShadowMints.has(event.mint);
+              const decision = event.side === "BUY" && category === "B" && !alreadyOpen ? "PASS" : "SKIP";
+              const skipReason =
+                event.side !== "BUY" ? "NOT_BUY" :
+                alreadyOpen ? "POSITION_ALREADY_OPEN" :
+                category === "C" ? "OBSERVE_ONLY_CATEGORY_C" : null;
               const decisionTsMs = Date.now();
               signalBySignature.set(event.signature, {
                 signature: event.signature,
@@ -242,6 +333,15 @@ Deno.serve(async (req: Request) => {
                 decision_ts: new Date(decisionTsMs).toISOString(),
                 config_snapshot: { mode: "shadow", provider_first_seen: provider }
               });
+              if (decision === "PASS") {
+                openShadowMints.add(event.mint);
+                if (provider === "pumpdev") shadowEntryEventBySignature.set(event.signature, event);
+              }
+            } else {
+              const existing = signalBySignature.get(event.signature);
+              if (existing?.decision === "PASS" && provider === "pumpdev" && !shadowEntryEventBySignature.has(event.signature)) {
+                shadowEntryEventBySignature.set(event.signature, event);
+              }
             }
           }
         } catch {}
@@ -262,6 +362,10 @@ Deno.serve(async (req: Request) => {
 
     await persistEvents(userId, captured);
     await persistSignals(userId, [...signalBySignature.values()]);
+    const shadowEntries = [...shadowEntryEventBySignature.values()]
+      .map((event) => buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1))
+      .filter((row): row is Record<string, unknown> => row != null);
+    await persistShadowEntries(userId, shadowEntries);
 
     const pairs = new Map<string, { pumpdev?: number; pumpportal?: number }>();
     for (const event of captured) {
@@ -316,6 +420,7 @@ Deno.serve(async (req: Request) => {
         pumpdev: captured.filter((x) => x.provider === "pumpdev").length,
         pumpportal: captured.filter((x) => x.provider === "pumpportal").length,
       },
+      shadow_entries_created: shadowEntries.length,
       comparison: {
         matched_signatures: matched,
         pumpdev_first: pumpdevFirst,
