@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { analyze } from "./analysis.mjs";
 import { auditShadowWallets } from "./wallet-audit.mjs";
+import { auditShadowEconomics } from "./economic-audit.mjs";
 
 // Read-only SHADOW research endpoint. Never submits orders or mutates trade rows.
 const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS"};
@@ -37,13 +38,15 @@ Deno.serve(async(req:Request)=>{
   const catalogAvailable=Array.isArray(candidateRows);
   const analyzed=rows.map(analyze);
   const walletAudit=auditShadowWallets(rows,analyzed,catalogAvailable?candidateRows:[]);
+  const economicAudit=auditShadowEconomics(rows,analyzed);
   const grouped=new Map<string,{wallet:string,trades:number,closed:number,valid_delay_points:number}>();
   for(const t of analyzed){const wallet=String(t.wallet||"");const cur=grouped.get(wallet)||{wallet,trades:0,closed:0,valid_delay_points:0};cur.trades++;if(t.status==="CLOSED")cur.closed++;cur.valid_delay_points+=t.valid_delay_points;grouped.set(wallet,cur);}
   return json({ok:true,mode:"SHADOW_READ_ONLY",count:analyzed.length,qualified_delay_points:analyzed.reduce((n,t)=>n+t.valid_delay_points,0),
     wallets:[...grouped.values()],trades:analyzed,
     wallet_audit:walletAudit,
+    economic_audit:economicAudit,
     wallet_audit_scope:{trades_window_limit:100,candidate_window_limit:200,
       discovered_catalog_available:catalogAvailable,automated_wallet_promotion:false,
       evidence_not_live_execution:true},
-    disclaimer:"P/L uses original exit reserve tick, not a delayed-entry exit replay. Missing network, priority, tips, transfer fees and executable quotes. Shadow only."});
+    disclaimer:"Research-only fee stress scenarios using original exit tick. Curve fees are already included, routing/network/priority/tips are assumed, not paid. No executable quotes or transaction confirmations. Shadow only."});
 });
