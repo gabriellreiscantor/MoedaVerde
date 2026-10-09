@@ -1,0 +1,27 @@
+# Must run on an always-on host. Do not deploy this compose file on Vercel.
+services:
+  pulse-shadow-observer:
+    build:
+      context: ..
+      dockerfile: pulse/Dockerfile.observer
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PULSE_MODE: shadow
+      PULSE_PROVIDER: pumpdev
+      PULSE_CONTINUOUS_SHADOW_ENABLED: "true"
+      PULSE_EVENT_LOG: ./data/pulse-events.jsonl
+    volumes:
+      - pulse_observer_data:/app/pulse/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    stop_grace_period: 15s
+
+volumes:
+  pulse_observer_data:
