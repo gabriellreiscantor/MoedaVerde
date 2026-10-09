@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="../web/assets/icons/favicon-16.png">
 <link rel="shortcut icon" href="../web/assets/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./dashboard.css?v=20261009-0310">
+<link rel="stylesheet" href="./dashboard.css?v=20261009-0335">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -177,10 +177,18 @@
     <section id="shadow" class="section">
       <div class="section-head">
         <div>
-          <span class="kicker">SHADOW ENTRY</span>
-          <h2>Entradas simuladas no nosso preço</h2>
-          <p>PASS de wallet B vira uma entrada shadow usando o estado pós-compra da curva. Nenhuma ordem real é enviada.</p>
+          <span class="kicker">SHADOW ENTRY + EXIT</span>
+          <h2>Trades simulados no nosso preço</h2>
+          <p>PASS de wallet B vira entrada shadow. O Exit Engine monitora preço executável e fecha pela regra V1. Nenhuma ordem real é enviada.</p>
         </div>
+        <button id="exitWindowBtn" class="scanner-btn" type="button">RODAR EXIT 30S</button>
+      </div>
+      <div class="exit-rules">
+        <span class="tip" data-tip="Regra experimental V1 em shadow. Será validada e ajustada com amostra real antes de qualquer execução assistida."><b>EXIT V1 · EXPERIMENTAL</b> ⓘ</span>
+        <span>TP +12%</span>
+        <span>TRAIL ativa +6% / recuo 3%</span>
+        <span>STOP −8%</span>
+        <span>TIME STOP 20s se &lt; +2%</span>
       </div>
       <div class="shadow-metrics">
         <article><span class="tip" data-tip="Posições shadow abertas. Ainda aguardam o Exit Engine para serem encerradas.">Abertas ⓘ</span><strong id="shadowOpenCount">0</strong><small>sem dinheiro real</small></article>
@@ -195,8 +203,8 @@
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Entrada</th><th>Wallet</th><th>Mint</th><th>Stake</th><th>Preço sim.</th><th>Impacto</th><th>Fee protocolo</th><th>Status</th><th>P/L líquido</th></tr></thead>
-            <tbody id="shadowRows"><tr><td colspan="9" class="empty">Ainda não existe entrada shadow.</td></tr></tbody>
+            <thead><tr><th>Entrada</th><th>Wallet</th><th>Mint</th><th>Stake</th><th>Preço sim.</th><th>Impacto</th><th>Fee entrada</th><th>Status</th><th>Saída</th><th>Tempo</th><th>P/L líquido*</th></tr></thead>
+            <tbody id="shadowRows"><tr><td colspan="11" class="empty">Ainda não existe entrada shadow.</td></tr></tbody>
           </table>
         </div>
       </article>
@@ -222,12 +230,12 @@
         <article class="card latency-hero"><span>engine only · p50</span><strong id="engineP50">—</strong><small>motor de decisão</small></article>
         <article class="card latency-hero"><span>máximo recente</span><strong id="latMax">—</strong><small>últimas 250 decisões</small></article>
       </div>
-      <article class="card note-card"><b>Fase atual</b><p>Listener, dedupe, PASS/SKIP e medição. P/L não aparece ainda porque não existe entrada/saída shadow realista implementada.</p></article>
+      <article class="card note-card"><b>Fase atual</b><p>Shadow Entry e Exit Engine V1 ativos. O P/L já inclui impacto da curva e taxa Pump.fun modelada; network/priority fee/tips ainda faltam, então o custo total continua parcial.</p></article>
     </section>
   </main>
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-0310"></script>
+<script type="module" src="./dashboard.js?v=20261009-0335"></script>
 </body>
 </html>
