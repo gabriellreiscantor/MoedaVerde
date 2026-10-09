@@ -80,3 +80,7 @@ main{padding:27px 30px 70px;min-width:0;max-width:1660px;width:100%;margin:0 aut
 .shadow-metrics strong{display:block;margin:12px 0 2px;font-size:20px;color:#e2f4e8;letter-spacing:-.02em}
 @media(max-width:1000px){.shadow-metrics{grid-template-columns:1fr 1fr}}
 @media(max-width:420px){.shadow-metrics{grid-template-columns:1fr}}
+
+.exit-rules{display:flex;gap:7px;flex-wrap:wrap;margin:-2px 0 12px}
+.exit-rules>span{border:1px solid var(--line);border-radius:999px;padding:6px 9px;color:#7e9185;font-size:9px;background:rgba(255,255,255,.015)}
+.exit-rules b{color:#e7d889}
