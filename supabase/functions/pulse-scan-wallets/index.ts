@@ -8,7 +8,7 @@ const cors = {
 };
 
 const WSOL = "So11111111111111111111111111111111111111112";
-const MAX_TOKENS = DEFAULT_ROTATION.maxConcurrent; // simultaneous, not total sampled across scan
+const MAX_TOKENS = DEFAULT_ROTATION.maxConcurrent; // four trade subscriptions + one new-token stream
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -329,6 +329,7 @@ Deno.serve(async (req: Request) => {
         token_mints: discoveryCoverage.subscribed_mints,
         discovery_coverage: { ...discoveryCoverage,
           max_concurrent_subscriptions: MAX_TOKENS,
+          reserves_subscription_for_launches: true,
           subscription_requests_not_provider_acknowledgements: true,
           note: "Sequential subset sampling, not a complete view of all launches or wallet profitability." },
         min_candidate_buy_sol: 0.10,
