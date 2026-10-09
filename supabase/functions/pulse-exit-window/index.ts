@@ -143,6 +143,15 @@ function mark(position: Record<string, any>, raw: Record<string, unknown>, tsMs:
     position.net_pnl_sol = netPnl;
     position.hold_ms = Math.round(ageMs);
     position.exit_rule_version = "EXIT_V1_EXP";
+    position.metadata = position.metadata || {};
+    position.metadata.exit_reserve_snapshot_v1 = {
+      observed_ts: new Date(tsMs).toISOString(),
+      v_sol_raw: vSol,
+      v_tokens_raw: vTok,
+      token_decimals_assumed: 6,
+      source: "pumpdev_bonding_curve_trade_event",
+      execution_status: "SHADOW_OBSERVED_RESERVES"
+    };
   }
 
   return { netPct, mfe, mae, reason, grossOut, netOut };
