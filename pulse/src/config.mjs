@@ -47,14 +47,18 @@ export function loadConfig(argv = process.argv.slice(2)) {
     throw new Error("Phase 1 aceita somente PULSE_MODE=shadow");
   }
 
+  const provider = String(process.env.PULSE_PROVIDER || "pumpportal").toLowerCase();
+  if (!["pumpportal","pumpdev"].includes(provider)) {
+    throw new Error("PULSE_PROVIDER inválido; esperado pumpportal ou pumpdev");
+  }
   const apiKey = String(process.env.PUMPPORTAL_API_KEY || "").trim();
-  if (!mock && !apiKey) {
-    throw new Error("PUMPPORTAL_API_KEY ausente; use --mock para teste offline");
+  if (!mock && provider === "pumpportal" && !apiKey) {
+    throw new Error("PUMPPORTAL_API_KEY ausente para provider pumpportal; use --mock para teste offline");
   }
   return Object.freeze({
     mock,
     mode,
-    provider: String(process.env.PULSE_PROVIDER || "pumpportal"),
+    provider,
     pumpPortalApiKey: apiKey,
     wallets,
     walletMap,
