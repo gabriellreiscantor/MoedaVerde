@@ -143,7 +143,7 @@ function renderScanner(){
   if(!scan){
     el("scanState").textContent="AINDA NÃO RODOU";
     el("scanTokens").textContent="0";
-    el("scanCoverage").textContent="até 5 simultâneos · cobertura parcial";
+    el("scanCoverage").textContent="até 4 tokens simultâneos + lançamentos · cobertura parcial";
     el("scanTrades").textContent="0";
     el("scanCandidates").textContent="0";
     el("scanWhen").textContent="—";
@@ -155,8 +155,8 @@ function renderScanner(){
   var scope=scan.metadata?.discovery_coverage;
   el("scanCoverage").textContent=scope ?
     Number(scope.unique_tokens_subscribed||0)+" de "+Number(scope.unique_launches_seen||0)+
-    " lançamentos · "+Number(scope.rotations||0)+" troca(s) · máx. 5 simultâneos" :
-    "até 5 simultâneos · amostra parcial";
+    " lançamentos · "+Number(scope.rotations||0)+" troca(s) · até 4 tokens simultâneos" :
+    "até 4 tokens simultâneos + lançamentos · amostra parcial";
   el("scanTrades").textContent=Number(scan.trades_seen||0);
   el("scanCandidates").textContent=Number(scan.candidate_count||0);
   el("scanWhen").textContent=fmtTime(scan.created_at);
