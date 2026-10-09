@@ -112,6 +112,32 @@ A partir da revisão:
 - **Não há evidência de um novo fechamento v17+ até rodar uma janela autenticada.** Uma versão publicada não significa que um trade ou P/L tenha sido registrado.
 - A decisão original permanece: **não contratar host 24/7 antes de demonstrar vantagem estatística em SHADOW**. O coletor persistente está preparado no código mas **não foi ativado** em infraestrutura paga. Sem ordem real.
 
+## Etapa 2 — auditoria econômica por atraso e taxa de execução (somente pesquisa)
+
+Publicada na função autenticada `pulse-shadow-report` **v5** e no painel **"Resultado econômico por rota e atraso"**, dentro da seção SHADOW. Não altera trades originais e não cria execução real.
+
+**Dados de entrada:** as últimas 100 operações SHADOW sob RLS, `analyze(...).points` com atraso nominal, `latency_snapshots.delay_ms` efetivamente observado, `exit_reserve_snapshot_v1`, preço de saída modelado e `shadow_stake_sol`. Apenas `CLOSED` com reservas de saída observadas, cotação nominal de 0ms completa e consistência numérica com o P/L do banco entram na amostra auditada.
+
+**Contabilidade sem dupla cobrança:** o P/L V1 já contém o impacto do trade na curva e **1,25% da Pump.fun na compra e venda** para a curva. A auditoria econômica só subtrai custos não modelados anteriormente. Pressupõe 2 transações (BUY + SELL) e uma assinatura em cada uma, cada uma custando **5.000 lamports = 0,000005 SOL** na taxa-base atual da Solana. A taxa de prioridade é **suposta**, não capturada de blockspace; taxas adicionais só se aplicam às rotas selecionadas:
+
+- `BASE_NETWORK_ONLY`: nenhuma taxa extra de provedor; apenas 0,000010 SOL ao todo nas duas transações. **Não implica prioridade ou inclusão**.
+- `LOCAL_PRIORITY_50K` (padrão visível): taxa PumpPortal Local **0,5%** sobre stake de compra + **0,5%** sobre valor bruto de venda estimado; prioridade **hipotética de 0,00005 SOL por lado**; rede-base 0,000005 SOL por lado. Não é cotação de API executável nem preço de mercado medido.
+- `LOCAL_PRIORITY_JITO`: igual ao cenário Local, mais **tip hipotético 0,00001 SOL por lado**, ilustrativo; não comprovado como tip aceito em leilão.
+- `LIGHTNING_PRIORITY_50K`: taxa PumpPortal Lightning **1% por lado** e a mesma prioridade/base **hipotéticas**. É um cenário alternativo, não cumulativo com o Local.
+
+As fontes de tarifas: `https://pump.fun/docs/fees`, `https://solana.com/docs/core/fees`, `https://pumpportal.fun/fees/`, `https://docs.jito.wtf/lowlatencytxnsend/`. Tarifas/rotas mudam e exigem nova validação antes de operação real. Para valores muito pequenos, despesas fixas e percentuais não devem ser ignorados.
+
+**Atraso efetivo:** um alvo nominal de 50ms utiliza o **primeiro tick observado a partir de 50ms**. O relatório mostra a mediana efetiva da amostra e o número de ticks aceitos vs. operações elegíveis. Cada cenário usa uma subamostra diferente, portanto o P/L de 0ms só deve ser comparado com o P/L tardio **das mesmas posições** (coluna "P/L original, mesmo grupo"). Um trade sem tick válido não vira zero ou perda inventada. A regra do Exit Engine **não é reexecutada** para uma entrada tardia; todos os contrafactuais usam a **mesma saída original**.
+
+**Snapshot inicial de validação cruzada (09/10/2026, sujeito a novas amostras):**
+- 30 trades com dados, 1 wallet, 28 mints; 30/30 custos `PARTIAL`; P/L imediato original: **+0,100876467 SOL**.
+- Somente taxa-base de rede: **+0,100576467 SOL** (cenário de sensibilidade, sem prioridade).
+- PumpPortal Local + prioridade hipotética: **+0,066875827 SOL** no preço imediato de referência; isso **não é viabilidade operacional comprovada**.
+- Entre 18/30 trades com cotação posterior para alvo >= 50ms, atraso observado médio **188ms** e mediano **182,5ms**: P/L imediato das mesmas 18 posições **+0,031842158 SOL**, entrada posterior no mesmo tick de saída **−0,069464049 SOL** antes dos custos extras, **−0,08920626 SOL** com Local/prioridade hipotética.
+- Não extrapolar os 18 trades para os 30 restantes e não afirmar execução exatamente em 50 ms; o resultado mais positivo em atrasos maiores tem amostragem muito pequena e enviesada.
+
+**Ainda faltam para custo real:** rota selecionada e assinada, preço efetivamente executado/confirmado em cadeia, prioridade dinâmica, tips aceitos, taxa por falhas/retries, contas de token/rent, custo de stream/RPC, proteção contra slippage e impacto do atraso na *nova saída*; uma validação independente em mais wallets e outro período. **Sem orders, sem private keys, sem promessa de edge.**
+
 ## Coleta supervisionada — meta inicial de 30 operações SHADOW
 
 O dashboard agora inclui um bloco **"Coleta supervisionada rumo a 30 trades"** na seção SHADOW. A coleta **não é ativada automaticamente**: o usuário autenticado deve clicar em **INICIAR LOTE SHADOW**, com a aba aberta e visível.
