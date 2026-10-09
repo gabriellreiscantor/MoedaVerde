@@ -74,6 +74,51 @@ async function insertCandidates(userId: string, scanId: string, rows: Record<str
   if (!res.ok) throw new Error(`CANDIDATE_PERSIST_HTTP_${res.status}`);
 }
 
+
+async function autoEnrollQualified(userId: string) {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
+
+  const q = new URLSearchParams({
+    select: "address",
+    user_id: `eq.${userId}`,
+    qualification: "eq.READY_FOR_REGISTRY_C",
+  });
+  const res = await fetch(`${url}/rest/v1/pulse_wallet_candidate_rollup?${q}`, {
+    headers: { apikey: key, Authorization: `Bearer ${key}` },
+  });
+  if (!res.ok) throw new Error(`QUALIFIED_LOOKUP_HTTP_${res.status}`);
+  const rows = await res.json();
+  const addresses = Array.isArray(rows) ? rows.map((x) => String(x.address || "")).filter(Boolean) : [];
+  if (!addresses.length) return 0;
+
+  const payload = addresses.map((address) => ({
+    user_id: userId,
+    address,
+    alias: `scanner · ${address.slice(0,4)}…${address.slice(-4)}`,
+    category: "C",
+    enabled: true,
+    stake_multiplier: 1,
+    max_copy_latency_ms: 1500,
+    notes: "Auto-adicionada pelo scanner após recorrência mínima. Categoria C = somente monitoramento/shadow.",
+  }));
+
+  const ins = await fetch(`${url}/rest/v1/pulse_wallets?on_conflict=user_id,address`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      Prefer: "resolution=ignore-duplicates,return=representation",
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!ins.ok) throw new Error(`REGISTRY_ENROLL_HTTP_${ins.status}`);
+  const inserted = await ins.json();
+  return Array.isArray(inserted) ? inserted.length : 0;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ ok: false, error: "METHOD_NOT_ALLOWED" }, 405);
@@ -273,6 +318,7 @@ Deno.serve(async (req: Request) => {
 
     if (!scan?.id) throw new Error("SCAN_ID_MISSING");
     await insertCandidates(userId, scan.id, ranked);
+    const autoEnrolled = await autoEnrollQualified(userId);
 
     return json({
       ok: status === "complete",
@@ -283,6 +329,7 @@ Deno.serve(async (req: Request) => {
       launches_seen: stats.launches_seen,
       trades_seen: stats.trades_seen,
       candidate_count: ranked.length,
+      auto_enrolled_registry_c: autoEnrolled,
       top_candidates: ranked.slice(0, 5).map((c) => ({
         address: c.address,
         buy_sol_total: c.buy_sol_total,
