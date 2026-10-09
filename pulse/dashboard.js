@@ -202,14 +202,14 @@ function renderShadowLatency(){
     trades.find(function(t){return t.status==="CLOSED";});
   el("shadowLatencyNote").textContent=chosen?
     "Trade SHADOW "+short(chosen.trade_id,6)+" · wallet "+short(chosen.wallet,6)+" · custos "+String(chosen.cost_model_status||"DESCONHECIDOS")+
-    " · saída proporcional estimada, não executável. Rede, prioridade e tips não medidos.":
+    " · saída reprecificada nas reservas do tick original (quando disponíveis). A regra de saída não é reexecutada; rede, prioridade e tips não medidos.":
     "Ainda não existe trade SHADOW encerrado com dados suficientes para calcular P/L por atraso.";
   if(!chosen||!Array.isArray(chosen.points)){
     el("shadowLatencyRows").innerHTML="<tr><td colspan='4' class='empty'>Sem trade encerrado utilizável.</td></tr>";
     return;
   }
   var html=chosen.points.map(function(p){
-    var ok=p.status==="PROPORTIONAL_EXIT_APPROXIMATION" && p.approximate_pnl_sol!=null && Number.isFinite(Number(p.approximate_pnl_sol));
+    var ok=p.status==="CURVE_EXIT_REPLAY_SCENARIO" && p.approximate_pnl_sol!=null && Number.isFinite(Number(p.approximate_pnl_sol));
     var amount=ok?Number(p.approximate_pnl_sol):null;
     var pct=ok&&p.approximate_pnl_pct!=null?Number(p.approximate_pnl_pct):null;
     var style=!ok?"muted":amount>0?"decision-pass":amount<0?"side-sell":"muted";
