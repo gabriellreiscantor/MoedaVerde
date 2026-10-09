@@ -99,6 +99,19 @@ O exemplo acima **não contém chave alguma**. Configure uma única instância p
 
 O modo mock local, sem credenciais do Supabase, fica disponível via `cd pulse && npm run observer:mock`; ele gera somente eventos artificiais de teste em log local, nunca resultados reais.
 
+## Correção de orçamento das APIs — laboratório SHADOW (2026-10-09)
+
+A documentação pública atual do PumpDev anuncia **5 assinaturas para a conexão anônima**. Antes desta revisão, o benchmark manual assinava **5 wallets + até 5 tokens de preço na mesma conexão**, sem orçamento global auditável; isso podia prejudicar o acompanhamento de preços e saídas SHADOW.
+
+A partir da revisão:
+
+- O **benchmark manual** reserva, conservadoramente, **até 3 wallets B/C + até 2 streams de trades dos tokens** por janela de 30 segundos (até 5 no total). Wallets B têm prioridade; as C continuam rotativas.
+- O stream de um token só é solicitado se a entrada SHADOW possuir reservas válidas. Um unsubscribe precisa ser enviado com sucesso antes que seu slot seja considerado liberado.
+- O banco `pulse_feed_benchmarks.provider_status.shadow_quote_quality` distingue PASS, entrada cotada, entrada sem reservas válidas e token sem stream de preço. O frontend apresenta esses motivos em vez de tratar todos como falta de oportunidades.
+- O limite considera uma assinatura por wallet/token, mesmo que os comandos recebam listas. Isso é conservador; quotas efetivamente consumidas e confiabilidade precisam ser validadas contra respostas do provedor, não supostas pela conexão aberta.
+- **Não há evidência de um novo fechamento v17+ até rodar uma janela autenticada.** Uma versão publicada não significa que um trade ou P/L tenha sido registrado.
+- A decisão original permanece: **não contratar host 24/7 antes de demonstrar vantagem estatística em SHADOW**. O coletor persistente está preparado no código mas **não foi ativado** em infraestrutura paga. Sem ordem real.
+
 ## Rodar localmente
 
 Requer Node.js 20+.
