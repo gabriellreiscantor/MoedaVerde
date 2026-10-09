@@ -267,6 +267,25 @@
         </div>
         <p class="shadow-analysis-note">* Cenário SHADOW reprecificado nas reservas da saída original. A regra de saída não é reexecutada. Não é negociação real, não inclui todos os custos e não valida lucratividade futura.</p>
       </article>
+      <article class="card shadow-analysis" aria-label="Estudo de banca pequena e tamanho da entrada">
+        <div class="card-head">
+          <div><span class="kicker">ETAPA 2 · CAPITAL & STAKE</span><h2>E se cada entrada fosse menor?</h2></div>
+          <span class="scanner-note tip" data-tip="Recalculamos o volume de tokens da compra usando reservas reais observadas; não dividimos linearmente o lucro. A saída histórica continua fixa.">REPRECIFICAÇÃO DA CURVA ⓘ</span>
+        </div>
+        <p id="stakeSensitivityNote" class="shadow-analysis-note">Clique em ATUALIZAR ANÁLISE. Compararemos quatro tamanhos de compra em SOL usando as reservas de entrada e saída realmente registradas.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>Entrada por trade</th><th>0 ms: trades</th><th>0 ms: P/L Local*</th>
+              <th>Alvo 50 ms: trades</th><th>Atraso observado</th><th>Depois: P/L Local*</th>
+            </tr></thead>
+            <tbody id="stakeSensitivityRows"><tr><td colspan="6" class="empty">Aguardando análise.</td></tr></tbody>
+          </table>
+        </div>
+        <p class="shadow-analysis-note" id="stakeSensitivityFooter">
+          * Local = PumpPortal Local + prioridade hipotética, além da taxa da curva Pump.fun já aplicada. É uma análise retrospectiva das reservas, não uma previsão de rentabilidade de banca pequena. O atraso alvo de 50 ms não representa confirmação on-chain em 50 ms, e o Exit Engine não é reexecutado.
+        </p>
+      </article>
       <article class="card shadow-analysis" aria-label="Auditoria econômica das operações SHADOW">
         <div class="card-head">
           <div><span class="kicker">ETAPA 2 · COST & LATENCY AUDIT</span><h2>Resultado econômico por rota e atraso</h2></div>
@@ -318,6 +337,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-economic-audit-v1"></script>
+<script type="module" src="./dashboard.js?v=20261009-stake-repricing-v1"></script>
 </body>
 </html>
