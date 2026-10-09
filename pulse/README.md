@@ -124,6 +124,13 @@ Em preparação na branch `pulse-etapa2-staging-20261009`, **NÃO PUBLICADO NO M
 
 **Reprodução local independente (snapshot dos 31 trades, 30 válidos em 2026-10-09):** banca inicial de `0.200000 SOL`, entrada `0.010000 SOL` => saldo final contrafactual `0.204958371 SOL` com 30 trades e nenhuma sobreposição; entrada `0.020000 SOL` => `0.212939936 SOL` com 30 trades e nenhuma sobreposição. Os custos continuam incompletos e a cotação posterior do estudo da Etapa 2 resultou negativa para a subamostra com atraso observado. **Não usar esses saldos para habilitar live trading.**
 
+**Etapa 2d.1 — confronto pareado da banca:** os cenários `paired_cases` usam **exatamente os mesmos IDs** elegíveis à observação de entrada posterior ao alvo 50ms. A primeira coluna de `cases` continua sendo os 30 trades a 0ms; **não compare esta amostra maior diretamente** com os 18 trades posteriores. Para cada stake (0,01/0,02 SOL), o relatório gera uma simulação para a amostra pareada a 0ms e outra com preço posterior observado, com saldo disponível, uma posição simultânea e interrupção de prejuízo independentes. Como os stops são simulados em saldo, os cenários podem fechar **quantidades diferentes** de operações (o de 0,02 SOL posterior parou depois de 12/18); isso faz parte da simulação de risco, não são dados ausentes. Valida 0,1 SOL do trade original contra snapshots `0ms` antes de incluir IDs; a cotação posterior também precisa coincidir com a curva e o preço do relatório. Um tick após a saída original é rejeitado.
+
+Resultado para a banca hipotética de 0,2 SOL na amostra de 18 IDs comparáveis (09/10/2026):
+- 0,01 SOL por trade: cenário a 0ms `+0.000049981 SOL` (18 aceitos); com cotação posterior observada `-0.010090489 SOL` (18 aceitos).
+- 0,02 SOL por trade: cenário a 0ms `+0.001929793 SOL` (18 aceitos); com cotação posterior observada `-0.010040663 SOL` (**12 aceitos e trava de perda acionada**).
+- Preços posteriores ocorreram em média aproximadamente 188ms após a origem do feed, não exatamente em 50ms. Não há execução confirmada, o EXIT original ainda é usado e taxas são hipóteses; esse estudo é só para isolamento de risco/viabilidade, não edge validado.
+
 Após testes e quando o plano Vercel aceitar novo build, fazer **uma só integração revisada à main** da branch de staging, depois verificar produção e deploy da Edge Function atualizado uma única vez. Enquanto isso, produção permanece em `pulse-shadow-report v7` e `pulse-benchmark-feeds v18` e o site usa última build bem-sucedida. Não confundir branch com deploy.
 
 ## Etapa 2c — trilhas de reserva e replay de saída atrasada (SHADOW somente)
