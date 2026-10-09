@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="../web/assets/icons/favicon-16.png">
 <link rel="shortcut icon" href="../web/assets/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./dashboard.css?v=20261009-0205">
+<link rel="stylesheet" href="./dashboard.css?v=20261009-0310">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -40,6 +40,7 @@
       <button class="nav active" data-target="overview">⌂ <span>Visão geral</span></button>
       <button class="nav" data-target="scanner">⌕ <span>Scanner</span></button>
       <button class="nav" data-target="wallets">◈ <span>Big players</span></button>
+      <button class="nav" data-target="shadow">◇ <span>Shadow</span></button>
       <button class="nav" data-target="feed">≋ <span>Live feed</span></button>
       <button class="nav" data-target="latency">⚡ <span>Latência</span></button>
     </nav>
@@ -173,6 +174,34 @@
       </article>
     </section>
 
+    <section id="shadow" class="section">
+      <div class="section-head">
+        <div>
+          <span class="kicker">SHADOW ENTRY</span>
+          <h2>Entradas simuladas no nosso preço</h2>
+          <p>PASS de wallet B vira uma entrada shadow usando o estado pós-compra da curva. Nenhuma ordem real é enviada.</p>
+        </div>
+      </div>
+      <div class="shadow-metrics">
+        <article><span class="tip" data-tip="Posições shadow abertas. Ainda aguardam o Exit Engine para serem encerradas.">Abertas ⓘ</span><strong id="shadowOpenCount">0</strong><small>sem dinheiro real</small></article>
+        <article><span class="tip" data-tip="Posições que já receberam uma saída simulada.">Fechadas ⓘ</span><strong id="shadowClosedCount">0</strong><small>Exit Engine</small></article>
+        <article><span class="tip" data-tip="Soma do P/L líquido das posições shadow fechadas. Só aparece depois do Exit Engine.">P/L líquido ⓘ</span><strong id="shadowNetPnl">—</strong><small>após custos</small></article>
+        <article><span class="tip" data-tip="Percentual de trades shadow fechados com P/L líquido positivo.">Win rate ⓘ</span><strong id="shadowWinRate">—</strong><small>amostra fechada</small></article>
+      </div>
+      <article class="card">
+        <div class="card-head">
+          <div><span class="kicker">SHADOW POSITIONS</span><h2>Trades simulados</h2></div>
+          <span class="scanner-note tip" data-tip="A entrada V1 usa reservas pós-trade observadas no PumpDev, stake shadow base de 0,10 SOL × multiplicador da wallet e taxa oficial da curva. Network/priority fees ainda não entram, por isso o modelo de custo está parcial.">QUOTE V1 ⓘ</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Entrada</th><th>Wallet</th><th>Mint</th><th>Stake</th><th>Preço sim.</th><th>Impacto</th><th>Fee protocolo</th><th>Status</th><th>P/L líquido</th></tr></thead>
+            <tbody id="shadowRows"><tr><td colspan="9" class="empty">Ainda não existe entrada shadow.</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
     <section id="feed" class="section">
       <div class="section-head"><div><span class="kicker">EVENTOS</span><h2>Stream auditável</h2><p>Este painel lê o cold path; ele nunca participa da decisão.</p></div></div>
       <article class="card">
@@ -199,6 +228,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-0255"></script>
+<script type="module" src="./dashboard.js?v=20261009-0310"></script>
 </body>
 </html>
