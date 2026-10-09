@@ -3,6 +3,7 @@ import { analyze } from "./analysis.mjs";
 import { auditShadowWallets } from "./wallet-audit.mjs";
 import { auditShadowEconomics } from "./economic-audit.mjs";
 import { auditStakeSizes } from "./stake-sensitivity.mjs";
+import { auditDelayedExits } from "./delayed-exit-replay.mjs";
 
 // Read-only SHADOW research endpoint. Never submits orders or mutates trade rows.
 const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS"};
@@ -41,6 +42,7 @@ Deno.serve(async(req:Request)=>{
   const walletAudit=auditShadowWallets(rows,analyzed,catalogAvailable?candidateRows:[]);
   const economicAudit=auditShadowEconomics(rows,analyzed);
   const stakeAudit=auditStakeSizes(rows,analyzed);
+  const delayedExitAudit=auditDelayedExits(rows);
   const grouped=new Map<string,{wallet:string,trades:number,closed:number,valid_delay_points:number}>();
   for(const t of analyzed){const wallet=String(t.wallet||"");const cur=grouped.get(wallet)||{wallet,trades:0,closed:0,valid_delay_points:0};cur.trades++;if(t.status==="CLOSED")cur.closed++;cur.valid_delay_points+=t.valid_delay_points;grouped.set(wallet,cur);}
   return json({ok:true,mode:"SHADOW_READ_ONLY",count:analyzed.length,qualified_delay_points:analyzed.reduce((n,t)=>n+t.valid_delay_points,0),
@@ -48,8 +50,9 @@ Deno.serve(async(req:Request)=>{
     wallet_audit:walletAudit,
     economic_audit:economicAudit,
     stake_sensitivity:stakeAudit,
+    delayed_exit_replay:delayedExitAudit,
     wallet_audit_scope:{trades_window_limit:100,candidate_window_limit:200,
       discovered_catalog_available:catalogAvailable,automated_wallet_promotion:false,
       evidence_not_live_execution:true},
-    disclaimer:"Research-only fee stress scenarios using original exit tick. Curve fees are already included, routing/network/priority/tips are assumed, not paid. No executable quotes or transaction confirmations. Shadow only."});
+    disclaimer:"Read-only research. Historical delay P/L uses the original exit tick; the new sparse tape-based exit replay requires NEW observations, censors incomplete paths and never proves executable fills. Fees incomplete. Shadow only."});
 });
