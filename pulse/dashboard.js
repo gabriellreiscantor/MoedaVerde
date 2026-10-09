@@ -263,10 +263,14 @@ async function benchmarkFeeds(){
     var r=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:30000}});
     if(r.error) throw r.error;
     var data=r.data||{},events=data.events||{};
-    if(!data.ok) throw new Error("Um dos feeds não conectou");
-    if(Number(events.total||0)===0) pulseToast("Benchmark concluído: PumpDev e PumpPortal conectaram, mas a wallet não operou nesses 20s.");
-    else pulseToast("Benchmark concluído: "+Number(events.total||0)+" evento(s) capturado(s). Veja o card de resultado.");
+    if(!data.ok) throw new Error("PumpDev indisponível para SHADOW.");
+    var prepared=Number(data.shadow_entries_created||0),closed=Number(data.shadow_closed_in_window||0);
+    if(closed>0) pulseToast("Pulse SHADOW: "+closed+" saída(s) simulada(s) na mesma janela, "+prepared+" entrada(s) preparada(s). Nenhuma ordem real.");
+    else if(prepared>0) pulseToast("Pulse SHADOW: "+prepared+" entrada(s) preparada(s); "+Number(data.shadow_marks_in_window||0)+" marcação(ões). Saída pode depender de outra janela.");
+    else if(Number(events.total||0)===0) pulseToast("Observação concluída: nenhum trade recebido das wallets monitoradas nesta janela.");
+    else pulseToast("Observação concluída: "+Number(events.total||0)+" evento(s). Sem nova entrada SHADOW válida.");
     await refresh(true);
+    await loadShadowReport();
   }catch(e){
     console.error("pulse feed benchmark",e);
     pulseToast("Benchmark com erro. O último resultado válido foi mantido.");
