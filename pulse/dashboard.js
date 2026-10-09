@@ -31,9 +31,20 @@ async function boot(){
       state.session=session;
       if(session){
         showApp();ensurePolling();refresh();
-        if(priorUser!==nextUser){state.campaign.stopRequested=true;state.campaign.progress=null;renderShadowCampaign();loadShadowReport();}
+        if(priorUser!==nextUser){
+          state.campaign.stopRequested=true;
+          state.campaign.progress=null;
+          state.campaign.replayMode=false;
+          state.campaign.error=null;
+          state.campaign.status="Consultando histórico SHADOW e meta de coleta…";
+          renderShadowCampaign();
+          loadShadowReport();
+        }
       }else{
         state.shadowReport=null;state.shadowReportError=null;
+        state.campaign.progress=null;state.campaign.replayMode=false;
+        state.campaign.error=null;state.campaign.status="Entre na sua conta para consultar a amostra.";
+        renderShadowCampaign();
         showAuth();
       }
     },0);
@@ -56,6 +67,11 @@ function bind(){
   el("exitWindowBtn").onclick=runExitWindow;
   el("shadowLatencyBtn").onclick=loadShadowReport;
   el("campaignStartBtn").onclick=startShadowCampaign;
+  el("campaignViewEvidenceBtn").onclick=function(){
+    var target=el("phaseTwoEvidenceCard");
+    if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
+    if(state.session && !state.shadowReport && !state.shadowReportLoading)loadShadowReport();
+  };
   el("campaignStopBtn").onclick=function(){state.campaign.stopRequested=true;state.campaign.status="Parada solicitada: a janela em execução será concluída, sem iniciar outra.";renderShadowCampaign();};
   renderShadowCampaign();
   document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
@@ -492,17 +508,34 @@ function renderShadowLatency(){
 }
 async function loadShadowReport(){
   if(!state.session || state.shadowReportLoading) return;
+  var userId=state.session.user.id;
   var button=el("shadowLatencyBtn");
   state.shadowReportLoading=true;state.shadowReportError=null;
   if(button){button.disabled=true;button.textContent="CONSULTANDO…";}
   renderShadowLatency();
   try{
     var result=await sb.functions.invoke("pulse-shadow-report",{body:{}});
-    if(result.error || !result.data || result.data.ok!==true)throw result.error||new Error("INVALID_SHADOW_REPORT");
-    state.shadowReport=result.data; state.shadowReportError=null;
+    if(result.error || !result.data || result.data.ok!==true)
+      throw result.error||new Error("INVALID_SHADOW_REPORT");
+    if(state.session?.user?.id!==userId)return; // Do not mix sessions.
+    state.shadowReport=result.data;state.shadowReportError=null;
+    // On initial page load the campaign counters were never synchronized:
+    // all of 31 CLOSED appeared in the positions table, while the campaign
+    // wrongly showed "-- / 30" and its old button until the user clicked START.
+    try{
+      await applyCampaignProgressFromReport(result.data,userId);
+    }catch(progressErr){
+      if(state.session?.user?.id===userId){
+        state.campaign.error="Histórico de campanha indisponível: "+String(progressErr?.message||progressErr).slice(0,160);
+        renderShadowCampaign();
+      }
+    }
   }catch(e){
+    if(state.session?.user?.id!==userId)return;
     console.error("pulse shadow latency report",e);
     state.shadowReport=null;state.shadowReportError=String(e&&e.message||"RELATORIO_INDISPONIVEL");
+    state.campaign.error="Falha no relatório SHADOW: "+state.shadowReportError.slice(0,150);
+    renderShadowCampaign();
   }finally{
     state.shadowReportLoading=false;
     if(button){button.disabled=false;button.textContent="ATUALIZAR ANÁLISE";}
@@ -530,18 +563,25 @@ boot().catch(function(e){console.error(e);showAuth();});
 // A user-triggered, bounded sequence of existing SHADOW Edge Function windows.
 // It does not create synthetic events or run in the background.
 function renderShadowCampaign(){
-  var b=state.campaign,p=b.progress;
+  var b=state.campaign,p=b.progress,replay=Boolean(b.replayMode||p?.targetReached);
   el("campaignClosed").textContent=p?String(p.closedTotal):"—";
   el("campaignQualified").textContent=p?String(p.qualifiedCount)+" / 30":"— / 30";
   el("campaignOpen").textContent=p?String(p.openTotal):"—";
   el("campaignWindows").textContent=String(b.windows)+" / "+SHADOW_CAMPAIGN_MAX_WINDOWS;
+  var title=el("campaignTitle"),description=el("campaignIntro");
+  if(title)title.textContent=replay?"Novos testes: coletar trilhas para o replay":
+    "Coleta supervisionada de operações SHADOW";
+  if(description)description.textContent=replay?
+    "Já alcançamos a meta histórica de 30 operações. Este novo lote de até 6 janelas de 30 segundos registra reservas e ajuda a testar saídas após entradas atrasadas. Mantenha a aba aberta e visível. SHADOW ONLY.":
+    "Lote de até 6 janelas de 30 segundos para observar operações SHADOW. O progresso será sincronizado automaticamente; meta de 30 é apenas a primeira amostra, não lucro comprovado.";
   el("campaignStatus").textContent=b.error?"Erro: "+b.error:b.status;
   el("campaignDiagnostics").textContent="Neste lote: "+b.passes+" PASS · "+
     b.entries+" entradas cotadas · "+b.missingQuotes+" PASS sem cotação · "+
     b.missingStreams+" tokens sem stream · "+b.exits+" saídas reportadas. "+
-    "Apenas fechamentos com reservas de saída e observação de atraso entram na meta; P/L e custos ainda são parciais.";
+    "Os resultados são simulados e custos permanecem parciais.";
   el("campaignStartBtn").disabled=b.running;
-  el("campaignStartBtn").textContent=b.replayMode||p?.targetReached?"INICIAR LOTE DE REPLAY SHADOW":"INICIAR LOTE SHADOW";
+  el("campaignStartBtn").textContent=replay?
+    "INICIAR LOTE DE REPLAY SHADOW":"INICIAR LOTE SHADOW";
   el("campaignStopBtn").disabled=!b.running||b.stopRequested;
   for(var key of ["benchmarkFeedsBtn","scanWalletsBtn","exitWindowBtn"]){
     var btn=el(key);
@@ -549,23 +589,38 @@ function renderShadowCampaign(){
   }
 }
 
+async function applyCampaignProgressFromReport(report,userId){
+  if(!report||report.ok!==true||!Array.isArray(report.trades))
+    throw new Error("RELATÓRIO AUTENTICADO INVÁLIDO");
+  var counts=await Promise.all([
+    sb.from("pulse_shadow_trades").select("id",{count:"exact",head:true}).eq("status","CLOSED"),
+    sb.from("pulse_shadow_trades").select("id",{count:"exact",head:true}).eq("status","OPEN")
+  ]);
+  if(counts.some(x=>x.error))throw new Error("NÃO FOI POSSÍVEL CONTAR TRADES");
+  if(state.session?.user?.id!==userId)throw new Error("SESSÃO ALTERADA");
+  var progress=summarizeShadowCampaign(report,Number(counts[0].count||0),Number(counts[1].count||0));
+  state.campaign.progress=progress;
+  if(!state.campaign.running){
+    state.campaign.replayMode=progress.targetReached;
+    state.campaign.error=null;
+    state.campaign.status=progress.targetReached?
+      "30/30 já concluídos. Você pode iniciar um NOVO lote SHADOW para coletar trilhas de preço; depois consulte a auditoria da Etapa 2.":
+      "Amostra sincronizada. Faltam "+progress.remaining+" operações auditáveis para a meta inicial de 30.";
+  }
+  renderShadowCampaign();
+  return progress;
+}
+
 async function readShadowCampaignProgress(){
   if(!state.session)throw new Error("Entre no Pulse com sua sessão para validar o banco.");
-  const responses=await Promise.all([
-    sb.from("pulse_shadow_trades").select("id",{count:"exact",head:true}).eq("status","CLOSED"),
-    sb.from("pulse_shadow_trades").select("id",{count:"exact",head:true}).eq("status","OPEN"),
-    sb.functions.invoke("pulse-shadow-report",{body:{}})
-  ]);
-  if(responses[0].error||responses[1].error)throw new Error("Falha ao contar trades SHADOW no banco.");
-  if(responses[2].error||!responses[2].data||responses[2].data.ok!==true)
+  const userId=state.session.user.id;
+  const result=await sb.functions.invoke("pulse-shadow-report",{body:{}});
+  if(result.error||!result.data||result.data.ok!==true)
     throw new Error("Relatório autenticado indisponível; a amostra não pode ser validada.");
-  const report=responses[2].data;
-  const progress=summarizeShadowCampaign(report,Number(responses[0].count||0),Number(responses[1].count||0));
-  state.shadowReport=report;
-  state.shadowReportError=null;
-  state.campaign.progress=progress;
+  if(state.session?.user?.id!==userId)throw new Error("SESSÃO ALTERADA");
+  const progress=await applyCampaignProgressFromReport(result.data,userId);
+  state.shadowReport=result.data;state.shadowReportError=null;
   renderShadowLatency();
-  renderShadowCampaign();
   return progress;
 }
 

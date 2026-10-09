@@ -183,15 +183,15 @@
         </div>
         <button id="exitWindowBtn" class="scanner-btn" type="button">RODAR EXIT 30S</button>
       </div>
-      <article class="card" aria-label="Coleta de 30 operações SHADOW">
+      <article class="card" id="shadowCampaignCard" aria-label="Coleta supervisionada SHADOW e replay">
         <div class="card-head">
           <div>
-            <span class="kicker">META DE AMOSTRA · SHADOW ONLY</span>
-            <h2>Coleta supervisionada rumo a 30 trades</h2>
+            <span class="kicker">ETAPA 2 · COLETA SUPERVISIONADA · SHADOW ONLY</span>
+            <h2 id="campaignTitle">Coleta supervisionada de operações SHADOW</h2>
           </div>
           <span class="scanner-note tip" data-tip="Só contam trades CLOSED com reservas de saída observadas e pelo menos uma cotação de atraso válida. Os custos ainda são parciais.">AMOSTRA AUDITÁVEL ⓘ</span>
         </div>
-        <p class="shadow-analysis-note">Inicie um lote de até 6 janelas de 30 segundos. O Pulse observa as compras elegíveis, tenta acompanhar as posições abertas e consulta o banco entre as janelas. Deixe esta aba aberta e visível; pode interromper após a janela em andamento. Não há trades reais nem monitoramento 24/7.</p>
+        <p class="shadow-analysis-note" id="campaignIntro">O Pulse consulta o histórico ao abrir a página e indica se o próximo lote é para alcançar a meta inicial ou para coletar novas trilhas para o replay. Até 6 janelas de 30 segundos; mantenha a aba aberta e visível. Sem trades reais ou monitoramento 24/7.</p>
         <div class="shadow-analysis-kpis">
           <div><span>Fechados no banco</span><b id="campaignClosed">—</b></div>
           <div><span>Auditáveis da amostra recente</span><b id="campaignQualified">— / 30</b></div>
@@ -201,6 +201,7 @@
         <div class="row" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:12px">
           <button id="campaignStartBtn" class="scanner-btn" type="button">INICIAR LOTE SHADOW</button>
           <button id="campaignStopBtn" class="api-test-btn" type="button" disabled>PARAR APÓS A JANELA</button>
+          <button id="campaignViewEvidenceBtn" class="api-test-btn" type="button">VER AUDITORIA DA ETAPA 2 ↓</button>
         </div>
         <p class="shadow-analysis-note" id="campaignStatus" role="status" aria-live="polite">Sem lote ativo. O número auditável será consultado no relatório autenticado.</p>
         <p class="shadow-analysis-note" id="campaignDiagnostics">PASS, entradas com cotação e streams ausentes aparecerão aqui após a coleta. A meta de 30 é um marco de pesquisa, não uma prova de lucro.</p>
@@ -267,7 +268,7 @@
         </div>
         <p class="shadow-analysis-note">* Cenário SHADOW reprecificado nas reservas da saída original. A regra de saída não é reexecutada. Não é negociação real, não inclui todos os custos e não valida lucratividade futura.</p>
       </article>
-      <article class="card shadow-analysis" aria-label="Auditoria de prontidão da etapa 2 Pulse">
+      <article class="card shadow-analysis" id="phaseTwoEvidenceCard" aria-label="Auditoria de prontidão da etapa 2 Pulse">
         <div class="card-head">
           <div><span class="kicker">ETAPA 2 · EVIDÊNCIAS</span><h2>O que falta para validar o Pulse?</h2></div>
           <span class="scanner-note tip" data-tip="Meta de coleta não é prova de lucro, execução nem autorização para operar com dinheiro real.">PESQUISA, NÃO APROVAÇÃO ⓘ</span>
@@ -390,6 +391,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-phase2-evidence-v1"></script>
+<script type="module" src="./dashboard.js?v=20261009-campaign-sync-v1"></script>
 </body>
 </html>
