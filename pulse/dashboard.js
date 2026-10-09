@@ -35,6 +35,7 @@ function bind(){
   el("refreshBtn").onclick=function(){refresh(true);};
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;
+  el("exitWindowBtn").onclick=runExitWindow;
   document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
     document.querySelectorAll(".nav").forEach(function(x){x.classList.toggle("active",x===btn);});
     var target=document.getElementById(btn.dataset.target); if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
@@ -53,7 +54,7 @@ async function refresh(){
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","SKIP"),
       sb.from("pulse_feed_benchmarks").select("probe_wallet,duration_ms,pumpdev_connected,pumpportal_connected,pumpdev_events,pumpportal_events,matched_signatures,pumpdev_first,pumpportal_first,ties,avg_pumpdev_minus_pumpportal_ms,winner,created_at").order("created_at",{ascending:false}).limit(1),
       sb.from("pulse_scans").select("id,source,duration_ms,tokens_watched,trades_seen,candidate_count,status,metadata,created_at").order("created_at",{ascending:false}).limit(1),
-      sb.from("pulse_shadow_trades").select("signal_signature,wallet,mint,status,quote_provider,quote_method,shadow_stake_sol,entry_ts,entry_tokens,entry_spot_price_sol,entry_simulated_price_sol,entry_protocol_fee_sol,entry_price_impact_pct,cost_model_status,exit_reason,exit_ts,gross_pnl_sol,net_pnl_sol,created_at").order("created_at",{ascending:false}).limit(100)
+      sb.from("pulse_shadow_trades").select("signal_signature,wallet,mint,status,quote_provider,quote_method,shadow_stake_sol,entry_ts,entry_tokens,entry_spot_price_sol,entry_simulated_price_sol,entry_protocol_fee_sol,entry_price_impact_pct,cost_model_status,exit_reason,exit_ts,gross_pnl_sol,net_pnl_sol,hold_ms,max_favorable_excursion_pct,max_adverse_excursion_pct,last_mark_net_pnl_pct,created_at").order("created_at",{ascending:false}).limit(100)
     ]);
     if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error; if(results[6].error)throw results[6].error; if(results[7].error)throw results[7].error; if(results[8].error)throw results[8].error;
     state.wallets=results[0].data||[]; state.events=results[1].data||[]; state.signals=results[2].data||[]; state.benchmark=(results[6].data&&results[6].data[0])||null; state.scan=(results[7].data&&results[7].data[0])||null; state.shadowTrades=results[8].data||[];
@@ -154,9 +155,11 @@ function renderShadow(){
   el("shadowNetPnl").textContent=net.length?fmtSol(net.reduce(function(a,b){return a+b;},0),4):"—";
   el("shadowWinRate").textContent=net.length?(wins/net.length*100).toFixed(1)+"%":"—";
   var html=rows.slice(0,20).map(function(t){
-    return "<tr><td>"+fmtTime(t.entry_ts)+"</td><td class='mono' title='"+esc(t.wallet)+"'>"+esc(short(t.wallet,4))+"</td><td class='mono' title='"+esc(t.mint)+"'>"+esc(short(t.mint,4))+"</td><td>"+fmtSol(t.shadow_stake_sol,3)+"</td><td>"+fmtTiny(t.entry_simulated_price_sol)+"</td><td>"+Number(t.entry_price_impact_pct||0).toFixed(2)+"%</td><td>"+fmtSol(t.entry_protocol_fee_sol,5)+"</td><td class='"+(t.status==="OPEN"?"decision-pass":"muted")+"'>"+esc(t.status)+"</td><td>"+(t.net_pnl_sol==null?"—":fmtSol(t.net_pnl_sol,4))+"</td></tr>";
+    var pnl=Number(t.net_pnl_sol),pnlClass=Number.isFinite(pnl)?(pnl>0?"decision-pass":pnl<0?"side-sell":"muted"):"muted";
+    var hold=t.hold_ms==null?"—":(Number(t.hold_ms)/1000).toFixed(1)+"s";
+    return "<tr><td>"+fmtTime(t.entry_ts)+"</td><td class='mono' title='"+esc(t.wallet)+"'>"+esc(short(t.wallet,4))+"</td><td class='mono' title='"+esc(t.mint)+"'>"+esc(short(t.mint,4))+"</td><td>"+fmtSol(t.shadow_stake_sol,3)+"</td><td>"+fmtTiny(t.entry_simulated_price_sol)+"</td><td>"+Number(t.entry_price_impact_pct||0).toFixed(2)+"%</td><td>"+fmtSol(t.entry_protocol_fee_sol,5)+"</td><td class='"+(t.status==="OPEN"?"decision-pass":"muted")+"'>"+esc(t.status)+"</td><td>"+esc(t.exit_reason||"—")+"</td><td>"+hold+"</td><td class='"+pnlClass+"'>"+(t.net_pnl_sol==null?"—":fmtSol(t.net_pnl_sol,4))+"</td></tr>";
   }).join("");
-  el("shadowRows").innerHTML=html||"<tr><td colspan='9' class='empty'>Ainda não existe entrada shadow.</td></tr>";
+  el("shadowRows").innerHTML=html||"<tr><td colspan='11' class='empty'>Ainda não existe entrada shadow.</td></tr>";
 }
 
 function renderFeed(){
@@ -213,5 +216,26 @@ async function scanWallets(){
     el("scanState").textContent="ERRO";
   }finally{
     btn.disabled=false; btn.textContent="ESCANEAR 30S";
+  }
+}
+
+
+async function runExitWindow(){
+  var btn=el("exitWindowBtn");
+  btn.disabled=true; btn.textContent="MONITORANDO 30S…";
+  try{
+    var r=await sb.functions.invoke("pulse-exit-window",{body:{duration_ms:30000}});
+    if(r.error) throw r.error;
+    var data=r.data||{};
+    if(!data.ok) throw new Error(data.error||"Exit Engine não concluiu");
+    if(Number(data.open_before||0)===0) pulseToast("Exit Engine: nenhuma posição shadow aberta agora.");
+    else if(Number(data.closed_count||0)>0) pulseToast("Exit Engine fechou "+Number(data.closed_count)+" posição(ões) shadow. Veja o P/L.");
+    else pulseToast("Exit Engine observou "+Number(data.marks||0)+" atualização(ões); posição continua aberta.");
+    await refresh(true);
+  }catch(e){
+    console.error("pulse exit window",e);
+    pulseToast("Exit Engine com erro. Nenhuma posição real foi afetada.");
+  }finally{
+    btn.disabled=false; btn.textContent="RODAR EXIT 30S";
   }
 }
