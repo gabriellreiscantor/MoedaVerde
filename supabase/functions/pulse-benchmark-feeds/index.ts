@@ -316,6 +316,10 @@ Deno.serve(async (req: Request) => {
       activity_lookback_hours:ACTIVITY_LOOKBACK_MS/3600000,
     };
     const openShadowMints = await getOpenShadowMints(userId);
+    // Cut off provider callbacks synchronously before any async persistence.
+    // Otherwise late websocket messages can create signals after the event
+    // evidence array was snapshotted by persistCapturedEvents.
+    let captureActive = true;
     const captured: CapturedEvent[] = [];
     const signalBySignature = new Map<string, Record<string, unknown>>();
     const shadowEntryEventBySignature = new Map<string, CapturedEvent>();
@@ -404,6 +408,7 @@ Deno.serve(async (req: Request) => {
         status[provider].subscribed = true;
       };
       ws.onmessage = (message) => {
+        if (!captureActive) return;
         const receivedTsMs = Date.now();
         const receivedPerfMs = performance.now();
         try {
@@ -516,6 +521,12 @@ Deno.serve(async (req: Request) => {
     }
 
     await new Promise((resolve) => setTimeout(resolve, durationMs));
+    // The listener runs synchronously on the event loop; flip this before
+    // closing sockets or awaiting PostgREST, so no later event can mutate
+    // signalBySignature/captured during database persistence.
+    captureActive = false;
+    const eventsAtCaptureClose = captured.length;
+    const signalsAtCaptureClose = signalBySignature.size;
     for(const timer of pendingTokenReleases.values())clearTimeout(timer);
     pendingTokenReleases.clear();
     for (const ws of sockets) {
@@ -525,6 +536,16 @@ Deno.serve(async (req: Request) => {
     // A 2xx insert is not enough: verify the durable signature set before
     // any shadow signal can be considered persisted. No synthetic backfill.
     const eventPersistence=await persistEvents(userId,captured);
+    if (captured.length!==eventsAtCaptureClose ||
+        signalBySignature.size!==signalsAtCaptureClose ||
+        eventPersistence.captured_count!==eventsAtCaptureClose ||
+        eventPersistence.verified_event_count!==eventPersistence.unique_event_count ||
+        [...signalBySignature.keys()].some(signature=>
+          !captured.some(event=>event.signature===signature)))
+      throw new Error("CAPTURE_PERSISTENCE_SNAPSHOT_MISMATCH");
+    eventPersistence.capture_closed_before_persist=true;
+    eventPersistence.final_signal_count=signalsAtCaptureClose;
+    eventPersistence.final_capture_count=eventsAtCaptureClose;
     await persistSignals(userId, [...signalBySignature.values()]);
     // Cold-path latency valuation: each quote uses its own observed reserve state.
     // No missing tick is fabricated; these are modeled entry quotes, NOT fills.
