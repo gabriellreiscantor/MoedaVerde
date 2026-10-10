@@ -741,6 +741,8 @@ function renderAudit(){
 }
 function renderWalletSamples(){
  var a=state.shadowReport?.wallet_samples,
+ quality=state.shadowReport?.signal_source_quality,
+ qualityEl=el("sampleQualityNote"),
  w=el("sampleWindows"),b=el("sampleBBuys"),s=el("sampleScanner"),
  note=el("sampleNote"),rows=el("sampleRows"),c=el("sampleCandidates");
  if(!w||!b||!s||!note||!rows||!c)return;
@@ -751,6 +753,7 @@ function renderWalletSamples(){
      "Atualize a análise SHADOW para consultar as janelas registradas.";
    rows.innerHTML="<tr><td colspan='5' class='empty'>Sem evidência suficiente.</td></tr>";
    c.textContent="Nenhuma wallet foi promovida; sem dados suficientes não há qualificação.";
+   if(qualityEl)qualityEl.textContent="Fonte dos sinais: evidência incompleta, sem autorização para promoção ou execução.";
    return;
  }
  w.textContent=Number(a.windows||0)+" / 6";
@@ -760,6 +763,16 @@ function renderWalletSamples(){
  note.textContent=Number(a.b_buys||0)===0?
    "Nenhum BUY B visto nas últimas janelas observadas. Isso NÃO prova que a wallet ficou inativa fora das janelas.":
    "Houve BUY de categoria B na amostra. Consulte também PASS, cotação e saídas V2.";
+ if(qualityEl){
+   if(quality?.status==="OBSERVATION_ONLY_NOT_VALIDATED"){
+     qualityEl.textContent="Diagnóstico de origem: "+Number(quality.b_buy_events||0)+" BUYs B, "+
+      Number(quality.c_buy_events||0)+" BUYs C (somente observação), "+
+      Number(quality.pass_signals||0)+" PASS e "+
+      Number(quality.quoted_entries||0)+" cotações SHADOW nas últimas janelas. "+
+      "Lacunas: "+(quality.blockers||[]).join(", ")+
+      ". Atividade não comprova edge, execução ou lucratividade.";
+   }else qualityEl.textContent="Qualidade da origem inconclusiva: faltam janelas ou eventos verificáveis.";
+ }
  var labels={NOT_SAMPLED:"Fora da amostra",BUY_SEEN:"BUY observado",
    SELL_ONLY:"Somente SELL",NO_EVENTS_SEEN:"Nenhum evento"};
  rows.innerHTML=(a.wallets||[]).map(function(x){
