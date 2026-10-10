@@ -3,6 +3,7 @@ import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs"
 import { PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { selectDiscoveryProbeCandidates } from "./discovery-probes.mjs";
 import { selectActivityAwareProbeWallets,ACTIVITY_LOOKBACK_MS,ACTIVITY_ROWS_PER_WALLET } from "./activity-probes.mjs";
+import { persistCapturedEvents } from "./event-persistence.mjs";
 import { summarizeLatencyEvidence } from "./latency-evidence.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
 import { getQuoteReserveEvidence, classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
@@ -169,38 +170,11 @@ async function getProbeWallets(userId: string) {
 }
 
 async function persistEvents(userId: string, events: CapturedEvent[]) {
-  if (!events.length) return;
-  const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
-  const rows = events.map((event) => ({
-    user_id: userId,
-    provider: event.provider,
-    signature: event.signature,
-    wallet: event.wallet,
-    mint: event.mint,
-    side: event.side,
-    sol_amount: event.solAmount,
-    token_amount: event.tokenAmount,
-    pool: event.pool,
-    source_event_ts: event.sourceEventTsMs ? new Date(event.sourceEventTsMs).toISOString() : null,
-    received_ts: new Date(event.receivedTsMs).toISOString(),
-    source_to_received_ms: event.sourceEventTsMs == null ? null : Math.max(0, event.receivedTsMs - event.sourceEventTsMs),
-    raw_metadata: event.raw,
-  }));
-  const res = await fetch(`${url}/rest/v1/pulse_events`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      Prefer: "resolution=ignore-duplicates,return=minimal",
-    },
-    body: JSON.stringify(rows),
-  });
-  if (!res.ok) throw new Error(`EVENT_PERSIST_HTTP_${res.status}`);
+  const url=Deno.env.get("SUPABASE_URL");
+  const key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if(!url||!key)throw new Error("SUPABASE_SERVER_ENV_MISSING");
+  return await persistCapturedEvents({userId,url,key,events});
 }
-
 
 async function persistSignals(userId: string, rows: Record<string, unknown>[]) {
   if (!rows.length) return;
@@ -548,7 +522,9 @@ Deno.serve(async (req: Request) => {
       try { ws.close(1000, "benchmark-complete"); } catch {}
     }
 
-    await persistEvents(userId, captured);
+    // A 2xx insert is not enough: verify the durable signature set before
+    // any shadow signal can be considered persisted. No synthetic backfill.
+    const eventPersistence=await persistEvents(userId,captured);
     await persistSignals(userId, [...signalBySignature.values()]);
     // Cold-path latency valuation: each quote uses its own observed reserve state.
     // No missing tick is fabricated; these are modeled entry quotes, NOT fills.
@@ -675,7 +651,8 @@ Deno.serve(async (req: Request) => {
       ties,
       avg_pumpdev_minus_pumpportal_ms: avgDelta == null ? null : Number(avgDelta.toFixed(3)),
       winner,
-      provider_status: { ...status, monitored_wallets: wallets, shadow_quote_quality: shadowQuoteQuality,
+      provider_status: { ...status, monitored_wallets: wallets, event_persistence: eventPersistence,
+        shadow_quote_quality: shadowQuoteQuality,
         probe_coverage: discoveryProbeCoverage, latency_observability: latencyEvidence, probe_rotation_policy: selection.rotation_policy,
         coverage_policy_note:"B_PRIORITY_WITH_ONE_ROTATING_C_PLUS_DISCOVERY_C_OBSERVE_ONLY" },
     });
@@ -687,6 +664,7 @@ Deno.serve(async (req: Request) => {
       benchmark_comparable: bothConnected && matched > 0,
       wallets: probes.map((p) => ({ address: p.address, alias: p.alias || null, category: p.category || null, source: p.probe_source || "REGISTRY" })),
       probe_coverage: discoveryProbeCoverage, latency_observability: latencyEvidence,
+      event_persistence: eventPersistence,
       probe_rotation_policy: selection.rotation_policy,
       anonymous_feed_budget: { max_total: ANONYMOUS_FEED_SLOTS, wallet_keys: wallets.length,
         token_stream_capacity: MAX_RESERVE_SUBSCRIPTIONS, sampled_not_full_market: true },
