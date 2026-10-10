@@ -237,7 +237,7 @@ function renderScanner(){
     if(scans===null)missing.push("scans sem dados");else if(scans<3)missing.push((3-scans)+" scan(s)");
     if(mints===null)missing.push("tokens distintos sem dados");else if(mints<2)missing.push((2-mints)+" token(s) distinto(s)");
     if(buySol===null)missing.push("volume em SOL sem dados");
-    else if(buySol<3)missing.push((3-buySol).toFixed(6).replace(/0+$/,"").replace(/\\.$/,"")+" SOL em compras observadas");
+    else if(buySol<3)missing.push((3-buySol).toFixed(6).replace(/0+$/,"").replace(/\.$/,"")+" SOL em compras observadas");
     var qNote=q==="READY_FOR_REGISTRY_C"?
       "Cumpriu o gate acumulado para entrada apenas na categoria C (observação). NÃO significa lucratividade ou aprovação B.":
       "Gate de entrada automática apenas na categoria C: 3 scans, 2 tokens distintos e 3 SOL observados. "+
