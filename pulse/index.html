@@ -328,11 +328,19 @@
         <p class="shadow-analysis-note" id="delayedExitReplayNote">As operações antigas não tinham sequência completa de reservas. Este estudo depende dos ticks armazenados após a atualização do benchmark; clique em ATUALIZAR ANÁLISE após novos lotes de coleta.</p>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Atraso alvo</th><th>Saídas observadas</th><th>Sem trilha antiga</th><th>Inconclusivos</th><th>P/L só das saídas reexecutadas*</th></tr></thead>
-            <tbody id="delayedExitReplayRows"><tr><td colspan="5" class="empty">Sem auditoria carregada.</td></tr></tbody>
+            <thead><tr><th>Atraso alvo</th><th>Saídas reexecutadas</th><th>Entrada antes da saída original</th><th>Entrada na/após saída original</th><th>Sem trilha</th><th>Inconclusivos</th><th>P/L comparável*</th></tr></thead>
+            <tbody id="delayedExitReplayRows"><tr><td colspan="7" class="empty">Sem auditoria carregada.</td></tr></tbody>
           </table>
         </div>
-        <p class="shadow-analysis-note" id="delayedExitReplayFooter">* Replay dos gatilhos TAKE PROFIT, HARD STOP, TRAILING e TIME STOP nos ticks recebidos; não são cotações executáveis, nem série contínua. Custos extras não incluídos. Resultados censurados NÃO são calculados como zero.</p>
+        <p class="shadow-analysis-note" id="delayedExitReplayFooter">* P/L apenas de cenários cuja cotação de entrada foi observada ANTES da saída original. Entradas na/após a saída são contrafactuais distintos, não melhoria comprovada de latência. Saídas e preços são modelados com ticks esparsos, sem execução comprovada.</p>
+        <h3 style="margin:18px 0 8px;font-size:1rem">Auditoria dos trades V2 — atraso solicitado × tick real</h3>
+        <p class="shadow-analysis-note">A entrada após a saída original é exibida separadamente; o replay não presume compra ou venda executada nesse prazo.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Trade V2</th><th>Atraso alvo</th><th>Tick da entrada</th><th>Saída original</th><th>Comparabilidade</th><th>Gatilho observado</th><th>P/L modelado</th></tr></thead>
+            <tbody id="latencyCaseRows"><tr><td colspan="7" class="empty">Aguardando auditoria V2.</td></tr></tbody>
+          </table>
+        </div>
       </article>
       <article class="card shadow-analysis" aria-label="Auditoria de banca limitada SHADOW">
         <div class="card-head">
