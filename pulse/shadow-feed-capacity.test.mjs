@@ -26,7 +26,9 @@ test("production benchmark applies same constrained two-wallet replay-priority b
   assert.match(source,/selectActivityAwareProbeWallets\(/);
   assert.match(source,/Math\.floor\(selectionNowMs \/ PROBE_WINDOW_MS\),WALLET_PROBE_SLOTS/);
   assert.match(source,/activity_lookup_status:/);
-  assert.match(source,/CAPPED_HISTORY_FALLBACK/);
+  assert.match(source,/PARTIAL_HISTORY_FAIR_ROTATION/);
+  assert.match(source,/activity_sample_capped_wallets:/);
+  assert.match(source,/wallet:\s*\`eq\.\$\{wallet\.address\}\`/);
   assert.match(source,/MAX_RESERVE_SUBSCRIPTIONS = Math\.max\(0, ANONYMOUS_FEED_SLOTS - wallets\.length\)/);
   assert.match(source,/pumpdevSubscriptions\.size >= MAX_RESERVE_SUBSCRIPTIONS/);
 });
