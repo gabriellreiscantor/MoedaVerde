@@ -14,9 +14,14 @@ test("shadow report defines response formatter and imports pure analyzer", () =>
 test("both manual and same-window shadow exits persist exact exit reserves", () => {
   const manual = file("../supabase/functions/pulse-exit-window/index.ts");
   const sameWindow = file("../supabase/functions/pulse-benchmark-feeds/index.ts");
-  for (const source of [manual, sameWindow]) {
-    assert.match(source, /exit_reserve_snapshot_v1\s*=/);
-    assert.match(source, /SHADOW_OBSERVED_RESERVES/);
+  const manualEngine=file("../supabase/functions/pulse-exit-window/exit-engine-v2.mjs");
+  const benchmarkEngine=file("../supabase/functions/pulse-benchmark-feeds/exit-engine-v2.mjs");
+  assert.equal(manualEngine,benchmarkEngine);
+  assert.match(benchmarkEngine,/exit_reserve_snapshot_v1\s*=/);
+  assert.match(benchmarkEngine,/SHADOW_OBSERVED_RESERVES/);
+  for (const source of [manual,sameWindow]) {
+    assert.match(source,/from "\.\/exit-engine-v2\.mjs"/);
+    assert.match(source,/applyExitV2\(/);
   }
 });
 
