@@ -458,7 +458,9 @@ function renderDelayedExitReplay(){
   if(!note||!body||!footer)return;
   if(state.shadowReportError||data?.status!=="SPARSE_TICK_RETRIGGER_RESEARCH_ONLY"||!Array.isArray(data.summary)){
     note.textContent=state.shadowReportError?"Falha ao consultar o relatório autenticado.":"Clique em ATUALIZAR ANÁLISE para consultar o replay com dados reais.";
-    body.innerHTML="<tr><td colspan='5' class='empty'>"+(state.shadowReportError?"Sem relatório disponível.":"Ainda não consultado.")+"</td></tr>";
+    body.innerHTML="<tr><td colspan='7' class='empty'>"+(state.shadowReportError?"Sem relatório disponível.":"Ainda não consultado.")+"</td></tr>";
+    var casesMissing=el("latencyCaseRows");
+    if(casesMissing)casesMissing.innerHTML="<tr><td colspan='7' class='empty'>Sem auditoria V2 carregada.</td></tr>";
     footer.textContent="Replay somente com ticks observados: P/L ausente continua ausente.";
     return;
   }
@@ -467,19 +469,46 @@ function renderDelayedExitReplay(){
     " trades encerrados. "+noTape+" ainda não têm a nova trilha de reservas. "+
     "Saída reexecutada exige um gatilho observado após a entrada atrasada; não substitui confirmação on-chain.";
   body.innerHTML=data.summary.map(function(x){
-    var pnl=x.modeled_pnl_sol;
+    var pnl=x.before_reference_modeled_pnl_sol;
     var css=pnl==null?"muted":Number(pnl)>0?"decision-pass":Number(pnl)<0?"side-sell":"muted";
     return "<tr><td>"+Number(x.target_delay_ms||0)+" ms</td>"+
       "<td>"+Number(x.observed_exit_count||0)+" / "+Number(x.closed_scanned||0)+"</td>"+
+      "<td>"+Number(x.before_reference_close_count||0)+"</td>"+
+      "<td>"+Number(x.at_or_after_reference_close_count||0)+"</td>"+
       "<td>"+Number(x.no_reserve_tape_count||0)+"</td>"+
       "<td>"+Number(x.censored_count||0)+
       (Number(x.other_excluded_count||0)>0?" · "+Number(x.other_excluded_count)+" excluído(s)":"")+"</td>"+
       "<td class='"+css+"'>"+(pnl==null?"—":fmtSol(pnl,6))+"</td></tr>";
-  }).join("")||"<tr><td colspan='5' class='empty'>Sem operações.</td></tr>";
-  footer.textContent="* Replay somente dos trades que dispararam saída nos ticks esparsos observados. "+
-    "Não é possível afirmar que outros trades perderam ou ganharam. "+
-    "Horizonte futuro é limitado (até 5s de observação após saída original, se disponível), "+
-    "dados truncados e operações antigas ficam de fora. Não mede slippage de inclusão nem custos completos; SHADOW ONLY.";
+  }).join("")||"<tr><td colspan='7' class='empty'>Sem operações.</td></tr>";
+  var detailsBody=el("latencyCaseRows");
+  if(detailsBody){
+    var cases=Array.isArray(data.v2_case_studies)?data.v2_case_studies:[];
+    var details=cases.flatMap(function(trade){
+      return (Array.isArray(trade.scenarios)?trade.scenarios:[]).map(function(p){
+        var entered=p.observed_entry_delay_ms,reference=p.reference_exit_delay_ms;
+        var relation=p.entry_at_or_after_reference_exit===true?"NA/APÓS SAÍDA":
+          p.entry_at_or_after_reference_exit===false?"ANTES DA SAÍDA":"SEM ENTRADA";
+        var trigger=p.status==="TRIGGER_OBSERVED_SPARSE_TICK"?
+          String(p.modeled_exit_reason||"GATILHO"):"INCONCLUSIVO";
+        var pnl=p.modeled_pnl_sol;
+        var css=pnl==null?"muted":Number(pnl)>0?"decision-pass":"side-sell";
+        return "<tr><td class='mono'>"+esc(short(trade.trade_id,6))+"</td>"+
+          "<td>"+Number(p.delay_ms||0)+" ms</td>"+
+          "<td>"+(entered==null?"—":fmtMs(entered))+
+          (p.observed_entry_overshoot_ms==null?"":" (+"+fmtMs(p.observed_entry_overshoot_ms)+")")+"</td>"+
+          "<td>"+(reference==null?"—":fmtMs(reference))+"</td>"+
+          "<td>"+relation+"</td><td>"+esc(trigger)+"</td>"+
+          "<td class='"+css+"'>"+(pnl==null?"—":fmtSol(pnl,6))+"</td></tr>";
+      });
+    });
+    detailsBody.innerHTML=details.join("")||
+      "<tr><td colspan='7' class='empty'>Nenhum trade V2 com replay verificável nesta amostra.</td></tr>";
+  }
+  footer.textContent="* P/L comparável: apenas replays com entrada observada antes da saída da operação original. "+
+    "O total de gatilhos também inclui contrafactuais que começaram na/após essa saída; não misturar os dois conjuntos. "+
+    "Um alvo de 250 ms pode usar um tick realmente recebido aos 406 ms. "+
+    "Censura e ausência de preço nunca contam como zero. Replay não mede preenchimento, preço de bloco, "+
+    "custos de rede ou execução real; SHADOW ONLY.";
 }
 
 function renderStakeSensitivity(){
