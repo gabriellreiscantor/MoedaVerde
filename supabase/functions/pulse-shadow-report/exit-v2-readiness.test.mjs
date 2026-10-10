@@ -37,6 +37,7 @@ test("truncated or single-tick tapes excluded from usable tapes",()=>{
 });
 test("even completed V2 observed snapshot doesn't claim economic proof",()=>{
  const r=auditExitV2Readiness([{status:"CLOSED",exit_rule_version:"EXIT_V2_EXP",metadata:{
+ exit_v2_experimental:{sampled_marks:1},
  exit_reserve_snapshot_v1:{execution_status:"SHADOW_OBSERVED_RESERVES"}}}]);
  assert.equal(r.v2_proven_in_production,true);
  assert.equal(r.economically_validated,false);

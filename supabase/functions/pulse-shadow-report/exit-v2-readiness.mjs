@@ -45,7 +45,7 @@ export function auditExitV2Readiness(rows=[]){
   nontruncated_tapes_with_multiple_ticks:usableTape.length,
   v2_costs_complete:v2.filter(x=>x.cost_model_status==="COMPLETE").length,
   monitoring_24_7:false,
-  v2_proven_in_production:v2.length>0&&v2ExitVerified.length===v2.length,
+  v2_proven_in_production:v2.length>0&&v2ExitVerified.length===v2.length&&v2Marks.length===v2.length,
   economically_validated:false,
   executable_fills_proven:false,
   next_gate:v2.length===0?"COLLECT_FIRST_V2_EXIT":
