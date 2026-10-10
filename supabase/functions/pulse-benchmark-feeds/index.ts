@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
 import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { selectDiscoveryProbeCandidates } from "./discovery-probes.mjs";
+import { summarizeLatencyEvidence } from "./latency-evidence.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
 import { getQuoteReserveEvidence, classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
 import { modelShadowCurveEntry } from "./quote-builder.mjs";
@@ -26,6 +27,7 @@ type CapturedEvent = {
   pool: string | null;
   sourceEventTsMs: number | null;
   receivedTsMs: number;
+  receivedPerfMs?: number; // Local monotonic receipt, not source timestamp.
   raw: Record<string, unknown>;
 };
 
@@ -328,6 +330,7 @@ Deno.serve(async (req: Request) => {
       shadowEntryEventBySignature.set(event.signature, event);
       recordReserve(event.signature, event, event.raw);
       const entry = buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1);
+      const quoteReadyPerfMs = performance.now();
       if (!entry) {
         invalidEntryQuotes.add(event.signature);
         const evidence=classifyPumpdevQuote(event);
@@ -335,6 +338,13 @@ Deno.serve(async (req: Request) => {
           evidence==="VALID_RESERVES"?"CURVE_MODEL_REJECTED":evidence);
         return;
       }
+      // Baseline entry at event receipt is a model assumption, never an executed fill.
+      entry.metadata.entry_delay_zero_is_model_baseline = true;
+      entry.metadata.quote_ready_after_receive_ms =
+        typeof event.receivedPerfMs==="number"?
+          Math.max(0, Number((quoteReadyPerfMs-event.receivedPerfMs).toFixed(3))):null;
+      entry.metadata.quote_ready_observed_ts = new Date().toISOString();
+      entry.metadata.quote_ready_scope = "PUMPDEV_RECEIVE_TO_LOCAL_MODEL_NO_TRANSACTION";
       entry.metadata.in_window_exit_monitoring = true;
       inWindowPositions.set(event.signature, entry);
       const pending=pendingTokenReleases.get(event.mint);
@@ -371,6 +381,7 @@ Deno.serve(async (req: Request) => {
       };
       ws.onmessage = (message) => {
         const receivedTsMs = Date.now();
+        const receivedPerfMs = performance.now();
         try {
           const raw = JSON.parse(String(message.data));
           if (raw?.type === "error") {
@@ -421,6 +432,7 @@ Deno.serve(async (req: Request) => {
             }
           }
           const event = normalize(provider, raw, receivedTsMs);
+          if(event)event.receivedPerfMs=receivedPerfMs;
           if (event && walletSet.has(event.wallet)) {
             captured.push(event);
             if (!signalBySignature.has(event.signature)) {
@@ -437,6 +449,7 @@ Deno.serve(async (req: Request) => {
               });
               const decision = gate.decision;
               const skipReason = gate.skipReason;
+              const decisionPerfMs=performance.now();
               const decisionTsMs = Date.now();
               signalBySignature.set(event.signature, {
                 signature: event.signature,
@@ -445,8 +458,8 @@ Deno.serve(async (req: Request) => {
                 decision,
                 skip_reason: skipReason,
                 wallet_category: category,
-                received_to_decision_ms: Math.max(0, decisionTsMs - receivedTsMs),
-                engine_only_ms: Math.max(0, performance.now() - engineStart),
+                received_to_decision_ms: Math.max(0, Number((decisionPerfMs - receivedPerfMs).toFixed(3))),
+                engine_only_ms: Math.max(0, Number((decisionPerfMs - engineStart).toFixed(3))),
                 decision_ts: new Date(decisionTsMs).toISOString(),
                 config_snapshot: { mode: "shadow", provider_first_seen: provider, probe_source: sourceByWallet.get(event.wallet) || "REGISTRY" }
               });
@@ -549,6 +562,7 @@ Deno.serve(async (req: Request) => {
       invalidQuoteReasons,
       new Set(shadowEntryEventBySignature.keys())
     );
+    const latencyEvidence = summarizeLatencyEvidence(captured, [...signalBySignature.values()], shadowEntries);
     const shadowQuoteQuality = {
       pass_signals: passSignals,
       quoted_entries: shadowEntries.length,
@@ -612,7 +626,7 @@ Deno.serve(async (req: Request) => {
       avg_pumpdev_minus_pumpportal_ms: avgDelta == null ? null : Number(avgDelta.toFixed(3)),
       winner,
       provider_status: { ...status, monitored_wallets: wallets, shadow_quote_quality: shadowQuoteQuality,
-        probe_coverage: discoveryProbeCoverage, probe_rotation_policy: selection.rotation_policy,
+        probe_coverage: discoveryProbeCoverage, latency_observability: latencyEvidence, probe_rotation_policy: selection.rotation_policy,
         coverage_policy_note:"B_PRIORITY_WITH_ONE_ROTATING_C_PLUS_DISCOVERY_C_OBSERVE_ONLY" },
     });
 
@@ -622,7 +636,7 @@ Deno.serve(async (req: Request) => {
       secondary_provider_healthy: status.pumpportal.connected && !status.pumpportal.error,
       benchmark_comparable: bothConnected && matched > 0,
       wallets: probes.map((p) => ({ address: p.address, alias: p.alias || null, category: p.category || null, source: p.probe_source || "REGISTRY" })),
-      probe_coverage: discoveryProbeCoverage,
+      probe_coverage: discoveryProbeCoverage, latency_observability: latencyEvidence,
       probe_rotation_policy: selection.rotation_policy,
       anonymous_feed_budget: { max_total: ANONYMOUS_FEED_SLOTS, wallet_keys: wallets.length,
         token_stream_capacity: MAX_RESERVE_SUBSCRIPTIONS, sampled_not_full_market: true },
