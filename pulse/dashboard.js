@@ -730,7 +730,7 @@ function renderWalletSamples(){
    ". Recorrência não é rentabilidade e não autoriza promoção automática para B.";
 }
 function renderWallets(){
-  var html=state.wallets.map(function(w){var info=categoryInfo[w.category]||"";return "<tr><td><b>"+esc(w.alias||"Sem nome")+"</b></td><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,7))+"</td><td><span class='category-badge category-"+esc(w.category)+" tip' data-tip='"+esc(info)+"'>"+esc(w.category)+"</span></td><td><span class='tip' data-tip='Tempo máximo aceitável entre o evento de origem e o recebimento pelo Pulse.'>"+Math.round(Number(w.max_copy_latency_ms)||0)+" ms</span></td><td class='"+(w.enabled?"decision-pass":"muted")+"'>"+(w.enabled?"MONITORADA":"PAUSADA")+"</td></tr>";}).join("");
+  var html=state.wallets.map(function(w){var info=categoryInfo[w.category]||"";return "<tr><td><b>"+esc(w.alias||"Sem nome")+"</b></td><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,7))+"</td><td><span class='category-badge category-"+esc(w.category)+" tip' data-tip='"+esc(info)+"'>"+esc(w.category)+"</span></td><td><span class='tip' data-tip='Limite apenas configurado. O benchmark SHADOW atual não consegue impor esse prazo porque os eventos recentes não trazem timestamp confiável da origem. Não é garantia de cópia ou execução.'>"+Math.round(Number(w.max_copy_latency_ms)||0)+" ms</span></td><td class='"+(w.enabled?"decision-pass":"muted")+"'>"+(w.enabled?"MONITORADA":"PAUSADA")+"</td></tr>";}).join("");
   el("walletRows").innerHTML=html||"<tr><td colspan='5' class='empty'>Nenhuma wallet cadastrada.</td></tr>";
 }
 boot().catch(function(e){console.error(e);showAuth();});
