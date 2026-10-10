@@ -37,10 +37,10 @@ test("missing observed token streams are explicitly audited",()=>{
 });
 
 test("free token stream is unsubscribed before capacity is released",()=>{
-  const unsubIndex=source.indexOf("pumpdevSocket.send(JSON.stringify({ method: \"unsubscribeTokenTrade\"");
+  const unsubIndex=source.indexOf("pumpdevSocket.send(JSON.stringify({method:\"unsubscribeTokenTrade\"");
   const releaseIndex=source.indexOf("pumpdevSubscriptions.delete(mint)",unsubIndex);
   assert.ok(unsubIndex>=0&&releaseIndex>unsubIndex,"Unsubscribe must precede release");
-  assert.match(source,/Keep slot reserved if we cannot prove we unsubscribed/);
+  assert.match(source,/Slots remain reserved during the tail; never oversubscribe/);
   assert.match(source,/const anyStillOpen/);
 });
 
@@ -48,4 +48,19 @@ test("invalid shadow entry quotes do not burn scarce token stream slots",()=>{
   assert.match(source,/if \(!entry\) \{/);
   assert.match(source,/invalidQuoteReasons\.set\(event\.signature/);
   assert.match(source,/if \(pumpdevSubscriptions\.has\(event\.mint\)\) return/);
+});
+
+test("one B stays selected while C rotates; three token quote slots stay free",()=>{
+  const registry=[{address:"B1",category:"B",enabled:true},
+    ...Array.from({length:5},(_,i)=>({address:"C"+i,category:"C",enabled:true}))];
+  const seenC=new Set();
+  for(let window=0;window<5;window++){
+    const r=selectProbeWallets(registry,window,2);
+    assert.equal(r.selected.length,2);
+    assert.ok(r.selected.some(x=>x.address==="B1"));
+    assert.equal(r.selected.filter(x=>x.category==="C").length,1);
+    r.selected.filter(x=>x.category==="C").forEach(x=>seenC.add(x.address));
+    assert.equal(5-r.selected.length,3);
+  }
+  assert.equal(seenC.size,5);
 });
