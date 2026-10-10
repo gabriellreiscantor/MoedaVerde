@@ -17,6 +17,10 @@ export function replayDelayedExit(trade,delayMs){
  if(trade.status!=="CLOSED"||trade?.metadata?.exit_reserve_snapshot_v1?.execution_status!=="SHADOW_OBSERVED_RESERVES")
   return empty("ORIGINAL_NOT_CLOSED_WITH_OBSERVED_RESERVES");
  if(tape.ticks.length<2)return empty("INSUFFICIENT_TICKS");
+ const originalEntryMs=Date.parse(String(trade.entry_ts||""));
+ const originalExitMs=Date.parse(String(trade.exit_ts||""));
+ if(!Number.isFinite(originalEntryMs)||!Number.isFinite(originalExitMs)||
+    originalExitMs<originalEntryMs)return empty("INVALID_ORIGINAL_TRADE_TIMELINE");
  let prevDelay=-1,prevTs=-1;
  const ticks=[];
  for(const p of tape.ticks){
@@ -25,12 +29,26 @@ export function replayDelayedExit(trade,delayMs){
   if(!Number.isFinite(delay)||delay<0||delay<prevDelay||!(sol>0&&tokens>0)||
      !Number.isFinite(ts)||ts<prevTs)
     return empty("INVALID_TAPE_ORDER_OR_RESERVES");
+  // Audit receipt-time origin against every delayed tick; malformed tapes
+  // cannot be used to claim a favorable timing scenario.
+  if(Math.abs((ts-originalEntryMs)-delay)>5)
+    return empty("TAPE_CLOCK_OFFSET_MISMATCH");
   ticks.push({delay,sol,tokens,ts});
   prevDelay=delay;prevTs=ts;
  }
+ // The reference close must be the exact observed reserve tick in this tape.
+ // Without this anchor, "after reference exit" cannot be audited.
+ const exit=trade.metadata.exit_reserve_snapshot_v1;
+ const referenceSol=numeric(exit?.v_sol_raw),referenceTokens=numeric(exit?.v_tokens_raw);
+ if(!(referenceSol>0&&referenceTokens>0)||!ticks.some(x=>
+   x.ts===originalExitMs&&x.sol===referenceSol&&x.tokens===referenceTokens))
+   return empty("REFERENCE_EXIT_NOT_IN_TAPE");
  // Same first-tick policy as the benchmark latency snapshots: [target,target+250].
  const entry=ticks.find(x=>x.delay>=delayMs&&x.delay<=delayMs+250);
  if(!entry)return empty("NO_DELAYED_ENTRY_TICK");
+ const entryAtOrAfterReferenceExit=entry.ts>=originalExitMs;
+ const observedEntryOvershootMs=entry.delay-delayMs;
+ const referenceExitDelayMs=originalExitMs-originalEntryMs;
  const entryLamports=stake*1e9*(1-fee);
  const rawTokens=entry.tokens*entryLamports/(entry.sol+entryLamports);
  if(!(rawTokens>0&&Number.isFinite(rawTokens)))return empty("INVALID_ENTRY_QUOTE");
@@ -49,14 +67,20 @@ export function replayDelayedExit(trade,delayMs){
   else if(mfe>=RULES.trailingActivationPct&&pct<=mfe-RULES.trailingGivebackPct)reason="TRAILING";
   else if(elapsedMs>=RULES.timeStopMs&&pct<RULES.timeStopMinNetPct)reason="TIME_STOP";
   if(reason)return {delay_ms:delayMs,status:"TRIGGER_OBSERVED_SPARSE_TICK",
-    detail:"Experimental EXIT_V1 re-triggered on stored trade ticks. NOT a fill.",
+    detail:"Experimental V2-rule exit re-triggered on observed sparse ticks. NOT a fill.",
     modeled_pnl_sol:pnl,modeled_pnl_pct:pct,modeled_exit_reason:reason,
-    observed_entry_delay_ms:entry.delay,observed_exit_delay_ms:t.delay,
+    observed_entry_delay_ms:entry.delay,observed_entry_overshoot_ms:observedEntryOvershootMs,
+    reference_exit_delay_ms:referenceExitDelayMs,
+    entry_at_or_after_reference_exit:entryAtOrAfterReferenceExit,
+    observed_exit_delay_ms:t.delay,
     observed_hold_ms:elapsedMs,marks_replayed:marks,execution_proven:false};
  }
  return {delay_ms:delayMs,status:marks?"CENSORED_NO_EXIT_TRIGGER":"CENSORED_NO_POST_ENTRY_TICK",
   detail:"No observed trigger before tape ended; no final P/L may be assigned.",
   modeled_pnl_sol:null,modeled_exit_reason:null,observed_entry_delay_ms:entry.delay,
+  observed_entry_overshoot_ms:observedEntryOvershootMs,
+  reference_exit_delay_ms:referenceExitDelayMs,
+  entry_at_or_after_reference_exit:entryAtOrAfterReferenceExit,
   observed_exit_delay_ms:null,marks_replayed:marks,execution_proven:false};
 }
 export function auditDelayedExits(rows=[]){
@@ -69,7 +93,18 @@ export function auditDelayedExits(rows=[]){
   const values=results.map(r=>r.scenarios.find(s=>s.delay_ms===delay));
   const good=values.filter(x=>x.status==="TRIGGER_OBSERVED_SPARSE_TICK");
   const sum=good.reduce((a,x)=>a+x.modeled_pnl_sol,0);
+  const beforeReference=good.filter(x=>x.entry_at_or_after_reference_exit===false);
+  const afterReference=good.filter(x=>x.entry_at_or_after_reference_exit===true);
+  const comparableSum=beforeReference.reduce((a,x)=>a+x.modeled_pnl_sol,0);
+  const sampledEntry=values.map(x=>x.observed_entry_delay_ms).filter(x=>Number.isFinite(x));
+  sampledEntry.sort((a,b)=>a-b);
+  const p50Entry=sampledEntry.length?
+    (sampledEntry[Math.floor((sampledEntry.length-1)/2)]+sampledEntry[Math.ceil((sampledEntry.length-1)/2)])/2:null;
   return {target_delay_ms:delay,closed_scanned:results.length,
+    before_reference_close_count:beforeReference.length,
+    at_or_after_reference_close_count:afterReference.length,
+    before_reference_modeled_pnl_sol:beforeReference.length?comparableSum:null,
+    sampled_entry_actual_p50_ms:p50Entry,
     observed_exit_count:good.length,
     no_reserve_tape_count:values.filter(x=>x.status==="NO_RESERVE_TAPE").length,
     censored_count:values.filter(x=>x.status.startsWith("CENSORED")).length,
@@ -77,8 +112,15 @@ export function auditDelayedExits(rows=[]){
     modeled_pnl_sol:good.length?sum:null,
     modeled_wins:good.filter(x=>x.modeled_pnl_sol>0).length};
  });
+ const v2_case_studies=rows.filter(t=>t?.status==="CLOSED"&&t.exit_rule_version==="EXIT_V2_EXP").slice(0,12).map(t=>({
+   trade_id:t.id,original_exit_reason:t.exit_reason||null,
+   original_partial_pnl_sol:t.net_pnl_sol,
+   reference_exit_delay_ms:Date.parse(String(t.exit_ts||""))-Date.parse(String(t.entry_ts||"")),
+   scenarios:TARGET_DELAYS.filter(d=>d===250||d===500).map(delay=>replayDelayedExit(t,delay))
+ }));
  return {status:"SPARSE_TICK_RETRIGGER_RESEARCH_ONLY",trade_window_limit:100,
-  source:"future_pulse_benchmark_reserve_tape_v1",summary,complete_executable_backtest:false,
+  source:"future_pulse_benchmark_reserve_tape_v1",summary,v2_case_studies,
+  complete_executable_backtest:false,
   fees_complete:false,
-  note:"Only ticks saved AFTER deployment can be replayed; past 30 trades have no tape. Censored positions NEVER receive fabricated exit P/L. Missing ticks may conceal earlier triggers."};
+  note:"Only ticks saved AFTER deployment can be replayed. Report both targets and actual observed entry delays, with P/L only among matched sparse exit triggers. Separate entries before vs at/after the original reference close; the latter are independent hypothetical trades, not a timing improvement to the reference fill. Costs and executable fills remain unverified."};
 }
