@@ -169,6 +169,10 @@ function renderBenchmark(){
     if(Number(q.verified_wsol_alias_entries||0)>0)
       el("benchSummary").textContent+=" "+
         Number(q.verified_wsol_alias_entries)+" cotação(ões) verificadas por reserva WSOL alternativa.";
+    if(q.exit_engine_version){
+      el("benchSummary").textContent+=" Saídas: "+String(q.exit_engine_version)+
+        ", "+Number(q.valid_exit_marks||0)+" ticks válidos; ticks rejeitados são auditados.";
+    }
     if(Number(q.missing_token_stream_count||0)>0)
       el("benchSummary").textContent+=" ATENÇÃO: "+Number(q.missing_token_stream_count)+
         " token(s) sem stream de preço; saída/latência SHADOW possivelmente incompletas.";
@@ -816,7 +820,7 @@ async function scanWallets(){
 async function runExitWindow(){
   if(state.campaign.running)return pulseToast("Lote SHADOW em execução. Use o Exit Engine manual após a parada.");
   var btn=el("exitWindowBtn");
-  btn.disabled=true; btn.textContent="MONITORANDO 30S…";
+  btn.disabled=true; btn.textContent="EXIT V2 MONITORANDO 30S…";
   try{
     var r=await sb.functions.invoke("pulse-exit-window",{body:{duration_ms:30000}});
     if(r.error) throw r.error;
@@ -824,13 +828,15 @@ async function runExitWindow(){
     if(!data.ok) throw new Error(data.error||"Exit Engine não concluiu");
     if(Number(data.open_before||0)===0) pulseToast("Exit Engine: nenhuma posição shadow aberta agora.");
     else if(Number(data.closed_count||0)>0) pulseToast("Exit Engine fechou "+Number(data.closed_count)+" posição(ões) shadow. Veja o P/L.");
-    else pulseToast("Exit Engine observou "+Number(data.marks||0)+" atualização(ões); posição continua aberta.");
+    else pulseToast("Exit Engine V2 observou "+Number(data.marks||0)+" tick(s) válidos; "+
+       (Object.values(data.rejected_ticks_by_reason||{}).reduce(function(a,b){return a+Number(b||0);},0))+
+       " rejeitado(s). Sem preço válido, nenhuma saída é inventada.");
     await refresh(true);
     await loadShadowReport();
   }catch(e){
     console.error("pulse exit window",e);
     pulseToast("Exit Engine com erro. Nenhuma posição real foi afetada.");
   }finally{
-    btn.disabled=false; btn.textContent="RODAR EXIT 30S";
+    btn.disabled=false; btn.textContent="RODAR EXIT V2 · 30S";
   }
 }

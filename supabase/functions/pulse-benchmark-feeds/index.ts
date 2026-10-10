@@ -4,6 +4,7 @@ import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
 import { getQuoteReserveEvidence, classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
 import { modelShadowCurveEntry } from "./quote-builder.mjs";
+import {EXIT_V2_RULE_VERSION,evaluateExitV2,applyExitV2} from "./exit-engine-v2.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -181,75 +182,16 @@ function buildShadowEntry(event: CapturedEvent, stakeMultiplier: number) {
 }
 
 
-// Same-window SHADOW marks use the unchanged EXIT_V1_EXP rules.
-// Prices and P/L are modeled from bonding-curve reserves, never real fills.
-const IN_WINDOW_EXIT_RULES = {
-  hardStopPct: -8, takeProfitPct: 12, trailingActivationPct: 6,
-  trailingGivebackPct: 3, timeStopMs: 20000, timeStopMinNetPct: 2,
-};
-function markShadowInWindow(position: Record<string, any>, raw: Record<string, unknown>, tsMs: number) {
-  if (position.status !== "OPEN") return false;
-  const evidence=getQuoteReserveEvidence({provider:"pumpdev",raw});
-  if(evidence.status!=="VALID_RESERVES")return false;
-  const vSol=evidence.vSolRaw, vTokens=evidence.vTokensRaw;
-  const entryTokens = numberOrNull(position.entry_tokens);
-  const stake = numberOrNull(position.shadow_stake_sol);
-  const feeRate = numberOrNull(position.entry_protocol_fee_rate);
-  if (vSol == null || vTokens == null || entryTokens == null || stake == null || feeRate == null ||
-      vSol <= 0 || vTokens <= 0 || entryTokens <= 0 || stake <= 0 ||
-      feeRate < 0 || feeRate >= 1) return false;
-  const rawTokens = entryTokens * 1e6; // V1 token-decimals assumption
-  const nextVSol = (vSol * vTokens) / (vTokens + rawTokens);
-  const grossOut = (vSol - nextVSol) / 1e9;
-  if (!Number.isFinite(grossOut) || grossOut <= 0) return false;
-  const exitFee = grossOut * feeRate;
-  const netOut = grossOut - exitFee;
-  const netPnl = netOut - stake;
-  const pct = 100 * netPnl / stake;
-  const prevMfe = numberOrNull(position.max_favorable_excursion_pct);
-  const prevMae = numberOrNull(position.max_adverse_excursion_pct);
-  const mfe = prevMfe == null ? pct : Math.max(prevMfe, pct);
-  const mae = prevMae == null ? pct : Math.min(prevMae, pct);
-  const ageMs = Math.max(0, tsMs - Date.parse(String(position.entry_ts)));
-  let reason: string | null = null;
-  if (pct <= IN_WINDOW_EXIT_RULES.hardStopPct) reason = "HARD_STOP";
-  else if (pct >= IN_WINDOW_EXIT_RULES.takeProfitPct) reason = "TAKE_PROFIT";
-  else if (mfe >= IN_WINDOW_EXIT_RULES.trailingActivationPct &&
-           pct <= mfe - IN_WINDOW_EXIT_RULES.trailingGivebackPct) reason = "TRAILING";
-  else if (ageMs >= IN_WINDOW_EXIT_RULES.timeStopMs &&
-           pct < IN_WINDOW_EXIT_RULES.timeStopMinNetPct) reason = "TIME_STOP";
-  position.max_favorable_excursion_pct = mfe;
-  position.max_adverse_excursion_pct = mae;
-  position.last_mark_ts = new Date(tsMs).toISOString();
-  position.last_mark_net_pnl_pct = pct;
-  position.metadata.in_window_exit_marks = (position.metadata.in_window_exit_marks || 0) + 1;
-  if (!reason) return true;
-  const spot = (vSol / 1e9) / (vTokens / 1e6);
-  const avgGrossPrice = grossOut / entryTokens;
-  position.status = "CLOSED";
-  position.exit_reason = reason;
-  position.exit_gross_proceeds_sol = grossOut;
-  position.exit_protocol_fee_sol = exitFee;
-  position.exit_price_impact_pct = spot > 0 ? Math.max(0, 100 * (1 - avgGrossPrice / spot)) : null;
-  position.exit_simulated_price_sol = netOut / entryTokens;
-  position.exit_ts = new Date(tsMs).toISOString();
-  position.gross_pnl_sol = grossOut - stake;
-  position.net_pnl_sol = netPnl;
-  position.hold_ms = Math.round(ageMs);
-  position.exit_rule_version = "EXIT_V1_EXP";
-  position.metadata.exit_observation_method = "same_window_pumpdev_trade_reserves";
-  position.metadata.exit_simulated_not_executed = true;
-  // Captured from the EXACT tick that triggered the modeled exit;
-  // this is NOT an actual exchange fill or executable route quote.
-  position.metadata.exit_reserve_snapshot_v1 = {
-    observed_ts: new Date(tsMs).toISOString(),
-    v_sol_raw: vSol,
-    v_tokens_raw: vTokens,
-    token_decimals_assumed: 6,
-    source: "pumpdev_bonding_curve_trade_event",
-    execution_status: "SHADOW_OBSERVED_RESERVES"
-  };
-  return true;
+// Same-window and manual window share the EXACT V2 experimental exit logic.
+// No new optimized thresholds; only observed post-entry SOL-curve reserve ticks.
+function markShadowInWindow(position: Record<string,any>, raw: Record<string,unknown>, tsMs: number){
+ const mark=evaluateExitV2(position,raw,tsMs);
+ if(mark.status!=="VALID_SHADOW_MARK")return {valid:false,reject_reason:mark.reject_reason};
+ applyExitV2(position,mark);
+ position.metadata.in_window_exit_marks=(position.metadata.in_window_exit_marks||0)+1;
+ if(mark.exit_reason)
+   position.metadata.exit_observation_method="same_window_pumpdev_trade_reserves";
+ return {valid:true,exit_reason:mark.exit_reason};
 }
 
 async function persistShadowEntries(userId: string, rows: Record<string, unknown>[]) {
@@ -331,6 +273,8 @@ Deno.serve(async (req: Request) => {
     const tokenStreamSkippedMints = new Set<string>();
     const invalidEntryQuotes = new Set<string>();
     const invalidQuoteReasons = new Map<string,string>();
+    const exitRejects=new Map<string,number>();
+    let exitValidMarks=0;
     const MAX_RESERVE_SUBSCRIPTIONS = Math.max(0, ANONYMOUS_FEED_SLOTS - wallets.length);
     let pumpdevSocket: WebSocket | null = null;
     const recordReserve = (signature: string, event: CapturedEvent, raw: Record<string, unknown>) => {
@@ -420,7 +364,10 @@ Deno.serve(async (req: Request) => {
               recordReserve(signature, original, raw);
               const position = inWindowPositions.get(signature);
               if (position && position.status === "OPEN") {
-                markShadowInWindow(position, raw, receivedTsMs);
+                const mark=markShadowInWindow(position, raw, receivedTsMs);
+                if(mark.valid)exitValidMarks++;
+                else if(mark.reject_reason)exitRejects.set(mark.reject_reason,
+                  (exitRejects.get(mark.reject_reason)||0)+1);
                 if (position.status === "CLOSED" && pumpdevSubscriptions.has(mint)) {
                   const anyStillOpen = [...inWindowPositions.values()].some(p => p.mint === mint && p.status === "OPEN");
                   if (!anyStillOpen && !pendingTokenReleases.has(mint)) {
@@ -589,6 +536,9 @@ Deno.serve(async (req: Request) => {
       reserve_tape_count: reserveTapes.size,
       post_original_exit_tail_ms: POST_EXIT_TAIL_MS,
       reserve_tape_max_ticks: 192,
+      exit_engine_version:EXIT_V2_RULE_VERSION,
+      valid_exit_marks:exitValidMarks,
+      rejected_exit_ticks_by_reason:Object.fromEntries(exitRejects),
       note: "A PASS is a decision, not an entry: only quoted entries are actual SHADOW simulations.",
     };
 

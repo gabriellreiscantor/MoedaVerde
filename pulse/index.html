@@ -179,9 +179,9 @@
         <div>
           <span class="kicker">SHADOW ENTRY + EXIT</span>
           <h2>Trades simulados no nosso preço</h2>
-          <p>PASS de wallet B vira entrada shadow. O Exit Engine usa cotações simuladas a partir de reservas observadas e fecha pela regra experimental V1. Nenhuma ordem real é enviada.</p>
+          <p>PASS de wallet B vira entrada shadow. O Exit Engine V2 utiliza regras experimentais compartilhadas e somente reservas válidas observadas, sem inventar saídas quando faltam ticks. Nenhuma ordem real é enviada.</p>
         </div>
-        <button id="exitWindowBtn" class="scanner-btn" type="button">RODAR EXIT 30S</button>
+        <button id="exitWindowBtn" class="scanner-btn" type="button">RODAR EXIT V2 · 30S</button>
       </div>
       <article class="card" id="shadowCampaignCard" aria-label="Coleta supervisionada SHADOW e replay">
         <div class="card-head">
@@ -406,6 +406,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261010-stage2-close-v1"></script>
+<script type="module" src="./dashboard.js?v=20261010-exit-v2-v1"></script>
 </body>
 </html>

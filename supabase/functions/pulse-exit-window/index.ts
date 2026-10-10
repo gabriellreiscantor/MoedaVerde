@@ -1,4 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import {getQuoteReserveEvidence} from "./quote-diagnostics.mjs";
+import {EXIT_V2_RULES,EXIT_V2_RULE_VERSION,evaluateExitV2,applyExitV2} from "./exit-engine-v2.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -6,15 +8,7 @@ const cors = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const RULES = {
-  hardStopPct: -8,
-  takeProfitPct: 12,
-  trailingActivationPct: 6,
-  trailingGivebackPct: 3,
-  timeStopMs: 20000,
-  timeStopMinNetPct: 2,
-  maxOpenPositions: 3,
-};
+const RULES = EXIT_V2_RULES;
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -72,6 +66,7 @@ async function patchTrade(userId: string, id: string, patch: Record<string, unkn
   const q = new URLSearchParams({
     id: "eq." + id,
     user_id: "eq." + userId,
+    status: "eq.OPEN",
   });
 
   const res = await fetch(url + "/rest/v1/pulse_shadow_trades?" + q, {
@@ -87,75 +82,6 @@ async function patchTrade(userId: string, id: string, patch: Record<string, unkn
   if (!res.ok) throw new Error("PATCH_TRADE_HTTP_" + res.status);
 }
 
-function mark(position: Record<string, any>, raw: Record<string, unknown>, tsMs: number) {
-  const vSol = n(raw.vSolInBondingCurve);
-  const vTok = n(raw.vTokensInBondingCurve);
-  const entryTokens = n(position.entry_tokens);
-  const stake = n(position.shadow_stake_sol);
-  const feeRate = n(position.entry_protocol_fee_rate) ?? 0.0125;
-  if (vSol == null || vTok == null || entryTokens == null || stake == null) return null;
-  if (vSol <= 0 || vTok <= 0 || entryTokens <= 0 || stake <= 0) return null;
-
-  const tokenRaw = entryTokens * 1e6;
-  const k = vSol * vTok;
-  const nextVSol = k / (vTok + tokenRaw);
-  const grossOut = (vSol - nextVSol) / 1e9;
-  if (!Number.isFinite(grossOut) || grossOut <= 0) return null;
-
-  const exitFee = grossOut * feeRate;
-  const netOut = grossOut - exitFee;
-  const grossPnl = grossOut - stake;
-  const netPnl = netOut - stake;
-  const netPct = netPnl / stake * 100;
-
-  const prevMfe = n(position.max_favorable_excursion_pct);
-  const prevMae = n(position.max_adverse_excursion_pct);
-  const mfe = prevMfe == null ? netPct : Math.max(prevMfe, netPct);
-  const mae = prevMae == null ? netPct : Math.min(prevMae, netPct);
-
-  const entryMs = Date.parse(String(position.entry_ts));
-  const ageMs = Number.isFinite(entryMs) ? Math.max(0, tsMs - entryMs) : 0;
-
-  let reason: string | null = null;
-  if (netPct <= RULES.hardStopPct) reason = "HARD_STOP";
-  else if (netPct >= RULES.takeProfitPct) reason = "TAKE_PROFIT";
-  else if (mfe >= RULES.trailingActivationPct && netPct <= mfe - RULES.trailingGivebackPct) reason = "TRAILING";
-  else if (ageMs >= RULES.timeStopMs && netPct < RULES.timeStopMinNetPct) reason = "TIME_STOP";
-
-  const spot = (vSol / 1e9) / (vTok / 1e6);
-  const grossAvg = grossOut / entryTokens;
-  const impactPct = spot > 0 ? Math.max(0, (1 - grossAvg / spot) * 100) : null;
-
-  position.max_favorable_excursion_pct = mfe;
-  position.max_adverse_excursion_pct = mae;
-  position.last_mark_ts = new Date(tsMs).toISOString();
-  position.last_mark_net_pnl_pct = netPct;
-
-  if (reason) {
-    position.status = "CLOSED";
-    position.exit_reason = reason;
-    position.exit_gross_proceeds_sol = grossOut;
-    position.exit_protocol_fee_sol = exitFee;
-    position.exit_price_impact_pct = impactPct;
-    position.exit_simulated_price_sol = netOut / entryTokens;
-    position.exit_ts = new Date(tsMs).toISOString();
-    position.gross_pnl_sol = grossPnl;
-    position.net_pnl_sol = netPnl;
-    position.hold_ms = Math.round(ageMs);
-    position.exit_rule_version = "EXIT_V1_EXP";
-    position.metadata = position.metadata || {};
-    position.metadata.exit_reserve_snapshot_v1 = {
-      observed_ts: new Date(tsMs).toISOString(),
-      v_sol_raw: vSol,
-      v_tokens_raw: vTok,
-      token_decimals_assumed: 6,
-      source: "pumpdev_bonding_curve_trade_event",
-      execution_status: "SHADOW_OBSERVED_RESERVES"
-    };
-  }
-
-  return { netPct, mfe, mae, reason, grossOut, netOut };
-}
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -179,6 +105,8 @@ Deno.serve(async (req: Request) => {
     const touched = new Set<string>();
     const closed: Record<string, unknown>[] = [];
     let marks = 0;
+    let ignoredOwnEntryTicks=0;
+    const rejectedTicks:Record<string,number>={};
     let connected = false;
     let providerError: string | null = null;
 
@@ -207,17 +135,26 @@ Deno.serve(async (req: Request) => {
           const position = byMint.get(mint);
           if (!position || position.status !== "OPEN") return;
 
-          const result = mark(position, raw, tsMs);
-          if (!result) return;
+          const tickSignature=String(raw.signature||raw.txSignature||raw.tx||"");
+          if(tickSignature && tickSignature===String(position.signal_signature||"")){
+            ignoredOwnEntryTicks++;return;
+          }
+          const result=evaluateExitV2(position,raw,tsMs);
+          if(result.status!=="VALID_SHADOW_MARK"){
+            const key=result.reject_reason||"UNKNOWN";
+            rejectedTicks[key]=(rejectedTicks[key]||0)+1;
+            return;
+          }
+          applyExitV2(position,result);
           marks++;
           touched.add(String(position.id));
 
-          if (result.reason) {
+          if (result.exit_reason) {
             closed.push({
               mint,
-              reason: result.reason,
+              reason: result.exit_reason,
               net_pnl_sol: position.net_pnl_sol,
-              net_pnl_pct: result.netPct,
+              net_pnl_pct: result.net_pct,
               hold_ms: position.hold_ms,
             });
             byMint.delete(mint);
@@ -250,6 +187,7 @@ Deno.serve(async (req: Request) => {
           time_stop_min_net_pct: RULES.timeStopMinNetPct,
         },
         exit_cost_model: "protocol fee included; network/priority/tips excluded",
+        exit_v2_readiness:"SPARSE_OBSERVED_TICKS_ONLY",
       };
 
       const patch: Record<string, unknown> = {
@@ -282,13 +220,16 @@ Deno.serve(async (req: Request) => {
     return json({
       ok: connected && !providerError,
       mode: "shadow",
-      rules_version: "EXIT_V1_EXP",
+      rules_version: EXIT_V2_RULE_VERSION,
       duration_ms: durationMs,
       open_before: open.length,
       open_after: open.filter((x:any) => x.status === "OPEN").length,
       closed_count: closed.length,
       closed,
       marks,
+      rejected_ticks_by_reason:rejectedTicks,
+      own_entry_ticks_ignored:ignoredOwnEntryTicks,
+      observation_only:true,real_execution_enabled:false,
       provider: { connected, error: providerError },
     }, connected && !providerError ? 200 : 502);
   } catch (e) {
