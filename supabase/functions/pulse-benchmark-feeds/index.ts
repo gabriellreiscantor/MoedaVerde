@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
 import { PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { selectDiscoveryProbeCandidates } from "./discovery-probes.mjs";
-import { selectActivityAwareProbeWallets,ACTIVITY_LOOKBACK_MS,ACTIVITY_ROWS_LIMIT } from "./activity-probes.mjs";
+import { selectActivityAwareProbeWallets,ACTIVITY_LOOKBACK_MS,ACTIVITY_ROWS_PER_WALLET } from "./activity-probes.mjs";
 import { summarizeLatencyEvidence } from "./latency-evidence.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
 import { getQuoteReserveEvidence, classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
@@ -128,31 +128,44 @@ async function getProbeWallets(userId: string) {
       else discovery = selectDiscoveryProbeCandidates(rows, all, Date.now());
     }
   } catch { discoveryStatus = "UNAVAILABLE"; }
-  // Optional, read-only six-hour historical evidence. Unavailable or capped
-  // history must fall back to fair rotation; never fail the event hot path.
-  let activityStatus = "OK";
-  let activityRows: Record<string,unknown>[] = [];
+  // Query each eligible C individually. A busy wallet must never evict all
+  // other Cs from a shared 1000-row PostgREST result. B receives no priority.
+  // These are bounded recent samples, not a complete six-hour activity log.
+  let activityStatus="OK_BOUNDED_PER_WALLET";
+  let activityRows:Record<string,unknown>[]=[];
+  let activitySampleCappedWallets=0;
+  const observeCs=[...active,...discovery].filter(x=>x.category==="C");
   try {
     const since=new Date(Date.now()-ACTIVITY_LOOKBACK_MS).toISOString();
-    const q=new URLSearchParams({
-      select:"wallet,signature,side,received_ts",
-      user_id:`eq.${userId}`,
-      received_ts:`gte.${since}`,
-      order:"received_ts.desc",
-      limit:String(ACTIVITY_ROWS_LIMIT)
-    });
-    const r=await fetch(`${url}/rest/v1/pulse_events?${q}`,{headers});
-    if(!r.ok)activityStatus="UNAVAILABLE_HTTP_"+r.status;
-    else {
+    const results=await Promise.all(observeCs.map(async wallet=>{
+      const q=new URLSearchParams({
+        select:"wallet,signature,side,received_ts",
+        user_id:`eq.${userId}`,
+        wallet:`eq.${wallet.address}`,
+        received_ts:`gte.${since}`,
+        order:"received_ts.desc",
+        limit:String(ACTIVITY_ROWS_PER_WALLET)
+      });
+      const r=await fetch(`${url}/rest/v1/pulse_events?${q}`,{headers});
+      if(!r.ok)throw new Error("WALLET_ACTIVITY_HTTP_"+r.status);
       const rows=await r.json();
-      if(!Array.isArray(rows))activityStatus="INVALID_HISTORY_RESPONSE";
-      else if(rows.length>=ACTIVITY_ROWS_LIMIT)activityStatus="CAPPED_HISTORY_FALLBACK";
-      else activityRows=rows;
-    }
-  }catch{activityStatus="UNAVAILABLE";}
+      if(!Array.isArray(rows))throw new Error("WALLET_ACTIVITY_INVALID");
+      if(rows.some(x=>x.wallet!==wallet.address))throw new Error("WALLET_ACTIVITY_MISMATCH");
+      return rows;
+    }));
+    activitySampleCappedWallets=results.filter(x=>x.length>=ACTIVITY_ROWS_PER_WALLET).length;
+    activityRows=results.flat();
+  }catch{
+    activityStatus="PARTIAL_HISTORY_FAIR_ROTATION";
+    activityRows=[];
+    activitySampleCappedWallets=0;
+  }
   return { rows: [...active, ...discovery], discovery_status: discoveryStatus,
     discovery_candidates_eligible: discovery.length,
-    activity_status: activityStatus,activity_rows:activityRows };
+    activity_status:activityStatus,activity_rows:activityRows,
+    activity_sampled_wallets:activityStatus==="OK_BOUNDED_PER_WALLET"?observeCs.length:0,
+    activity_sample_capped_wallets:activitySampleCappedWallets,
+    activity_max_rows_per_wallet:ACTIVITY_ROWS_PER_WALLET };
 }
 
 async function persistEvents(userId: string, events: CapturedEvent[]) {
@@ -319,6 +332,9 @@ Deno.serve(async (req: Request) => {
       discovery_selected: probes.filter((p) => p.probe_source === "DISCOVERY_OBSERVE_ONLY").length,
       activity_lookup_status: probeLookup.activity_status,
       activity_event_rows: probeLookup.activity_rows.length,
+      activity_sampled_wallets:probeLookup.activity_sampled_wallets,
+      activity_sample_capped_wallets:probeLookup.activity_sample_capped_wallets,
+      activity_max_rows_per_wallet:probeLookup.activity_max_rows_per_wallet,
       activity_priority_mode:selection.activity_probe.mode,
       activity_eligible_C:selection.activity_probe.eligible_C_count,
       activity_priority_selected:selection.activity_probe.priority_selected,
