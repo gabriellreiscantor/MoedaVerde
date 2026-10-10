@@ -340,6 +340,21 @@
           * Local = PumpPortal Local + prioridade hipotética, além da taxa da curva Pump.fun já aplicada. É uma análise retrospectiva das reservas, não uma previsão de rentabilidade de banca pequena. O atraso alvo de 50 ms não representa confirmação on-chain em 50 ms, e o Exit Engine não é reexecutado.
         </p>
       </article>
+      <article class="card shadow-analysis" aria-label="Conferência de custos SHADOW">
+        <div class="card-head">
+          <div><span class="kicker">ETAPA 2 · AUDITORIA DE CUSTOS</span><h2>O que foi registrado, estimado e ainda falta?</h2></div>
+          <span class="scanner-note tip" data-tip="Custos registrados no modelo não significam transações on-chain.">SHADOW · CUSTOS PARCIAIS ⓘ</span>
+        </div>
+        <div class="shadow-analysis-kpis">
+          <div><span>Conferência</span><b id="costLedgerStatus">NÃO CONSULTADO</b></div>
+        </div>
+        <p class="shadow-analysis-note" id="costLedgerNote">Clique em ATUALIZAR ANÁLISE para conferir as taxas registradas e os custos hipotéticos.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Componente</th><th>Valor na amostra</th><th>Classificação</th></tr></thead>
+          <tbody id="costLedgerRows"><tr><td colspan="3" class="empty">Sem relatório consultado.</td></tr></tbody>
+        </table></div>
+        <p class="shadow-analysis-note" id="costLedgerFooter">A cobrança real de rede, rota e falhas não foi medida. Não há trade real.</p>
+      </article>
       <article class="card shadow-analysis" aria-label="Auditoria econômica das operações SHADOW">
         <div class="card-head">
           <div><span class="kicker">ETAPA 2 · COST & LATENCY AUDIT</span><h2>Resultado econômico por rota e atraso</h2></div>
@@ -391,6 +406,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261009-campaign-sync-v1"></script>
+<script type="module" src="./dashboard.js?v=20261010-stage2-close-v1"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@ import { auditStakeSizes } from "./stake-sensitivity.mjs";
 import { auditDelayedExits } from "./delayed-exit-replay.mjs";
 import { auditCapital } from "./bankroll-audit.mjs";
 import { auditPhaseTwoEvidence } from "./phase-two-evidence.mjs";
+import { auditCostLedger } from "./cost-ledger.mjs";
 
 // Read-only SHADOW research endpoint. Never submits orders or mutates trade rows.
 const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS"};
@@ -23,7 +24,7 @@ Deno.serve(async(req:Request)=>{
   if(!who.ok)return json({ok:false,error:"INVALID_USER_SESSION"},401);
   const user=await who.json();
   if(typeof user?.id!=="string")return json({ok:false,error:"INVALID_USER"},401);
-  const q=new URLSearchParams({select:"id,signal_signature,wallet,mint,status,shadow_stake_sol,entry_tokens,entry_protocol_fee_rate,entry_ts,exit_ts,exit_gross_proceeds_sol,exit_protocol_fee_sol,net_pnl_sol,cost_model_status,metadata",
+  const q=new URLSearchParams({select:"id,signal_signature,wallet,mint,status,shadow_stake_sol,entry_tokens,entry_protocol_fee_rate,entry_protocol_fee_sol,entry_ts,exit_ts,exit_gross_proceeds_sol,exit_protocol_fee_sol,net_pnl_sol,cost_model_status,metadata",
     user_id:"eq."+user.id,order:"created_at.desc",limit:"100"});
   const discoveryQuery=new URLSearchParams({
     select:"address,scan_count,distinct_mints,buy_count_total,buy_sol_total,max_buy_sol,qualification",
@@ -43,6 +44,7 @@ Deno.serve(async(req:Request)=>{
   const analyzed=rows.map(analyze);
   const walletAudit=auditShadowWallets(rows,analyzed,catalogAvailable?candidateRows:[]);
   const economicAudit=auditShadowEconomics(rows,analyzed);
+  const costLedger=auditCostLedger(rows);
   const stakeAudit=auditStakeSizes(rows,analyzed);
   const delayedExitAudit=auditDelayedExits(rows);
   const capitalAudit=auditCapital(rows,analyzed);
@@ -53,6 +55,7 @@ Deno.serve(async(req:Request)=>{
     wallets:[...grouped.values()],trades:analyzed,
     wallet_audit:walletAudit,
     economic_audit:economicAudit,
+    cost_ledger:costLedger,
     stake_sensitivity:stakeAudit,
     delayed_exit_replay:delayedExitAudit,
     capital_audit:capitalAudit,

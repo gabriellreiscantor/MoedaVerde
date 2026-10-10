@@ -2,7 +2,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
 import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
-import { classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
+import { getQuoteReserveEvidence, classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
+import { modelShadowCurveEntry } from "./quote-builder.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -176,52 +177,7 @@ async function getOpenShadowMints(userId: string) {
 }
 
 function buildShadowEntry(event: CapturedEvent, stakeMultiplier: number) {
-  const vSolRaw = numberOrNull(event.raw.vSolInBondingCurve);
-  const vTokensRaw = numberOrNull(event.raw.vTokensInBondingCurve);
-  if (classifyPumpdevQuote(event) !== "VALID_RESERVES" || vSolRaw == null || vTokensRaw == null || vSolRaw <= 0 || vTokensRaw <= 0) return null;
-
-  const feeRate = 0.0125;
-  const stakeSol = Math.max(0.01, 0.1 * (Number.isFinite(stakeMultiplier) ? stakeMultiplier : 1));
-  const effectiveLamports = stakeSol * 1e9 * (1 - feeRate);
-  const k = vSolRaw * vTokensRaw;
-  const tokensOutRaw = vTokensRaw - k / (vSolRaw + effectiveLamports);
-  if (!Number.isFinite(tokensOutRaw) || tokensOutRaw <= 0) return null;
-
-  const entryTokens = tokensOutRaw / 1e6;
-  const spotPrice = (vSolRaw / 1e9) / (vTokensRaw / 1e6);
-  const simulatedPrice = stakeSol / entryTokens;
-  const impactPct = (simulatedPrice / spotPrice - 1) * 100;
-
-  return {
-    signal_signature: event.signature,
-    wallet: event.wallet,
-    mint: event.mint,
-    status: "OPEN",
-    quote_provider: event.provider,
-    quote_method: "pump_curve_reserves_v1",
-    shadow_stake_sol: stakeSol,
-    entry_event_received_ts: new Date(event.receivedTsMs).toISOString(),
-    entry_ts: new Date(event.receivedTsMs).toISOString(),
-    entry_delay_ms: 0,
-    entry_tokens: entryTokens,
-    entry_spot_price_sol: spotPrice,
-    entry_simulated_price_sol: simulatedPrice,
-    entry_protocol_fee_rate: feeRate,
-    entry_protocol_fee_sol: stakeSol * feeRate,
-    entry_price_impact_pct: impactPct,
-    entry_vsol_raw: vSolRaw,
-    entry_vtokens_raw: vTokensRaw,
-    cost_model_status: "PARTIAL",
-    metadata: {
-      shadow_only: true,
-      base_shadow_stake_sol: 0.1,
-      stake_multiplier: stakeMultiplier,
-      token_decimals_assumed: 6,
-      quote_state: "post_observed_big_player_trade",
-      protocol_fee_source: "pump.fun/docs/fees",
-      network_priority_fees_included: false
-    }
-  };
+  return modelShadowCurveEntry(event,stakeMultiplier);
 }
 
 
@@ -233,8 +189,9 @@ const IN_WINDOW_EXIT_RULES = {
 };
 function markShadowInWindow(position: Record<string, any>, raw: Record<string, unknown>, tsMs: number) {
   if (position.status !== "OPEN") return false;
-  const vSol = numberOrNull(raw.vSolInBondingCurve);
-  const vTokens = numberOrNull(raw.vTokensInBondingCurve);
+  const evidence=getQuoteReserveEvidence({provider:"pumpdev",raw});
+  if(evidence.status!=="VALID_RESERVES")return false;
+  const vSol=evidence.vSolRaw, vTokens=evidence.vTokensRaw;
   const entryTokens = numberOrNull(position.entry_tokens);
   const stake = numberOrNull(position.shadow_stake_sol);
   const feeRate = numberOrNull(position.entry_protocol_fee_rate);
@@ -377,9 +334,9 @@ Deno.serve(async (req: Request) => {
     const MAX_RESERVE_SUBSCRIPTIONS = Math.max(0, ANONYMOUS_FEED_SLOTS - wallets.length);
     let pumpdevSocket: WebSocket | null = null;
     const recordReserve = (signature: string, event: CapturedEvent, raw: Record<string, unknown>) => {
-      const sol = numberOrNull(raw.vSolInBondingCurve);
-      const tokens = numberOrNull(raw.vTokensInBondingCurve);
-      if (sol == null || tokens == null || sol <= 0 || tokens <= 0) return;
+      const evidence=getQuoteReserveEvidence({provider:"pumpdev",raw});
+      if(evidence.status!=="VALID_RESERVES")return;
+      const sol=evidence.vSolRaw,tokens=evidence.vTokensRaw;
       const now=Date.now();
       const delay = Math.max(0, now - event.receivedTsMs);
       const observed_ts = new Date(now).toISOString();
@@ -621,6 +578,8 @@ Deno.serve(async (req: Request) => {
       quoted_entries: shadowEntries.length,
       missing_quote: unquotedPasses,
       missing_quote_reasons: failedReasonCounts,
+      verified_wsol_alias_entries:shadowEntries.filter(row=>
+        (row.metadata as Record<string,unknown>)?.reserve_evidence_source==="VQUOTE_WSOL_VERIFIED").length,
       rejected_entry_no_valid_reserves: invalidEntryQuotes.size,
       missing_token_stream_count: tokenStreamSkippedMints.size,
       missing_token_stream_mints: [...tokenStreamSkippedMints].slice(0,10),

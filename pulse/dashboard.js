@@ -166,6 +166,9 @@ function renderBenchmark(){
         Number(q.max_wallet_streams||0)+" wallets + "+Number(q.max_token_streams||0)+
         " streams de preço (limite "+Number(q.max_anonymous_subscriptions)+").";
     }
+    if(Number(q.verified_wsol_alias_entries||0)>0)
+      el("benchSummary").textContent+=" "+
+        Number(q.verified_wsol_alias_entries)+" cotação(ões) verificadas por reserva WSOL alternativa.";
     if(Number(q.missing_token_stream_count||0)>0)
       el("benchSummary").textContent+=" ATENÇÃO: "+Number(q.missing_token_stream_count)+
         " token(s) sem stream de preço; saída/latência SHADOW possivelmente incompletas.";
@@ -174,7 +177,11 @@ function renderBenchmark(){
         " PASS sem reservas válidas para construir entrada.";
     var reasons=q.missing_quote_reasons;
     if(reasons){
-      var names={MISSING_VSOL:"reserva SOL ausente",MISSING_VTOKENS:"reserva tokens ausente",
+      var names={UNSUPPORTED_QUOTE_MINT:"cotação em token diferente de SOL",
+        UNSUPPORTED_QUOTE_DECIMALS:"decimais da cotação incompatíveis",
+        UNSUPPORTED_POOL_MODEL:"pool swap exige modelo de preço próprio",
+        INCONSISTENT_WSOL_RESERVES:"reservas SOL/WSOL divergentes",
+        MISSING_VSOL:"reserva SOL ausente",MISSING_VTOKENS:"reserva tokens ausente",
         NONFINITE_VSOL:"reserva SOL inválida",NONFINITE_VTOKENS:"reserva tokens inválida",
         NONPOSITIVE_VSOL:"reserva SOL não positiva",NONPOSITIVE_VTOKENS:"reserva tokens não positiva",
         PUMPDEV_NOT_OBSERVED:"evento PumpDev não visto",CURVE_MODEL_REJECTED:"modelo recusou cotação"};
@@ -429,6 +436,43 @@ function renderStakeSensitivity(){
     "Não demonstra viabilidade de uma banca pequena nem reduz risco de perda total.";
 }
 
+function renderCostLedger(){
+  var r=state.shadowReport?.cost_ledger,elStatus=el("costLedgerStatus"),
+    note=el("costLedgerNote"),body=el("costLedgerRows"),
+    footer=el("costLedgerFooter");
+  if(!elStatus||!note||!body||!footer)return;
+  if(state.shadowReportError||r?.status!=="PARTIAL_SHADOW_COST_LEDGER"){
+    elStatus.textContent=state.shadowReportError?"ERRO":"NÃO CONSULTADO";
+    note.textContent=state.shadowReportError?"Relatório autenticado indisponível.":"Atualize a análise para separar as taxas da curva registradas dos custos hipotéticos.";
+    body.innerHTML="<tr><td colspan='3' class='empty'>Sem auditoria de custos.</td></tr>";
+    footer.textContent="Não há comprovante de custos reais on-chain. SHADOW ONLY.";
+    return;
+  }
+  elStatus.textContent="PARCIAL · "+Number(r.reconciled_curve_trades||0)+"/"+
+    Number(r.closed_count||0)+" CONFERIDOS";
+  var c=r.recorded_model||{},h=r.hypothetical_route||{};
+  note.textContent="Reconciliação de campos da curva: "+
+    Number(r.reconciled_curve_trades||0)+" válidos; "+
+    Number(r.missing_component_trades||0)+" sem campos; "+
+    Number(r.reconciliation_failed_trades||0)+" divergentes. "+
+    "O resultado da curva foi registrado no SHADOW, não pago em blockchain.";
+  var fmt=function(v){return v==null?"—":fmtSol(v,6);};
+  var rows=[
+    ["Taxa compra + venda curva (já incluídas)",fmt(c.curve_fee_total_sol),"Modelo registrado, NÃO execução"],
+    ["P/L original na amostra reconciliada",fmt(c.original_partial_pnl_sol),"Modelo parcial, curva e impacto incluídos"],
+    ["Taxa extra de provedor Local*",fmt(h.extra_provider_fee_sol),"Hipótese, NÃO medida"],
+    ["Rede base + prioridade*",fmt(h.extra_network_priority_sol),"Hipótese, NÃO medida"],
+    ["P/L após extras hipotéticos*",fmt(h.after_extra_cost_pnl_sol),"Cenário, NÃO preenchimento de ordem"],
+    ["Slippage on-chain, falhas, rent, Jito e dados","DESCONHECIDO","Faltam observações reais"]
+  ];
+  body.innerHTML=rows.map(function(x){return "<tr><td>"+esc(x[0])+
+    "</td><td>"+esc(x[1])+"</td><td>"+esc(x[2])+"</td></tr>";}).join("");
+  footer.textContent="* Cenário apenas de pesquisa: provedor 0,5% compra/venda; "+
+    "rede base 0,000005 SOL por lado e prioridade suposta 0,00005 SOL por lado. "+
+    "Não descontar taxas da curva novamente: elas já estão no P/L inicial. "+
+    "Sem execução real e sem custos completos.";
+}
+
 function renderEconomicAudit(){
   var r=state.shadowReport?.economic_audit||null;
   var failed=!!state.shadowReportError;
@@ -476,6 +520,7 @@ function renderEconomicAudit(){
 function renderShadowLatency(){
   renderPhaseTwoEvidence();
   renderEconomicAudit();
+  renderCostLedger();
   renderStakeSensitivity();
   renderDelayedExitReplay();
   renderCapitalAudit();
