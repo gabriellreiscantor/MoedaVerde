@@ -9,7 +9,9 @@ test("SHADOW batch has real controls and visible 30-trade evidence counters",()=
     "campaignOpen","campaignWindows","campaignStatus","campaignDiagnostics"]) {
     assert.match(html,new RegExp('id="'+id+'"'));
   }
-  assert.match(html,/até 6 janelas de 30 segundos/);
+  const script=read("./dashboard.js"),policy=read("./shadow-campaign-policy.mjs");
+  assert.match(script,/até 6 janelas de 30 segundos/);
+  assert.match(policy,/SHADOW_CAMPAIGN_MAX_WINDOWS\s*=\s*6/);
 });
 
 test("each run follows existing real authenticated benchmark and exit endpoints",()=>{
