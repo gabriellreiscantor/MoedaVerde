@@ -17,7 +17,9 @@ test("scanner streams rotating launches and tracks actual subscribe requests",()
 
 test("wallet benchmark queries full active B-C registry before five-slot selection",()=>{
   const s=read("../supabase/functions/pulse-benchmark-feeds/index.ts");
-  assert.match(s,/selectProbeWallets\(registry,/);
+  assert.match(s,/selectActivityAwareProbeWallets\(/);
+  assert.match(s,/activity_lookup_status:/);
+  assert.match(s,/activity_priority_selected:/);
   assert.match(s,/probe_coverage: discoveryProbeCoverage/);
   assert.match(s,/selectDiscoveryProbeCandidates\(rows, all, Date\.now\(\)\)/);
   assert.match(s,/probe_source: sourceByWallet\.get\(event\.wallet\)/);
