@@ -11,18 +11,18 @@ const wallets=[
 
 test("manual SHADOW benchmark holds at most five anonymous provider subscriptions",()=>{
   for(let tick=0;tick<20;tick++){
-    const selected=selectProbeWallets(wallets,tick,3).selected;
+    const selected=selectProbeWallets(wallets,tick,2).selected;
     const tokenSlots=5-selected.length;
-    assert.ok(selected.length<=3);
-    assert.ok(tokenSlots>=2);
+    assert.ok(selected.length<=2);
+    assert.ok(tokenSlots>=3);
     assert.ok(selected.length+tokenSlots<=5);
     assert.ok(selected.every(x=>x.category==="B"||x.category==="C"));
   }
 });
 
-test("production benchmark applies same constrained three-wallet budget",()=>{
+test("production benchmark applies same constrained two-wallet replay-priority budget",()=>{
   assert.match(source,/const ANONYMOUS_FEED_SLOTS = 5/);
-  assert.match(source,/const WALLET_PROBE_SLOTS = 3/);
+  assert.match(source,/const WALLET_PROBE_SLOTS = 2/);
   assert.match(source,/selectProbeWallets\(registry, Math\.floor\(Date\.now\(\) \/ PROBE_WINDOW_MS\), WALLET_PROBE_SLOTS\)/);
   assert.match(source,/MAX_RESERVE_SUBSCRIPTIONS = Math\.max\(0, ANONYMOUS_FEED_SLOTS - wallets\.length\)/);
   assert.match(source,/pumpdevSubscriptions\.size >= MAX_RESERVE_SUBSCRIPTIONS/);
@@ -45,6 +45,7 @@ test("free token stream is unsubscribed before capacity is released",()=>{
 });
 
 test("invalid shadow entry quotes do not burn scarce token stream slots",()=>{
-  assert.match(source,/if \(!entry\) \{ invalidEntryQuotes\.add\(event\.signature\); return; \}/);
+  assert.match(source,/if \(!entry\) \{/);
+  assert.match(source,/invalidQuoteReasons\.set\(event\.signature/);
   assert.match(source,/if \(pumpdevSubscriptions\.has\(event\.mint\)\) return/);
 });

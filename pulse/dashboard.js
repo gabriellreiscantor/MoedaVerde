@@ -172,6 +172,17 @@ function renderBenchmark(){
     if(Number(q.rejected_entry_no_valid_reserves||0)>0)
       el("benchSummary").textContent+=" "+Number(q.rejected_entry_no_valid_reserves)+
         " PASS sem reservas válidas para construir entrada.";
+    var reasons=q.missing_quote_reasons;
+    if(reasons){
+      var names={MISSING_VSOL:"reserva SOL ausente",MISSING_VTOKENS:"reserva tokens ausente",
+        NONFINITE_VSOL:"reserva SOL inválida",NONFINITE_VTOKENS:"reserva tokens inválida",
+        NONPOSITIVE_VSOL:"reserva SOL não positiva",NONPOSITIVE_VTOKENS:"reserva tokens não positiva",
+        PUMPDEV_NOT_OBSERVED:"evento PumpDev não visto",CURVE_MODEL_REJECTED:"modelo recusou cotação"};
+      var details=Object.keys(names).filter(function(k){return Number(reasons[k]||0)>0;})
+        .map(function(k){return names[k]+": "+Number(reasons[k]);});
+      if(details.length)el("benchSummary").textContent+=" Motivos do PASS sem cotação: "+details.join("; ")+
+        ". Nenhuma compra sintética foi criada.";
+    }
   }
 }
 

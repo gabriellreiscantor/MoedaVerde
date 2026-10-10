@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
 import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
+import { classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -177,7 +178,7 @@ async function getOpenShadowMints(userId: string) {
 function buildShadowEntry(event: CapturedEvent, stakeMultiplier: number) {
   const vSolRaw = numberOrNull(event.raw.vSolInBondingCurve);
   const vTokensRaw = numberOrNull(event.raw.vTokensInBondingCurve);
-  if (event.provider !== "pumpdev" || vSolRaw == null || vTokensRaw == null || vSolRaw <= 0 || vTokensRaw <= 0) return null;
+  if (classifyPumpdevQuote(event) !== "VALID_RESERVES" || vSolRaw == null || vTokensRaw == null || vSolRaw <= 0 || vTokensRaw <= 0) return null;
 
   const feeRate = 0.0125;
   const stakeSol = Math.max(0.01, 0.1 * (Number.isFinite(stakeMultiplier) ? stakeMultiplier : 1));
@@ -349,7 +350,9 @@ Deno.serve(async (req: Request) => {
     const registry = await getProbeWallets(userId);
     // Five anonymous subscription slots total; reserve stream capacity for exits.
     const ANONYMOUS_FEED_SLOTS = 5;
-    const WALLET_PROBE_SLOTS = 3;
+    // 1 B + rotating C where available: reserve >=3 anonymous slots for price tapes.
+    // Do not promote C to trade eligibility; speed/inclusion advantage unproven.
+    const WALLET_PROBE_SLOTS = 2;
     const selection = selectProbeWallets(registry, Math.floor(Date.now() / PROBE_WINDOW_MS), WALLET_PROBE_SLOTS);
     const probes = selection.selected;
     if (!probes.length) return json({ ok: false, error: "NO_ACTIVE_PULSE_WALLET" }, 409);
@@ -370,6 +373,7 @@ Deno.serve(async (req: Request) => {
     const pumpdevSubscriptions = new Set<string>();
     const tokenStreamSkippedMints = new Set<string>();
     const invalidEntryQuotes = new Set<string>();
+    const invalidQuoteReasons = new Map<string,string>();
     const MAX_RESERVE_SUBSCRIPTIONS = Math.max(0, ANONYMOUS_FEED_SLOTS - wallets.length);
     let pumpdevSocket: WebSocket | null = null;
     const recordReserve = (signature: string, event: CapturedEvent, raw: Record<string, unknown>) => {
@@ -394,7 +398,13 @@ Deno.serve(async (req: Request) => {
       shadowEntryEventBySignature.set(event.signature, event);
       recordReserve(event.signature, event, event.raw);
       const entry = buildShadowEntry(event, stakeByWallet.get(event.wallet) || 1);
-      if (!entry) { invalidEntryQuotes.add(event.signature); return; }
+      if (!entry) {
+        invalidEntryQuotes.add(event.signature);
+        const evidence=classifyPumpdevQuote(event);
+        invalidQuoteReasons.set(event.signature,
+          evidence==="VALID_RESERVES"?"CURVE_MODEL_REJECTED":evidence);
+        return;
+      }
       entry.metadata.in_window_exit_monitoring = true;
       inWindowPositions.set(event.signature, entry);
       const pending=pendingTokenReleases.get(event.mint);
@@ -600,10 +610,17 @@ Deno.serve(async (req: Request) => {
     await persistShadowEntries(userId, shadowEntries);
     const passSignals = [...signalBySignature.values()].filter(row => row.decision === "PASS").length;
     const unquotedPasses = Math.max(0, passSignals - shadowEntries.length);
+    const failedReasonCounts = missingQuoteReasonCounts(
+      [...signalBySignature.values()].filter(row => row.decision === "PASS"),
+      new Set(shadowEntries.map(row=>String(row.signal_signature||""))),
+      invalidQuoteReasons,
+      new Set(shadowEntryEventBySignature.keys())
+    );
     const shadowQuoteQuality = {
       pass_signals: passSignals,
       quoted_entries: shadowEntries.length,
       missing_quote: unquotedPasses,
+      missing_quote_reasons: failedReasonCounts,
       rejected_entry_no_valid_reserves: invalidEntryQuotes.size,
       missing_token_stream_count: tokenStreamSkippedMints.size,
       missing_token_stream_mints: [...tokenStreamSkippedMints].slice(0,10),
@@ -657,7 +674,8 @@ Deno.serve(async (req: Request) => {
       avg_pumpdev_minus_pumpportal_ms: avgDelta == null ? null : Number(avgDelta.toFixed(3)),
       winner,
       provider_status: { ...status, monitored_wallets: wallets, shadow_quote_quality: shadowQuoteQuality,
-        probe_coverage: selection.counts, probe_rotation_policy: selection.rotation_policy },
+        probe_coverage: selection.counts, probe_rotation_policy: selection.rotation_policy,
+        coverage_policy_note:"B_PRIORITY_WITH_ONE_ROTATING_C_AND_MORE_TOKEN_STREAM_CAPACITY" },
     });
 
     return json({
