@@ -24,7 +24,7 @@ export function evaluateExitV2(position,raw,receivedTsMs){
  if(evidence.status!=="VALID_RESERVES")return reject(evidence.status);
  const entryTokens=number(position.entry_tokens),stake=number(position.shadow_stake_sol),
  fee=number(position.entry_protocol_fee_rate),vSol=evidence.vSolRaw,vTokens=evidence.vTokensRaw;
- if(!(entryTokens>0&&stake>0&&fee>=0&&fee<1))return reject("INVALID_ENTRY_OR_FEE");
+ if(!(entryTokens>0&&stake>0&&fee!==null&&fee>=0&&fee<1))return reject("INVALID_ENTRY_OR_FEE");
  const rawTokens=entryTokens*1e6; // Explicit 6-decimal assumption, not verified on-chain.
  if(!Number.isFinite(rawTokens)||rawTokens<=0)return reject("INVALID_TOKEN_DECIMALS");
  const grossOut=(vSol*rawTokens/(vTokens+rawTokens))/1e9;

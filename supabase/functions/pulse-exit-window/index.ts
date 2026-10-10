@@ -43,7 +43,7 @@ async function getOpenTrades(userId: string) {
   if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
 
   const q = new URLSearchParams({
-    select: "id,signal_signature,wallet,mint,status,shadow_stake_sol,entry_ts,entry_tokens,entry_protocol_fee_rate,max_favorable_excursion_pct,max_adverse_excursion_pct,metadata",
+    select: "id,signal_signature,wallet,mint,status,shadow_stake_sol,entry_ts,entry_tokens,entry_protocol_fee_rate,max_favorable_excursion_pct,max_adverse_excursion_pct,last_mark_ts,metadata",
     user_id: "eq." + userId,
     status: "eq.OPEN",
     order: "created_at.asc",
