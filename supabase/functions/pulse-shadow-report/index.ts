@@ -60,6 +60,8 @@ Deno.serve(async(req:Request)=>{
   const fetched=await Promise.all(samples.map(x=>x.ok?x.json():[]));
   const available={wallets:samples[0].ok,events:samples[1].ok,
     windows:samples[2].ok,scans:samples[3].ok,candidates:catalogAvailable};
+  // A capped events response cannot prove the absence of a wallet BUY.
+  if(Array.isArray(fetched[1])&&fetched[1].length>=1000)available.events=false;
   const walletSamples=auditWalletSamples({
     wallets:Array.isArray(fetched[0])?fetched[0]:[],
     events:Array.isArray(fetched[1])?fetched[1]:[],

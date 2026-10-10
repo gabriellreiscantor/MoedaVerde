@@ -5,7 +5,8 @@ export function auditWalletSamples({wallets,events,windows,candidates,scans,now,
  if(["wallets","events","windows","candidates","scans"].some(k=>available[k]===false))
    return {status:"DATA_UNAVAILABLE"};
  const ref=date(now);if(ref===null)throw new RangeError("invalid now");
- const latest=windows.filter(x=>date(x?.created_at)!==null).sort((a,b)=>date(b.created_at)-date(a.created_at)).slice(0,6);
+ const latest=windows.filter(x=>date(x?.created_at)!==null&&date(x.created_at)<=ref&&ref-date(x.created_at)<36*3600000)
+   .sort((a,b)=>date(b.created_at)-date(a.created_at)).slice(0,6);
  const result=wallets.filter(w=>w?.enabled&&["B","C"].includes(w?.category)).map(w=>{
    const selected=latest.filter(x=>x?.provider_status?.monitored_wallets?.includes?.(w.address));
    const windowEvents=events.filter(e=>e.wallet===w.address&&selected.some(win=>{

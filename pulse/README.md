@@ -338,3 +338,7 @@ O Exit manual agora utiliza compare-and-set: toda atualização é condicionada 
 A ausência de BUY da única B nas seis janelas SHADOW de 10/10/2026 não prova inatividade na blockchain. O novo `wallet_samples` do relatório autenticado audita exatamente as seis últimas janelas, respectivas wallets selecionadas, BUY/SELL observados e a idade do scanner. Sem acesso a uma fonte devolve `DATA_UNAVAILABLE`, não zero. C permanece `OBSERVE_ONLY`, não gera PASS; candidatas recentes com scans/mints suficientes continuam só `REVIEW_ONLY`. O botão no registry vai para a seção de scanner sem iniciar coleta, preservando supervisão. A amostra não equivale a monitoramento 24/7.
 
 O scanner só soma volume de BUY quando `quoteMint` prova WSOL, `quoteTokenDecimals=9` quando informados e a quantia é finita e positiva. Transações denominadas em outro token não viram `buy_sol_total` fictício; contagem `unverified_sol_buy_quotes` no scan. Inscrição anterior **apenas no registry C** permanece inalterada. Não alterar categorias B, thresholds de exit ou ordens reais sem validação independente.
+
+### Integridade do escopo temporal no diagnóstico das wallets
+
+Janelas antigas fora da consulta dos eventos (36 horas) não são avaliadas como "sem BUY"; a auditoria as exclui e informa ausência de janelas recentes. Se o limite de 1.000 eventos da consulta for alcançado, a evidência se torna `DATA_UNAVAILABLE` para não classificar incorretamente uma wallet como sem BUY. Isso é um guard de amostragem, não descoberta contínua.

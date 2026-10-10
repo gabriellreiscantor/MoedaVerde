@@ -25,6 +25,11 @@ test("no samples do not assert chain inactivity",()=>{
  assert.equal(r.wallets[0].label,"NOT_SAMPLED");
 });
 test("data errors not converted to zero",()=>assert.equal(auditWalletSamples({...base,available:{events:false}}).status,"DATA_UNAVAILABLE"));
+test("ancient windows outside 36h event history cannot imply inactive wallets",()=>{
+ const r=auditWalletSamples({...base,windows:[{created_at:"2026-10-07T08:15:13Z",duration_ms:30000,provider_status:{monitored_wallets:["B"]}}]});
+ assert.equal(r.windows,0);assert.equal(r.wallets.find(x=>x.address==="B").label,"NOT_SAMPLED");
+});
+
 test("fresh repeated candidate only manual review",()=>{
  const r=auditWalletSamples({...base,candidates:[{address:"X",scan_count:3,distinct_mints:2,last_seen_at:"2026-10-10T08:10:00Z"}]});
  assert.equal(r.suggestions[0].evidence_status,"REVIEW_ONLY");
