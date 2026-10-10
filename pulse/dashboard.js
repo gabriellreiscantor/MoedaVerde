@@ -228,8 +228,24 @@ function renderScanner(){
     var r=state.candidateRollup.get(c.address)||{};
     var q=String(r.qualification||"ONE_SCAN_ONLY");
     var qLabel=q==="READY_FOR_REGISTRY_C"?"PRONTA P/ REGISTRY C":q==="REPEAT_CANDIDATE"?"REPETIU":"1 SCAN SÓ";
-    var qNote=q==="READY_FOR_REGISTRY_C"?"Passou o gate acumulado de recorrência: pelo menos 3 scans, 2 tokens diferentes e 3 SOL observados. Ainda entra apenas em observação C.":q==="REPEAT_CANDIDATE"?"Apareceu em mais de um scan. Ainda precisa cumprir recorrência em tokens diferentes antes de entrar no registry.":"Apareceu somente em uma janela. Ainda não é evidência suficiente para chamar de big player.";
-    return "<tr><td><b>#"+(i+1)+"</b></td><td class='mono' title='"+esc(c.address)+"'>"+esc(short(c.address,7))+"</td><td>"+Number(c.buy_sol_total||0).toFixed(3)+" SOL</td><td>"+Number(c.max_buy_sol||0).toFixed(3)+" SOL</td><td>"+Number(c.buy_count||0)+"</td><td>"+Number(c.unique_mints||0)+"</td><td><span class='"+(strong?"decision-pass":"muted")+" tip' data-tip='Força somente desta amostra. Não é categoria A/B/C do registry.'>"+(strong?"FORTE":"OBSERVAR")+" · "+Number(c.activity_score||0).toFixed(1)+"</span></td><td><span class='tip qualification' data-tip='"+esc(qNote)+"'>"+esc(qLabel)+" · "+Number(r.scan_count||1)+"/3 scans</span></td></tr>";
+    // Mirror the existing Registry C gate for DISPLAY ONLY. Never approve/promo wallets here.
+    var known=function(v){return v!==null&&v!==undefined&&v!==""&&Number.isFinite(Number(v))&&Number(v)>=0;};
+    var scans=known(r.scan_count)?Number(r.scan_count):null;
+    var mints=known(r.distinct_mints)?Number(r.distinct_mints):null;
+    var buySol=known(r.buy_sol_total)?Number(r.buy_sol_total):null;
+    var missing=[];
+    if(scans===null)missing.push("scans sem dados");else if(scans<3)missing.push((3-scans)+" scan(s)");
+    if(mints===null)missing.push("tokens distintos sem dados");else if(mints<2)missing.push((2-mints)+" token(s) distinto(s)");
+    if(buySol===null)missing.push("volume em SOL sem dados");
+    else if(buySol<3)missing.push((3-buySol).toFixed(6).replace(/0+$/,"").replace(/\\.$/,"")+" SOL em compras observadas");
+    var qNote=q==="READY_FOR_REGISTRY_C"?
+      "Cumpriu o gate acumulado para entrada apenas na categoria C (observação). NÃO significa lucratividade ou aprovação B.":
+      "Gate de entrada automática apenas na categoria C: 3 scans, 2 tokens distintos e 3 SOL observados. "+
+      (missing.length?"Ainda falta: "+missing.join("; ")+". ":"Dados suficientes para rever o estado do gate no banco. ")+
+      "Não autoriza categoria B nem operações reais.";
+    var progressScans=scans===null?"—":String(scans);
+    var progressSol=buySol===null?"—":buySol.toFixed(3);
+    return "<tr><td><b>#"+(i+1)+"</b></td><td class='mono' title='"+esc(c.address)+"'>"+esc(short(c.address,7))+"</td><td>"+Number(c.buy_sol_total||0).toFixed(3)+" SOL</td><td>"+Number(c.max_buy_sol||0).toFixed(3)+" SOL</td><td>"+Number(c.buy_count||0)+"</td><td>"+Number(c.unique_mints||0)+"</td><td><span class='"+(strong?"decision-pass":"muted")+" tip' data-tip='Força somente desta amostra. Não é categoria A/B/C do registry.'>"+(strong?"FORTE":"OBSERVAR")+" · "+Number(c.activity_score||0).toFixed(1)+"</span></td><td><span class='tip qualification' data-tip='"+esc(qNote)+"'>"+esc(qLabel)+" · "+esc(progressScans)+"/3 scans · "+esc(progressSol)+"/3 SOL</span></td></tr>";
   }).join("");
   el("candidateRows").innerHTML=html||"<tr><td colspan='8' class='empty'>O scan terminou, mas nenhuma wallet passou do filtro mínimo de 0,10 SOL nesta amostra.</td></tr>";
 }
