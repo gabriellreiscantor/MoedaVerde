@@ -207,7 +207,7 @@
         <p class="shadow-analysis-note" id="campaignDiagnostics">PASS, entradas com cotação e streams ausentes aparecerão aqui após a coleta. A meta de 30 é um marco de pesquisa, não uma prova de lucro.</p>
       </article>
       <div class="exit-rules">
-        <span class="tip" data-tip="Regra experimental V1 em shadow. Será validada e ajustada com amostra real antes de qualquer execução assistida."><b>EXIT V1 · EXPERIMENTAL</b> ⓘ</span>
+        <span class="tip" data-tip="Regra experimental V1 em shadow. Será validada e ajustada com amostra real antes de qualquer execução assistida."><b>EXIT V2 · EXPERIMENTAL</b> ⓘ</span>
         <span>TP +12%</span>
         <span>TRAIL ativa +6% / recuo 3%</span>
         <span>STOP −8%</span>
@@ -267,6 +267,24 @@
           </table>
         </div>
         <p class="shadow-analysis-note">* Cenário SHADOW reprecificado nas reservas da saída original. A regra de saída não é reexecutada. Não é negociação real, não inclui todos os custos e não valida lucratividade futura.</p>
+      </article>
+      <article class="card shadow-analysis" id="stageThreeAuditCard" aria-label="Auditoria técnica das saídas V2">
+        <div class="card-head">
+          <div><span class="kicker">ETAPA 3 · EXIT ENGINE V2</span><h2>As saídas V2 foram realmente observadas?</h2></div>
+          <span class="scanner-note tip" data-tip="Fechamentos modelados sobre ticks do feed. Não são ordens ou confirmações on-chain.">AUDITORIA SHADOW ⓘ</span>
+        </div>
+        <div class="shadow-analysis-kpis">
+          <div><span>Estado do V2</span><b id="exitV2AuditStatus">NÃO CONSULTADO</b></div>
+          <div><span>Saídas V1 históricas</span><b id="exitV1HistoryCount">—</b></div>
+          <div><span>Saídas V2</span><b id="exitV2ClosedCount">—</b></div>
+          <div><span>Saídas V2 com reservas</span><b id="exitV2EvidenceCount">—</b></div>
+        </div>
+        <p id="exitV2AuditNote" class="shadow-analysis-note">Clique em ATUALIZAR ANÁLISE para conferir se já existem fechamentos do novo motor.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Verificação</th><th>Observado</th><th>Interpretação</th></tr></thead>
+          <tbody id="exitV2AuditRows"><tr><td colspan="3" class="empty">Sem análise carregada.</td></tr></tbody>
+        </table></div>
+        <p id="exitV2AuditFooter" class="shadow-analysis-note">Sem execução real. Ausência de ticks não prova que um stop foi atingido ou executado.</p>
       </article>
       <article class="card shadow-analysis" id="phaseTwoEvidenceCard" aria-label="Auditoria de prontidão da etapa 2 Pulse">
         <div class="card-head">
@@ -406,6 +424,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261010-exit-v2-v1"></script>
+<script type="module" src="./dashboard.js?v=20261010-exit-v2-audit-v2"></script>
 </body>
 </html>

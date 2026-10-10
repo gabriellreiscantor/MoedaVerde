@@ -294,6 +294,49 @@ function renderWalletEvidence(){
 }
 
 // Report is cold-path and refreshes on demand, never every 3s.
+function renderExitV2Readiness(){
+  var r=state.shadowReport?.exit_v2_readiness,
+    status=el("exitV2AuditStatus"),v1=el("exitV1HistoryCount"),
+    v2=el("exitV2ClosedCount"),verified=el("exitV2EvidenceCount"),
+    note=el("exitV2AuditNote"),body=el("exitV2AuditRows"),
+    footer=el("exitV2AuditFooter");
+  if(!status||!v1||!v2||!verified||!note||!body||!footer)return;
+  if(state.shadowReportError||r?.status!=="EXIT_V2_OBSERVATION_AUDIT_SHADOW_ONLY"){
+    status.textContent=state.shadowReportError?"ERRO":"NÃO CONSULTADO";
+    v1.textContent=v2.textContent=verified.textContent="—";
+    note.textContent=state.shadowReportError?"Auditoria V2 indisponível.":"Atualize a análise autenticada para obter o estado do Exit Engine V2.";
+    body.innerHTML="<tr><td colspan='3' class='empty'>Sem evidências do V2.</td></tr>";
+    footer.textContent="Não usar ausência de dados como prova de operação segura.";
+    return;
+  }
+  v1.textContent=Number(r.closed_v1||0);
+  v2.textContent=Number(r.closed_v2||0);
+  verified.textContent=Number(r.v2_with_observed_exit_reserves||0);
+  status.textContent=r.closed_v2===0?"AGUARDANDO PRIMEIRA SAÍDA":
+    r.v2_proven_in_production?"SAÍDAS OBSERVADAS · SHADOW":"EVIDÊNCIA INCOMPLETA";
+  note.textContent="Histórico recente: "+Number(r.closed_total||0)+" fechados, "+
+    Number(r.open_total||0)+" posições abertas. Versão V2 sem trades reais; "+
+    "uma saída só conta como observada quando o banco possui a reserva do tick que a disparou.";
+  var rows=[
+    ["Fechamentos V2 com reserva observada",r.v2_with_observed_exit_reserves,
+       "Ticks esparsos, não execução on-chain"],
+    ["Fechamentos V2 com marcas registradas",r.v2_with_recorded_marks,
+       "Indica rastreabilidade no modelo"],
+    ["Abertas sem marcação de preço",r.open_without_any_last_mark,
+       "Não atribuir saída fictícia"],
+    ["Trilhas de preço não truncadas (mín. 2 ticks)",r.nontruncated_tapes_with_multiple_ticks,
+       "Histórico V1 + V2; não são todas completas"],
+    ["Custos reais completos em saídas V2",r.v2_costs_complete,
+       "Sem comprovação de rota executável"],
+    ["Monitoramento contínuo 24/7","NÃO","Janelas supervisionadas"]
+  ];
+  body.innerHTML=rows.map(function(x){return "<tr><td>"+esc(x[0])+
+    "</td><td>"+esc(String(x[1]))+"</td><td>"+esc(x[2])+"</td></tr>";}).join("");
+  footer.textContent="Motor V2 experimental. Limites de stop/TP preservados; "+
+    "números antigos V1 não foram reclassificados. Lucro real, fills e operação 24/7 "+
+    "continuam NÃO comprovados. A Etapa 3 permanece em testes.";
+}
+
 function renderPhaseTwoEvidence(){
   var data=state.shadowReport?.phase_two_evidence;
   var note=el("phaseTwoEvidenceNote"),table=el("phaseTwoEvidenceRows"),
@@ -522,6 +565,7 @@ function renderEconomicAudit(){
 }
 
 function renderShadowLatency(){
+  renderExitV2Readiness();
   renderPhaseTwoEvidence();
   renderEconomicAudit();
   renderCostLedger();

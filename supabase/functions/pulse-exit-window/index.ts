@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {getQuoteReserveEvidence} from "./quote-diagnostics.mjs";
 import {EXIT_V2_RULES,EXIT_V2_RULE_VERSION,evaluateExitV2,applyExitV2} from "./exit-engine-v2.mjs";
+import {openTradeCompareAndSetFilter,verifiedPatchAck} from "./exit-persist-guard.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -58,16 +59,13 @@ async function getOpenTrades(userId: string) {
   return Array.isArray(rows) ? rows : [];
 }
 
-async function patchTrade(userId: string, id: string, patch: Record<string, unknown>) {
+async function patchTrade(userId: string, id: string, patch: Record<string, unknown>, loadedLastMarkTs: string | null) {
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
 
-  const q = new URLSearchParams({
-    id: "eq." + id,
-    user_id: "eq." + userId,
-    status: "eq.OPEN",
-  });
+  const q=new URLSearchParams(openTradeCompareAndSetFilter(id,userId,loadedLastMarkTs));
+  q.set("select","id"); // Require an actual updated row, not merely HTTP 204.
 
   const res = await fetch(url + "/rest/v1/pulse_shadow_trades?" + q, {
     method: "PATCH",
@@ -75,11 +73,12 @@ async function patchTrade(userId: string, id: string, patch: Record<string, unkn
       "Content-Type": "application/json",
       apikey: key,
       Authorization: "Bearer " + key,
-      Prefer: "return=minimal",
+      Prefer: "return=representation",
     },
     body: JSON.stringify(patch),
   });
   if (!res.ok) throw new Error("PATCH_TRADE_HTTP_" + res.status);
+  return verifiedPatchAck(await res.json(),id);
 }
 
 
@@ -102,6 +101,13 @@ Deno.serve(async (req: Request) => {
     }
 
     const byMint = new Map(open.map((x:any) => [String(x.mint), x]));
+    // Single-position-per-mint expectation is explicit; do not silently drop
+    // one of two OPEN positions and pretend all have been monitored.
+    if(byMint.size!==open.length)return json({
+      ok:false,mode:"shadow",error:"DUPLICATE_OPEN_MINT_REQUIRES_REVIEW",
+      open_before:open.length,unique_mints:byMint.size
+    },409);
+    const loadedLastMarks=new Map(open.map((x:any)=>[String(x.id),x.last_mark_ts||null]));
     const touched = new Set<string>();
     const closed: Record<string, unknown>[] = [];
     let marks = 0;
@@ -174,6 +180,8 @@ Deno.serve(async (req: Request) => {
       };
     });
 
+    const persistedClosed:Record<string,unknown>[]=[];
+    let concurrentStateConflicts=0,positionsPersisted=0;
     for (const position of open) {
       if (!touched.has(String(position.id))) continue;
       const meta = {
@@ -214,24 +222,36 @@ Deno.serve(async (req: Request) => {
           exit_rule_version: position.exit_rule_version,
         });
       }
-      await patchTrade(userId, String(position.id), patch);
+      const applied=await patchTrade(userId,String(position.id),patch,
+        loadedLastMarks.get(String(position.id))||null);
+      if(!applied){concurrentStateConflicts++;continue;}
+      positionsPersisted++;
+      if(position.status==="CLOSED")persistedClosed.push({
+        mint:position.mint,reason:position.exit_reason,
+        net_pnl_sol:position.net_pnl_sol,
+        net_pnl_pct:position.last_mark_net_pnl_pct,hold_ms:position.hold_ms
+      });
     }
 
     return json({
-      ok: connected && !providerError,
+      ok: connected && !providerError && concurrentStateConflicts===0,
+      error:concurrentStateConflicts?"EXIT_STATE_CHANGED_DURING_WINDOW":null,
       mode: "shadow",
       rules_version: EXIT_V2_RULE_VERSION,
       duration_ms: durationMs,
       open_before: open.length,
-      open_after: open.filter((x:any) => x.status === "OPEN").length,
-      closed_count: closed.length,
-      closed,
+      open_after:concurrentStateConflicts?null:open.length-persistedClosed.length,
+      closed_count:persistedClosed.length,
+      closed:persistedClosed,
+      observed_exit_candidates:closed.length,
+      positions_persisted:positionsPersisted,
+      concurrent_state_conflicts:concurrentStateConflicts,
       marks,
       rejected_ticks_by_reason:rejectedTicks,
       own_entry_ticks_ignored:ignoredOwnEntryTicks,
       observation_only:true,real_execution_enabled:false,
       provider: { connected, error: providerError },
-    }, connected && !providerError ? 200 : 502);
+    }, concurrentStateConflicts?409:connected && !providerError?200:502);
   } catch (e) {
     return json({ ok:false, mode:"shadow", error:e instanceof Error ? e.message : "UNKNOWN_ERROR" }, 500);
   }
