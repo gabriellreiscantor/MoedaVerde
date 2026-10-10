@@ -3,7 +3,7 @@
 // wallet quality, a profit signal, or permission to trade.
 import {selectProbeWallets, PROBE_WINDOW_MS} from "./probe-rotation.mjs";
 export const ACTIVITY_LOOKBACK_MS=6*60*60*1000;
-export const ACTIVITY_ROWS_LIMIT=1000;
+export const ACTIVITY_ROWS_PER_WALLET=64;
 export const MIN_C_DISTINCT_EVENTS=5;
 export const MIN_C_BUYS=2;
 
