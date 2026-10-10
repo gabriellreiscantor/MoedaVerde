@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
 import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { selectDiscoveryProbeCandidates } from "./discovery-probes.mjs";
+import { selectActivityAwareProbeWallets,ACTIVITY_LOOKBACK_MS,ACTIVITY_ROWS_LIMIT } from "./activity-probes.mjs";
 import { summarizeLatencyEvidence } from "./latency-evidence.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
 import { getQuoteReserveEvidence, classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
@@ -127,8 +128,31 @@ async function getProbeWallets(userId: string) {
       else discovery = selectDiscoveryProbeCandidates(rows, all, Date.now());
     }
   } catch { discoveryStatus = "UNAVAILABLE"; }
+  // Optional, read-only six-hour historical evidence. Unavailable or capped
+  // history must fall back to fair rotation; never fail the event hot path.
+  let activityStatus = "OK";
+  let activityRows: Record<string,unknown>[] = [];
+  try {
+    const since=new Date(Date.now()-ACTIVITY_LOOKBACK_MS).toISOString();
+    const q=new URLSearchParams({
+      select:"wallet,signature,side,received_ts",
+      user_id:`eq.${userId}`,
+      received_ts:`gte.${since}`,
+      order:"received_ts.desc",
+      limit:String(ACTIVITY_ROWS_LIMIT)
+    });
+    const r=await fetch(`${url}/rest/v1/pulse_events?${q}`,{headers});
+    if(!r.ok)activityStatus="UNAVAILABLE_HTTP_"+r.status;
+    else {
+      const rows=await r.json();
+      if(!Array.isArray(rows))activityStatus="INVALID_HISTORY_RESPONSE";
+      else if(rows.length>=ACTIVITY_ROWS_LIMIT)activityStatus="CAPPED_HISTORY_FALLBACK";
+      else activityRows=rows;
+    }
+  }catch{activityStatus="UNAVAILABLE";}
   return { rows: [...active, ...discovery], discovery_status: discoveryStatus,
-    discovery_candidates_eligible: discovery.length };
+    discovery_candidates_eligible: discovery.length,
+    activity_status: activityStatus,activity_rows:activityRows };
 }
 
 async function persistEvents(userId: string, events: CapturedEvent[]) {
@@ -276,7 +300,10 @@ Deno.serve(async (req: Request) => {
     // 1 B + rotating C where available: reserve >=3 anonymous slots for price tapes.
     // Do not promote C to trade eligibility; speed/inclusion advantage unproven.
     const WALLET_PROBE_SLOTS = 2;
-    const selection = selectProbeWallets(registry, Math.floor(Date.now() / PROBE_WINDOW_MS), WALLET_PROBE_SLOTS);
+    const selectionNowMs=Date.now();
+    const selection = selectActivityAwareProbeWallets(
+      registry,probeLookup.activity_rows,
+      Math.floor(selectionNowMs / PROBE_WINDOW_MS),WALLET_PROBE_SLOTS,selectionNowMs);
     const probes = selection.selected;
     if (!probes.length) return json({ ok: false, error: "NO_ACTIVE_PULSE_WALLET" }, 409);
 
@@ -290,6 +317,13 @@ Deno.serve(async (req: Request) => {
       discovery_lookup_status: probeLookup.discovery_status,
       discovery_eligible: probeLookup.discovery_candidates_eligible,
       discovery_selected: probes.filter((p) => p.probe_source === "DISCOVERY_OBSERVE_ONLY").length,
+      activity_lookup_status: probeLookup.activity_status,
+      activity_event_rows: probeLookup.activity_rows.length,
+      activity_priority_mode:selection.activity_probe.mode,
+      activity_eligible_C:selection.activity_probe.eligible_C_count,
+      activity_priority_selected:selection.activity_probe.priority_selected,
+      activity_last_observed_at:selection.activity_probe.last_observed_activity_at,
+      activity_lookback_hours:ACTIVITY_LOOKBACK_MS/3600000,
     };
     const openShadowMints = await getOpenShadowMints(userId);
     const captured: CapturedEvent[] = [];
