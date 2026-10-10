@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {persistCapturedEvents,uniqueEventEvidence,EVENT_WRITE_BATCH_ROWS} from "../supabase/functions/pulse-benchmark-feeds/event-persistence.mjs";
 const USER="11111111-1111-4111-8111-111111111111";
 const api={userId:USER,url:"https://example.supabase.test",key:"test-service-key"};
@@ -97,4 +98,15 @@ test("invalid feed evidence rejects before any database insert",async()=>{
  await assert.rejects(()=>persistCapturedEvents({...api,events:[{...event("A"),side:"UNKNOWN"}],request:db.request}),
   /EVENT_EVIDENCE_INVALID/);
  assert.equal(db.inserts.length,0);
+});
+
+test("benchmark verifies durable events before signal writes and stores audit metadata",()=>{
+ const code=readFileSync(new URL("../supabase/functions/pulse-benchmark-feeds/index.ts",import.meta.url),"utf8");
+ const verified=code.indexOf("const eventPersistence=await persistEvents(userId,captured)");
+ const writeSignals=code.indexOf("await persistSignals(userId,");
+ assert.ok(verified>=0&&writeSignals>verified);
+ assert.match(code,/event_persistence: eventPersistence/);
+ assert.match(code,/activity_sample_capped_wallets:/);
+ assert.match(code,/observeCs\.map\(async wallet/);
+ assert.match(code,/activity_rows:activityRows/);
 });
