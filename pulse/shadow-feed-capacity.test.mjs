@@ -23,7 +23,10 @@ test("manual SHADOW benchmark holds at most five anonymous provider subscription
 test("production benchmark applies same constrained two-wallet replay-priority budget",()=>{
   assert.match(source,/const ANONYMOUS_FEED_SLOTS = 5/);
   assert.match(source,/const WALLET_PROBE_SLOTS = 2/);
-  assert.match(source,/selectProbeWallets\(registry, Math\.floor\(Date\.now\(\) \/ PROBE_WINDOW_MS\), WALLET_PROBE_SLOTS\)/);
+  assert.match(source,/selectActivityAwareProbeWallets\(/);
+  assert.match(source,/Math\.floor\(selectionNowMs \/ PROBE_WINDOW_MS\),WALLET_PROBE_SLOTS/);
+  assert.match(source,/activity_lookup_status:/);
+  assert.match(source,/CAPPED_HISTORY_FALLBACK/);
   assert.match(source,/MAX_RESERVE_SUBSCRIPTIONS = Math\.max\(0, ANONYMOUS_FEED_SLOTS - wallets\.length\)/);
   assert.match(source,/pumpdevSubscriptions\.size >= MAX_RESERVE_SUBSCRIPTIONS/);
 });
