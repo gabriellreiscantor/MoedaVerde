@@ -159,7 +159,13 @@ function renderBenchmark(){
   }
   var coverage=b.provider_status?.probe_coverage;
   if(coverage) el("benchSummary").textContent+=" · Wallets B/C nesta janela: "+Number(coverage.selected_total||0)+" de "+Number(coverage.total_available||0)+
-    " (B "+Number(coverage.selected_B||0)+", C "+Number(coverage.selected_C||0)+"). Amostragem rotativa; não valida lucratividade.";
+    " (B "+Number(coverage.selected_B||0)+", C "+Number(coverage.selected_C||0)+"). Seleção C exploratória ou por atividade histórica; não valida lucratividade.";
+  if(coverage && coverage.activity_priority_mode){
+    var label=({HISTORICAL_C_PRIORITY:"C priorizada por eventos históricos",FAIR_C_EXPLORATION:"C em rotação exploratória",FAIR_ROTATION_NO_RECENT_EVIDENCE:"C em rotação sem evidência histórica suficiente"})[coverage.activity_priority_mode]||"C em rotação";
+    el("benchSummary").textContent+=" · "+label+". Histórico "+Number(coverage.activity_lookback_hours||0)+"h, "+Number(coverage.activity_event_rows||0)+" eventos consultados.";
+    if(coverage.activity_lookup_status && coverage.activity_lookup_status!=="OK")
+      el("benchSummary").textContent+=" Consulta histórica: "+String(coverage.activity_lookup_status).slice(0,45)+" (fallback sem prioridade).";
+  }
   var timing=b.provider_status?.latency_observability;
   if(timing){
     var p95=timing.receive_to_decision_p95_ms;
