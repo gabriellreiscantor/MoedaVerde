@@ -64,6 +64,10 @@ function bind(){
   el("refreshBtn").onclick=function(){refresh(true);};
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;
+  el("sampleOpenScanner").onclick=function(){
+    var n=document.querySelector('[data-target="scanner"]');
+    if(n)n.click();
+  };
   el("exitWindowBtn").onclick=runExitWindow;
   el("shadowLatencyBtn").onclick=loadShadowReport;
   el("campaignStartBtn").onclick=startShadowCampaign;
@@ -567,6 +571,7 @@ function renderEconomicAudit(){
 function renderShadowLatency(){
   renderExitV2Readiness();
   renderPhaseTwoEvidence();
+  renderWalletSamples();
   renderEconomicAudit();
   renderCostLedger();
   renderStakeSensitivity();
@@ -656,6 +661,43 @@ function renderAudit(){
   var sigMap=new Map(state.signals.map(function(s){return [s.signature,s];}));
   var html=state.events.map(function(e){var s=sigMap.get(e.signature);return "<tr><td>"+fmtTime(e.received_ts)+"</td><td>"+esc(String(e.provider||"—").toUpperCase())+"</td><td class='"+(e.side==="BUY"?"side-buy":"side-sell")+"'>"+esc(e.side)+"</td><td class='mono' title='"+esc(e.wallet)+"'>"+esc(short(e.wallet,4))+"</td><td class='mono' title='"+esc(e.mint)+"'>"+esc(short(e.mint,4))+"</td><td>"+esc(e.pool||"—")+"</td><td>"+fmtMs(e.source_to_received_ms)+"</td><td class='"+(s&&s.decision==="PASS"?"decision-pass":"decision-skip")+"'>"+(s?esc(s.decision+(s.skip_reason?" · "+s.skip_reason:"")):"—")+"</td></tr>";}).join("");
   el("auditRows").innerHTML=html||"<tr><td colspan='8' class='empty'>Aguardando eventos.</td></tr>";
+}
+function renderWalletSamples(){
+ var a=state.shadowReport?.wallet_samples,
+ w=el("sampleWindows"),b=el("sampleBBuys"),s=el("sampleScanner"),
+ note=el("sampleNote"),rows=el("sampleRows"),c=el("sampleCandidates");
+ if(!w||!b||!s||!note||!rows||!c)return;
+ if(state.shadowReportError||a?.status!=="SHADOW_SAMPLED_WALLET_ACTIVITY"){
+   w.textContent=b.textContent=s.textContent="—";
+   note.textContent=a?.status==="DATA_UNAVAILABLE"?
+     "Falha ao consultar uma fonte. Não é possível afirmar que não houve atividade.":
+     "Atualize a análise SHADOW para consultar as janelas registradas.";
+   rows.innerHTML="<tr><td colspan='5' class='empty'>Sem evidência suficiente.</td></tr>";
+   c.textContent="Nenhuma wallet foi promovida; sem dados suficientes não há qualificação.";
+   return;
+ }
+ w.textContent=Number(a.windows||0)+" / 6";
+ b.textContent=String(Number(a.b_buys||0));
+ s.textContent=a.scanner_age_hours==null?"SEM SCANS":
+   Math.round(a.scanner_age_hours)+"h atrás"+(a.scanner_stale?" · ANTIGO":"");
+ note.textContent=Number(a.b_buys||0)===0?
+   "Nenhum BUY B visto nas últimas janelas observadas. Isso NÃO prova que a wallet ficou inativa fora das janelas.":
+   "Houve BUY de categoria B na amostra. Consulte também PASS, cotação e saídas V2.";
+ var labels={NOT_SAMPLED:"Fora da amostra",BUY_SEEN:"BUY observado",
+   SELL_ONLY:"Somente SELL",NO_EVENTS_SEEN:"Nenhum evento"};
+ rows.innerHTML=(a.wallets||[]).map(function(x){
+   return "<tr><td class='mono' title='"+esc(x.address)+"'>"+esc(short(x.address,6))+
+     "</td><td>"+esc(x.category)+"</td><td>"+
+     Number(x.selected_windows||0)+" / "+Number(a.windows||0)+
+     "</td><td>"+Number(x.buy_events||0)+" / "+Number(x.sell_events||0)+
+     "</td><td>"+esc(labels[x.label]||"Sem dados")+"</td></tr>";
+ }).join("")||"<tr><td colspan='5' class='empty'>Nenhuma wallet B/C habilitada.</td></tr>";
+ var manual=(a.suggestions||[]).filter(function(x){return !x.registered&&x.evidence_status==="REVIEW_ONLY";});
+ c.textContent=(a.scanner_stale?"Scanner desatualizado; descubra novas candidatas. ":
+    "Scanner recente. ")+
+   "Candidatas no relatório: "+Number(a.discovery_rows||0)+
+   "; possíveis para TRIAGEM MANUAL: "+manual.length+
+   ". Recorrência não é rentabilidade e não autoriza promoção automática para B.";
 }
 function renderWallets(){
   var html=state.wallets.map(function(w){var info=categoryInfo[w.category]||"";return "<tr><td><b>"+esc(w.alias||"Sem nome")+"</b></td><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,7))+"</td><td><span class='category-badge category-"+esc(w.category)+" tip' data-tip='"+esc(info)+"'>"+esc(w.category)+"</span></td><td><span class='tip' data-tip='Tempo máximo aceitável entre o evento de origem e o recebimento pelo Pulse.'>"+Math.round(Number(w.max_copy_latency_ms)||0)+" ms</span></td><td class='"+(w.enabled?"decision-pass":"muted")+"'>"+(w.enabled?"MONITORADA":"PAUSADA")+"</td></tr>";}).join("");

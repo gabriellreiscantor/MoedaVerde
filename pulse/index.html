@@ -164,6 +164,23 @@
         <span class="tip" data-tip="Somente observação. Nunca gera PASS. A wallet sonda atual está aqui."><b>C</b> observar</span>
         <span class="tip" data-tip="Wallet ignorada pelo motor."><b>BLOCKED</b> ignorada</span>
       </div>
+      <article class="card shadow-analysis" id="walletSamplesCard" aria-label="Cobertura de wallets nas últimas janelas SHADOW">
+        <div class="card-head"><div><span class="kicker">ETAPA 3 · ATIVIDADE OBSERVADA</span>
+          <h2>Por que não houve entrada B?</h2></div>
+          <span class="scanner-note tip" data-tip="Apenas seis últimas janelas registradas, não monitoramento contínuo da blockchain.">AMOSTRA SHADOW ⓘ</span></div>
+        <div class="shadow-analysis-kpis">
+          <div><span>Janelas examinadas</span><b id="sampleWindows">—</b></div>
+          <div><span>BUY de categoria B</span><b id="sampleBBuys">—</b></div>
+          <div><span>Último scanner</span><b id="sampleScanner">—</b></div>
+        </div>
+        <p id="sampleNote" class="shadow-analysis-note">Atualize a análise SHADOW para conferir atividade registrada.</p>
+        <div class="table-wrap"><table>
+        <thead><tr><th>Wallet</th><th>Categoria</th><th>Janelas selecionadas</th><th>BUY / SELL</th><th>Observação</th></tr></thead>
+        <tbody id="sampleRows"><tr><td colspan="5" class="empty">Sem relatório.</td></tr></tbody>
+        </table></div>
+        <p id="sampleCandidates" class="shadow-analysis-note">Candidatas precisam de observação e revisão humana; não existe promoção automática para B.</p>
+        <button id="sampleOpenScanner" class="api-test-btn" type="button">IR PARA O SCANNER</button>
+      </article>
       <article class="card">
         <div class="table-wrap">
           <table>
@@ -424,6 +441,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261010-exit-v2-audit-v2"></script>
+<script type="module" src="./dashboard.js?v=20261010-wallet-samples-v2"></script>
 </body>
 </html>

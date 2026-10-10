@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createTokenRotation, DEFAULT_ROTATION } from "./token-rotation.mjs";
+import { observedSolBuy } from "./scanner-sol-evidence.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -144,6 +145,7 @@ Deno.serve(async (req: Request) => {
     launches_seen: 0,
     trades_seen: 0,
     ignored_creator_trades: 0,
+    unverified_sol_buy_quotes: 0,
     control_errors: [] as string[],
   };
 
@@ -229,10 +231,8 @@ Deno.serve(async (req: Request) => {
             return;
           }
 
-          let solAmount: number | null = null;
-          const quoteMint = String(raw?.quoteMint || "");
-          if (quoteMint === WSOL) solAmount = n(raw?.quoteAmount ?? raw?.solAmount);
-          else solAmount = n(raw?.solAmount);
+          const solAmount=txType==="buy"?observedSolBuy(raw):null;
+          if(txType==="buy"&&solAmount===null)stats.unverified_sol_buy_quotes++;
 
           const current = candidates.get(wallet) || {
             address: wallet,
@@ -334,6 +334,7 @@ Deno.serve(async (req: Request) => {
           note: "Sequential subset sampling, not a complete view of all launches or wallet profitability." },
         min_candidate_buy_sol: 0.10,
         excludes_creator_wallet: true,
+        volume_requires_explicit_wsol_quote: true,
         started_at: new Date(startedAt).toISOString(),
       },
     });
