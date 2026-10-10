@@ -140,7 +140,7 @@ function renderBenchmark(){
     return;
   }
   var pd=Number(b.pumpdev_events||0),pp=Number(b.pumpportal_events||0),total=pd+pp,matched=Number(b.matched_signatures||0);
-  el("benchState").textContent=(b.pumpdev_connected&&b.pumpportal_connected)?"CONCLUÍDO":"INCOMPLETO";
+  el("benchState").textContent=!(b.pumpdev_connected&&b.pumpportal_connected)?"INCOMPLETO":matched>0?"PAREADO":"SEM PAREAMENTO";
   el("benchPumpDev").textContent=(b.pumpdev_connected?"OK":"FALHA")+" · "+pd;
   el("benchPumpPortal").textContent=(b.pumpportal_connected?"OK":"FALHA")+" · "+pp;
   el("benchMatched").textContent=matched;
@@ -160,6 +160,16 @@ function renderBenchmark(){
   var coverage=b.provider_status?.probe_coverage;
   if(coverage) el("benchSummary").textContent+=" · Wallets B/C nesta janela: "+Number(coverage.selected_total||0)+" de "+Number(coverage.total_available||0)+
     " (B "+Number(coverage.selected_B||0)+", C "+Number(coverage.selected_C||0)+"). Amostragem rotativa; não valida lucratividade.";
+  var timing=b.provider_status?.latency_observability;
+  if(timing){
+    var p95=timing.receive_to_decision_p95_ms;
+    el("benchSummary").textContent+=" · Medição local p95: "+(p95==null?"—":fmtMs(p95))+
+      "; timestamp de origem: "+Number(timing.source_timestamps_present||0)+"/"+Number(timing.provider_events_seen||0)+
+      ". Atraso blockchain→feed, execução e limite real de cópia NÃO verificados.";
+    if(Number(timing.local_quote_ready_count||0)>0)
+      el("benchSummary").textContent+=" Quote local pronta p95 "+fmtMs(timing.receive_to_quote_ready_p95_ms)+
+        " (modelo SHADOW, não ordem).";
+  }
   var q=b.provider_status?.shadow_quote_quality;
   if(q){
     el("benchSummary").textContent+=" · SHADOW: "+Number(q.pass_signals||0)+" PASS, "+
