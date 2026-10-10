@@ -163,8 +163,20 @@ function renderBenchmark(){
   if(coverage && coverage.activity_priority_mode){
     var label=({HISTORICAL_C_PRIORITY:"C priorizada por eventos históricos",FAIR_C_EXPLORATION:"C em rotação exploratória",FAIR_ROTATION_NO_RECENT_EVIDENCE:"C em rotação sem evidência histórica suficiente"})[coverage.activity_priority_mode]||"C em rotação";
     el("benchSummary").textContent+=" · "+label+". Histórico "+Number(coverage.activity_lookback_hours||0)+"h, "+Number(coverage.activity_event_rows||0)+" eventos consultados.";
-    if(coverage.activity_lookup_status && coverage.activity_lookup_status!=="OK")
-      el("benchSummary").textContent+=" Consulta histórica: "+String(coverage.activity_lookup_status).slice(0,45)+" (fallback sem prioridade).";
+    if(coverage.activity_lookup_status==="OK_BOUNDED_PER_WALLET")
+      el("benchSummary").textContent+=" Amostragem por C: até "+
+        Number(coverage.activity_max_rows_per_wallet||0)+" eventos/carteira, "+
+        Number(coverage.activity_sampled_wallets||0)+" C consultadas, "+
+        Number(coverage.activity_sample_capped_wallets||0)+" amostras no limite. Não é histórico completo.";
+    else if(coverage.activity_lookup_status && coverage.activity_lookup_status!=="OK")
+      el("benchSummary").textContent+=" Consulta histórica: "+
+        String(coverage.activity_lookup_status).slice(0,45)+" (fallback exploratório).";
+  }
+  var ep=b.provider_status?.event_persistence;
+  if(ep){
+    el("benchSummary").textContent+=" · Persistência auditada: "+
+      Number(ep.verified_event_count||0)+"/"+Number(ep.unique_event_count||0)+
+      " eventos únicos, "+Number(ep.recovered_on_retry_count||0)+" recuperados em retry.";
   }
   var timing=b.provider_status?.latency_observability;
   if(timing){
