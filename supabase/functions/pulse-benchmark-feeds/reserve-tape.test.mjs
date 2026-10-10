@@ -7,8 +7,15 @@ const makeTick=(delay_ms,v_sol_raw,v_tokens_raw)=>({delay_ms,observed_ts:time(de
 function mkTrade(ticks){
  const tape=createReserveTape();
  for(const p of ticks)appendReserveTick(tape,p);
+ const originalExitTick=tape.ticks.at(-1);
  return {id:"1",status:"CLOSED",shadow_stake_sol:.1,entry_protocol_fee_rate:.0125,net_pnl_sol:-.012,
-  metadata:{reserve_tape_v1:tape,exit_reserve_snapshot_v1:{execution_status:"SHADOW_OBSERVED_RESERVES"}}};
+  entry_ts:time(0),exit_ts:originalExitTick?.observed_ts||null,
+  metadata:{reserve_tape_v1:tape,exit_reserve_snapshot_v1:{
+    execution_status:"SHADOW_OBSERVED_RESERVES",
+    observed_ts:originalExitTick?.observed_ts||null,
+    v_sol_raw:originalExitTick?.v_sol_raw||null,
+    v_tokens_raw:originalExitTick?.v_tokens_raw||null
+  }}};
 }
 test("bounded reserve tape is chronological, rejects invalid states and limits memory",()=>{
  const tape=createReserveTape();
