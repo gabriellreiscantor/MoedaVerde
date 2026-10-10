@@ -9,6 +9,8 @@ import { auditPhaseTwoEvidence } from "./phase-two-evidence.mjs";
 import { auditCostLedger } from "./cost-ledger.mjs";
 import { auditExitV2Readiness } from "./exit-v2-readiness.mjs";
 import { auditWalletSamples } from "./wallet-samples.mjs";
+import { fetchWindowEventEvidence } from "./wallet-window-evidence.mjs";
+import { auditSignalSourceQuality } from "./signal-source-quality.mjs";
 
 // Read-only SHADOW research endpoint. Never submits orders or mutates trade rows.
 const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS"};
@@ -33,16 +35,13 @@ Deno.serve(async(req:Request)=>{
     user_id:"eq."+user.id,order:"scan_count.desc",limit:"200"
   });
   const access={headers:{apikey:key,Authorization:auth}};
-  const lookback=new Date(Date.now()-36*60*60*1000).toISOString();
   const opts=[
     new URLSearchParams({select:"address,category,enabled",user_id:"eq."+user.id,limit:"200"}),
-    new URLSearchParams({select:"wallet,signature,side,provider,received_ts",
-      user_id:"eq."+user.id,received_ts:"gte."+lookback,order:"received_ts.desc",limit:"1000"}),
-    new URLSearchParams({select:"created_at,duration_ms,provider_status",
+    new URLSearchParams({select:"created_at,duration_ms,pumpportal_events,provider_status",
       user_id:"eq."+user.id,order:"created_at.desc",limit:"6"}),
     new URLSearchParams({select:"created_at",user_id:"eq."+user.id,order:"created_at.desc",limit:"2"})
   ];
-  const endpoints=["pulse_wallets","pulse_events","pulse_feed_benchmarks","pulse_scans"];
+  const endpoints=["pulse_wallets","pulse_feed_benchmarks","pulse_scans"];
   const [res,candidatesRes,...samples]=await Promise.all([
     fetch(url+"/rest/v1/pulse_shadow_trades?"+q,access),
     fetch(url+"/rest/v1/pulse_wallet_candidate_rollup?"+discoveryQuery,access),
@@ -51,25 +50,26 @@ Deno.serve(async(req:Request)=>{
   if(!res.ok)return json({ok:false,error:"SHADOW_QUERY_FAILED",status:res.status},502);
   const rows=await res.json();
   if(!Array.isArray(rows))return json({ok:false,error:"INVALID_DB_RESPONSE"},502);
-  // Discovery catalog is optional; a failure is explicit and never silently
-  // transformed into a claim that there are no candidates.
   const candidateRows=candidatesRes.ok?await candidatesRes.json():null;
   const catalogAvailable=Array.isArray(candidateRows);
   const analyzed=rows.map(analyze);
   const walletAudit=auditShadowWallets(rows,analyzed,catalogAvailable?candidateRows:[]);
   const fetched=await Promise.all(samples.map(x=>x.ok?x.json():[]));
-  const available={wallets:samples[0].ok,events:samples[1].ok,
-    windows:samples[2].ok,scans:samples[3].ok,candidates:catalogAvailable};
-  // A capped events response cannot prove the absence of a wallet BUY.
-  if(Array.isArray(fetched[1])&&fetched[1].length>=1000)available.events=false;
+  const windows=Array.isArray(fetched[1])?fetched[1]:[];
+  const eventEvidence=samples[1].ok?
+    await fetchWindowEventEvidence({url,access,userId:user.id,windows}):
+    {status:"WINDOWS_UNAVAILABLE",events:[],sampled_event_count:0};
+  const available={wallets:samples[0].ok,
+    events:eventEvidence.status==="COMPLETE_WINDOW_SAMPLE",
+    windows:samples[1].ok,scans:samples[2].ok,candidates:catalogAvailable};
   const walletSamples=auditWalletSamples({
     wallets:Array.isArray(fetched[0])?fetched[0]:[],
-    events:Array.isArray(fetched[1])?fetched[1]:[],
-    windows:Array.isArray(fetched[2])?fetched[2]:[],
-    scans:Array.isArray(fetched[3])?fetched[3]:[],
+    events:eventEvidence.events,
+    windows,scans:Array.isArray(fetched[2])?fetched[2]:[],
     candidates:catalogAvailable?candidateRows:[],
     now:new Date().toISOString(),available
   });
+  const signalSourceQuality=auditSignalSourceQuality(walletSamples,windows,eventEvidence);
   const economicAudit=auditShadowEconomics(rows,analyzed);
   const costLedger=auditCostLedger(rows);
   const exitV2Readiness=auditExitV2Readiness(rows);
@@ -83,6 +83,10 @@ Deno.serve(async(req:Request)=>{
     wallets:[...grouped.values()],trades:analyzed,
     wallet_audit:walletAudit,
     wallet_samples:walletSamples,
+    wallet_sample_coverage:{status:eventEvidence.status,window_count:eventEvidence.window_count||0,
+      sampled_event_count:eventEvidence.sampled_event_count||0,capped_windows:eventEvidence.capped_windows||0,
+      scope:eventEvidence.scope||"LATEST_BENCHMARK_WINDOWS_NOT_CHAINWIDE"},
+    signal_source_quality:signalSourceQuality,
     economic_audit:economicAudit,
     cost_ledger:costLedger,
     exit_v2_readiness:exitV2Readiness,
@@ -91,6 +95,7 @@ Deno.serve(async(req:Request)=>{
     capital_audit:capitalAudit,
     phase_two_evidence:phaseTwoEvidence,
     wallet_audit_scope:{trades_window_limit:100,candidate_window_limit:200,
+      wallet_event_sampling:"BOUNDED_PER_BENCHMARK_WINDOW",
       discovered_catalog_available:catalogAvailable,automated_wallet_promotion:false,
       evidence_not_live_execution:true},
     disclaimer:"Read-only research. Historical delay P/L uses the original exit tick; the new sparse tape-based exit replay requires NEW observations, censors incomplete paths and never proves executable fills. Fees incomplete. Shadow only."});
