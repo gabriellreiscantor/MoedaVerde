@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
 import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
+import { selectDiscoveryProbeCandidates } from "./discovery-probes.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
 import { getQuoteReserveEvidence, classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
 import { modelShadowCurveEntry } from "./quote-builder.mjs";
@@ -92,20 +93,40 @@ async function getProbeWallets(userId: string) {
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("SUPABASE_SERVER_ENV_MISSING");
+  // Read all registry rows to prevent any BLOCKED or disabled wallet being probed.
   const query = new URLSearchParams({
-    select: "address,alias,category,stake_multiplier,created_at",
+    select: "address,alias,category,enabled,stake_multiplier,created_at",
     user_id: `eq.${userId}`,
-    enabled: "eq.true",
-    category: "in.(B,C)",
-    order: "category.asc,created_at.desc",
-    limit: "100",
+    limit: "200",
   });
-  const res = await fetch(`${url}/rest/v1/pulse_wallets?${query}`, {
-    headers: { apikey: key, Authorization: `Bearer ${key}` },
-  });
+  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const res = await fetch(`${url}/rest/v1/pulse_wallets?${query}`, { headers });
   if (!res.ok) throw new Error(`WALLET_LOOKUP_HTTP_${res.status}`);
-  const rows = await res.json();
-  return Array.isArray(rows) ? rows : [];
+  const all = await res.json();
+  if (!Array.isArray(all)) throw new Error("WALLET_LOOKUP_INVALID");
+  const active = all.filter(x => x.enabled === true && ["B","C"].includes(x.category))
+    .map(x => ({ ...x, probe_source: "REGISTRY" }));
+  // Discovery is an optional C-only observation. If it fails, the usual B/C
+  // registry stream continues unchanged. No registry write, no promotion.
+  let discoveryStatus = "OK";
+  let discovery = [];
+  try {
+    const q = new URLSearchParams({
+      select: "address,scan_count,distinct_mints,buy_sol_total,last_seen_at,qualification",
+      user_id: `eq.${userId}`,
+      order: "last_seen_at.desc",
+      limit: "100",
+    });
+    const r = await fetch(`${url}/rest/v1/pulse_wallet_candidate_rollup?${q}`, { headers });
+    if (!r.ok) discoveryStatus = "UNAVAILABLE_HTTP_" + r.status;
+    else {
+      const rows = await r.json();
+      if (!Array.isArray(rows)) discoveryStatus = "INVALID_DISCOVERY_RESPONSE";
+      else discovery = selectDiscoveryProbeCandidates(rows, all, Date.now());
+    }
+  } catch { discoveryStatus = "UNAVAILABLE"; }
+  return { rows: [...active, ...discovery], discovery_status: discoveryStatus,
+    discovery_candidates_eligible: discovery.length };
 }
 
 async function persistEvents(userId: string, events: CapturedEvent[]) {
@@ -246,7 +267,8 @@ Deno.serve(async (req: Request) => {
   const pumpPortalKey = Deno.env.get("PUMPPORTAL_API_KEY");
 
   try {
-    const registry = await getProbeWallets(userId);
+    const probeLookup = await getProbeWallets(userId);
+    const registry = probeLookup.rows;
     // Five anonymous subscription slots total; reserve stream capacity for exits.
     const ANONYMOUS_FEED_SLOTS = 5;
     // 1 B + rotating C where available: reserve >=3 anonymous slots for price tapes.
@@ -260,6 +282,13 @@ Deno.serve(async (req: Request) => {
     const walletSet = new Set(wallets);
     const categoryByWallet = new Map(probes.map((x) => [String(x.address), String(x.category || "C")]));
     const stakeByWallet = new Map(probes.map((x) => [String(x.address), Number(x.stake_multiplier || 1)]));
+    const sourceByWallet = new Map(probes.map((x) => [String(x.address), String(x.probe_source || "REGISTRY")]));
+    const discoveryProbeCoverage = {
+      ...selection.counts,
+      discovery_lookup_status: probeLookup.discovery_status,
+      discovery_eligible: probeLookup.discovery_candidates_eligible,
+      discovery_selected: probes.filter((p) => p.probe_source === "DISCOVERY_OBSERVE_ONLY").length,
+    };
     const openShadowMints = await getOpenShadowMints(userId);
     const captured: CapturedEvent[] = [];
     const signalBySignature = new Map<string, Record<string, unknown>>();
@@ -419,7 +448,7 @@ Deno.serve(async (req: Request) => {
                 received_to_decision_ms: Math.max(0, decisionTsMs - receivedTsMs),
                 engine_only_ms: Math.max(0, performance.now() - engineStart),
                 decision_ts: new Date(decisionTsMs).toISOString(),
-                config_snapshot: { mode: "shadow", provider_first_seen: provider }
+                config_snapshot: { mode: "shadow", provider_first_seen: provider, probe_source: sourceByWallet.get(event.wallet) || "REGISTRY" }
               });
               if (decision === "PASS") {
                 openShadowMints.add(event.mint);
@@ -583,8 +612,8 @@ Deno.serve(async (req: Request) => {
       avg_pumpdev_minus_pumpportal_ms: avgDelta == null ? null : Number(avgDelta.toFixed(3)),
       winner,
       provider_status: { ...status, monitored_wallets: wallets, shadow_quote_quality: shadowQuoteQuality,
-        probe_coverage: selection.counts, probe_rotation_policy: selection.rotation_policy,
-        coverage_policy_note:"B_PRIORITY_WITH_ONE_ROTATING_C_AND_MORE_TOKEN_STREAM_CAPACITY" },
+        probe_coverage: discoveryProbeCoverage, probe_rotation_policy: selection.rotation_policy,
+        coverage_policy_note:"B_PRIORITY_WITH_ONE_ROTATING_C_PLUS_DISCOVERY_C_OBSERVE_ONLY" },
     });
 
     return json({
@@ -592,8 +621,8 @@ Deno.serve(async (req: Request) => {
       mode: "shadow",
       secondary_provider_healthy: status.pumpportal.connected && !status.pumpportal.error,
       benchmark_comparable: bothConnected && matched > 0,
-      wallets: probes.map((p) => ({ address: p.address, alias: p.alias || null, category: p.category || null })),
-      probe_coverage: selection.counts,
+      wallets: probes.map((p) => ({ address: p.address, alias: p.alias || null, category: p.category || null, source: p.probe_source || "REGISTRY" })),
+      probe_coverage: discoveryProbeCoverage,
       probe_rotation_policy: selection.rotation_policy,
       anonymous_feed_budget: { max_total: ANONYMOUS_FEED_SLOTS, wallet_keys: wallets.length,
         token_stream_capacity: MAX_RESERVE_SUBSCRIPTIONS, sampled_not_full_market: true },
