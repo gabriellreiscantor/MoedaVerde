@@ -18,24 +18,19 @@ function json(body: unknown, status = 200) {
   });
 }
 
-function decodeUserId(req: Request) {
-  const auth = req.headers.get("authorization") || "";
-  const token = auth.replace(/^Bearer\s+/i, "");
-  const part = token.split(".")[1];
-  if (!part) return null;
-  try {
-    const normalized = part.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
-    const payload = JSON.parse(atob(padded));
-    return typeof payload?.sub === "string" ? payload.sub : null;
-  } catch {
-    return null;
-  }
-}
-
-function n(value: unknown) {
-  const x = Number(value);
-  return Number.isFinite(x) ? x : null;
+// The function uses a privileged key to persist SHADOW rows. Never take user_id
+// from an unverified JWT payload; validate the bearer with Supabase Auth first.
+async function authenticatedUserId(req:Request):Promise<string|null>{
+ const auth=req.headers.get("authorization")||"";
+ if(!/^Bearer\s+\S+$/i.test(auth))return null;
+ const url=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_ANON_KEY");
+ if(!url||!key)throw new Error("SUPABASE_AUTH_ENV_MISSING");
+ const res=await fetch(url+"/auth/v1/user",{
+   headers:{apikey:key,Authorization:auth}
+ });
+ if(!res.ok)return null;
+ const data=await res.json();
+ return typeof data?.id==="string"&&data.id.length>0?data.id:null;
 }
 
 async function getOpenTrades(userId: string) {
@@ -48,7 +43,7 @@ async function getOpenTrades(userId: string) {
     user_id: "eq." + userId,
     status: "eq.OPEN",
     order: "created_at.asc",
-    limit: String(RULES.maxOpenPositions),
+    limit: String(RULES.maxOpenPositions+1),
   });
 
   const res = await fetch(url + "/rest/v1/pulse_shadow_trades?" + q, {
@@ -86,8 +81,10 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ ok:false, error:"METHOD_NOT_ALLOWED" }, 405);
 
-  const userId = decodeUserId(req);
-  if (!userId) return json({ ok:false, error:"AUTH_USER_MISSING" }, 401);
+  let userId:string|null=null;
+  try { userId=await authenticatedUserId(req); }
+  catch { return json({ok:false,error:"AUTH_VALIDATION_UNAVAILABLE"},503); }
+  if(!userId)return json({ok:false,error:"AUTH_USER_INVALID"},401);
 
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch {}
@@ -96,8 +93,14 @@ Deno.serve(async (req: Request) => {
 
   try {
     const open = await getOpenTrades(userId);
+    if(open.length>RULES.maxOpenPositions)
+      return json({ok:false,mode:"shadow",error:"OPEN_POSITION_CAP_EXCEEDED_REQUIRES_REVIEW",
+        observed_open_at_least:open.length,max_open_positions:RULES.maxOpenPositions,
+        real_execution_enabled:false},409);
     if (!open.length) {
-      return json({ ok:true, mode:"shadow", duration_ms:0, open_before:0, closed:0, marks:0, message:"NO_OPEN_SHADOW_POSITIONS" });
+      return json({ok:true,mode:"shadow",rules_version:EXIT_V2_RULE_VERSION,
+        duration_ms:0,open_before:0,closed_count:0,closed:[],marks:0,
+        message:"NO_OPEN_SHADOW_POSITIONS",real_execution_enabled:false });
     }
 
     const byMint = new Map(open.map((x:any) => [String(x.mint), x]));
@@ -112,6 +115,7 @@ Deno.serve(async (req: Request) => {
     const closed: Record<string, unknown>[] = [];
     let marks = 0;
     let ignoredOwnEntryTicks=0;
+    let windowsWithoutValidPrice=0;
     const rejectedTicks:Record<string,number>={};
     let connected = false;
     let providerError: string | null = null;
@@ -180,6 +184,7 @@ Deno.serve(async (req: Request) => {
       };
     });
 
+    windowsWithoutValidPrice=open.filter(x=>!touched.has(String(x.id))).length;
     const persistedClosed:Record<string,unknown>[]=[];
     let concurrentStateConflicts=0,positionsPersisted=0;
     for (const position of open) {
@@ -249,6 +254,8 @@ Deno.serve(async (req: Request) => {
       marks,
       rejected_ticks_by_reason:rejectedTicks,
       own_entry_ticks_ignored:ignoredOwnEntryTicks,
+      positions_without_valid_price_in_window:windowsWithoutValidPrice,
+      no_tick_is_not_success_or_stop:true,
       observation_only:true,real_execution_enabled:false,
       provider: { connected, error: providerError },
     }, concurrentStateConflicts?409:connected && !providerError?200:502);

@@ -10,6 +10,9 @@ export function auditExitV2Readiness(rows=[]){
  const v1=closed.filter(x=>x.exit_rule_version==="EXIT_V1_EXP");
  const v2ExitVerified=v2.filter(x=>x.metadata?.exit_reserve_snapshot_v1?.execution_status==="SHADOW_OBSERVED_RESERVES");
  const v2Marks=v2.filter(x=>num(x.metadata?.exit_v2_experimental?.sampled_marks)>0);
+ const v2LargeGaps=v2.filter(x=>num(x.metadata?.exit_v2_experimental?.max_observed_gap_ms)>5000);
+ const timeStopLate=v2.filter(x=>x.exit_reason==="TIME_STOP"&&
+   num(x.metadata?.exit_v2_experimental?.last_time_stop_late_ms)>0);
  const tape=rows.filter(x=>x?.metadata?.reserve_tape_v1?.version==="RESERVE_TAPE_V1");
  const usableTape=tape.filter(x=>!x.metadata.reserve_tape_v1.truncated&&
   Array.isArray(x.metadata.reserve_tape_v1.ticks)&&x.metadata.reserve_tape_v1.ticks.length>=2);
@@ -37,6 +40,8 @@ export function auditExitV2Readiness(rows=[]){
   closed_unversioned_or_other:closed.length-v1.length-v2.length,
   v2_with_observed_exit_reserves:v2ExitVerified.length,
   v2_with_recorded_marks:v2Marks.length,
+  v2_with_observed_gap_over_5s:v2LargeGaps.length,
+  v2_time_stop_observed_late:timeStopLate.length,
   v2_exit_reasons:reasons,
   v2_longest_hold_ms:max(durations),
   open_without_any_last_mark:noMark,
@@ -54,6 +59,8 @@ export function auditExitV2Readiness(rows=[]){
   caveats:[
    "V1 trades remain historical evidence, never automatically relabeled as V2.",
    "No mark or missing price cannot prove the outcome of an exit trigger.",
+   "Observed mark gaps longer than 5s may hide hard stops or trailing signals.",
+   "A time stop observed late is not an exit filled at the 20-second target.",
    "A V2 modeled close is NOT an on-chain execution or paid fee.",
    "Windowed SHADOW observation is not continuous 24/7 monitoring.",
    "Sparse reserve tapes cannot prove complete future market paths.",

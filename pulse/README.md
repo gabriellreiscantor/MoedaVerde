@@ -342,3 +342,11 @@ O scanner só soma volume de BUY quando `quoteMint` prova WSOL, `quoteTokenDecim
 ### Integridade do escopo temporal no diagnóstico das wallets
 
 Janelas antigas fora da consulta dos eventos (36 horas) não são avaliadas como "sem BUY"; a auditoria as exclui e informa ausência de janelas recentes. Se o limite de 1.000 eventos da consulta for alcançado, a evidência se torna `DATA_UNAVAILABLE` para não classificar incorretamente uma wallet como sem BUY. Isso é um guard de amostragem, não descoberta contínua.
+
+## Etapa 3 — fechamento técnico do V2 (hardening adicional)
+
+Uma função SHADOW de saída que utiliza service role **não confia** no `sub` de um JWT apenas decodificado; agora valida a identidade com `/auth/v1/user` antes de carregar ou atualizar posições. Erro de autenticação recusa a janela (401 ou 503), sem acesso a tabelas com service role. O monitor manual busca até quatro OPEN para detectar e recusar cardinalidade acima do limite de três (409), não seleciona silenciosamente os primeiros três. Sem posições, devolve vetor de fechamentos vazio e contagem zero.
+
+O núcleo de avaliação V2 rejeita `txType` explicitamente não-BUY/SELL, assinatura da própria entrada e assinaturas recentes repetidas, mesmo que sejam entregues duas vezes com timestamps diferentes pelo feed. Se o feed declarar `tokenDecimals` diferente dos seis assumidos pelo modelo, rejeita o tick. Marcas válidas registram primeiro tick, maior intervalo sem preço, atraso do primeiro tick e atraso observado do time stop. Tapes e marcas continuam esparsos; número de gaps >5s é um alerta de cobertura, **não prova stop atingido nem preenchimento on-chain**. A regra de time stop segue em 20s, só reage quando um tick posterior observado apresenta preço válido.
+
+Fechamento técnico NÃO significa experiência contínua 24/7, nem lucro líquido comprovado. O gate de evidência exige novas saídas `EXIT_V2_EXP` efetivamente persistidas com reservas e marcas e não opera dinheiro real. 
