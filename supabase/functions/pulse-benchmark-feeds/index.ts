@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { decideShadowCopy, MAX_SHADOW_POSITIONS } from "./shadow-entry-gate.mjs";
-import { selectProbeWallets, PROBE_WINDOW_MS } from "./probe-rotation.mjs";
+import { PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { selectDiscoveryProbeCandidates } from "./discovery-probes.mjs";
 import { selectActivityAwareProbeWallets,ACTIVITY_LOOKBACK_MS,ACTIVITY_ROWS_LIMIT } from "./activity-probes.mjs";
 import { summarizeLatencyEvidence } from "./latency-evidence.mjs";
