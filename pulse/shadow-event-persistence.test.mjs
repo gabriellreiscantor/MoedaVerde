@@ -110,3 +110,23 @@ test("benchmark verifies durable events before signal writes and stores audit me
  assert.match(code,/observeCs\.map\(async wallet/);
  assert.match(code,/activity_rows:activityRows/);
 });
+
+test("websocket capture is closed synchronously before any asynchronous writes",()=>{
+ const code=readFileSync(new URL("../supabase/functions/pulse-benchmark-feeds/index.ts",import.meta.url),"utf8");
+ const handler=code.indexOf("ws.onmessage = (message) => {");
+ const guard=code.indexOf("if (!captureActive) return;",handler);
+ const receive=code.indexOf("const receivedTsMs = Date.now();",handler);
+ const timer=code.indexOf("await new Promise((resolve) => setTimeout(resolve, durationMs));");
+ const close=code.indexOf("captureActive = false;",timer);
+ const snapshot=code.indexOf("const eventsAtCaptureClose = captured.length;",timer);
+ const sockets=code.indexOf('ws.close(1000, "benchmark-complete")',timer);
+ const persist=code.indexOf("const eventPersistence=await persistEvents(userId,captured)",timer);
+ const signals=code.indexOf("await persistSignals(userId,",timer);
+ assert.ok(handler>=0&&handler<guard&&guard<receive);
+ assert.ok(timer>=0&&timer<close&&close<snapshot&&snapshot<sockets&&sockets<persist&&persist<signals);
+ assert.match(code,/signalBySignature\.size!==signalsAtCaptureClose/);
+ assert.match(code,/captured\.length!==eventsAtCaptureClose/);
+ assert.match(code,/eventPersistence\.verified_event_count!==eventPersistence\.unique_event_count/);
+ assert.match(code,/throw new Error\("CAPTURE_PERSISTENCE_SNAPSHOT_MISMATCH"\)/);
+ assert.match(code,/capture_closed_before_persist=true/);
+});
