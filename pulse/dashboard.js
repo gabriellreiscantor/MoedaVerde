@@ -4,7 +4,7 @@ import { summarizeShadowCampaign, shouldContinueShadowCampaign, SHADOW_CAMPAIGN_
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,probeBusy:null,targetedObservation:null,campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -64,6 +64,7 @@ function bind(){
   el("refreshBtn").onclick=function(){refresh(true);};
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;
+  el("targetObserveBtn").onclick=observeTopCandidates;
   el("sampleOpenScanner").onclick=function(){
     var n=document.querySelector('[data-target="scanner"]');
     if(n)n.click();
@@ -96,10 +97,14 @@ async function refresh(){
       sb.from("pulse_signals").select("*",{count:"exact",head:true}).gte("decision_ts",since).eq("decision","SKIP"),
       sb.from("pulse_feed_benchmarks").select("probe_wallet,duration_ms,pumpdev_connected,pumpportal_connected,pumpdev_events,pumpportal_events,matched_signatures,pumpdev_first,pumpportal_first,ties,avg_pumpdev_minus_pumpportal_ms,winner,provider_status,created_at").order("created_at",{ascending:false}).limit(1),
       sb.from("pulse_scans").select("id,source,duration_ms,tokens_watched,trades_seen,candidate_count,status,metadata,created_at").order("created_at",{ascending:false}).limit(1),
-      sb.from("pulse_shadow_trades").select("signal_signature,wallet,mint,status,quote_provider,quote_method,shadow_stake_sol,entry_ts,entry_tokens,entry_spot_price_sol,entry_simulated_price_sol,entry_protocol_fee_sol,entry_price_impact_pct,cost_model_status,exit_reason,exit_ts,gross_pnl_sol,net_pnl_sol,hold_ms,max_favorable_excursion_pct,max_adverse_excursion_pct,last_mark_net_pnl_pct,created_at").order("created_at",{ascending:false}).limit(100)
+      sb.from("pulse_shadow_trades").select("signal_signature,wallet,mint,status,quote_provider,quote_method,shadow_stake_sol,entry_ts,entry_tokens,entry_spot_price_sol,entry_simulated_price_sol,entry_protocol_fee_sol,entry_price_impact_pct,cost_model_status,exit_reason,exit_ts,gross_pnl_sol,net_pnl_sol,hold_ms,max_favorable_excursion_pct,max_adverse_excursion_pct,last_mark_net_pnl_pct,created_at").order("created_at",{ascending:false}).limit(100),
+      sb.from("pulse_feed_benchmarks").select("created_at,provider_status").contains("provider_status",{probe_mode:"CANDIDATE_OBSERVE_ONLY"}).order("created_at",{ascending:false}).limit(1)
     ]);
-    if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error; if(results[6].error)throw results[6].error; if(results[7].error)throw results[7].error; if(results[8].error)throw results[8].error;
+    if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error; if(results[6].error)throw results[6].error; if(results[7].error)throw results[7].error; if(results[8].error)throw results[8].error; if(results[9].error)throw results[9].error;
     state.wallets=results[0].data||[]; state.events=results[1].data||[]; state.signals=results[2].data||[]; state.benchmark=(results[6].data&&results[6].data[0])||null; state.scan=(results[7].data&&results[7].data[0])||null; state.shadowTrades=results[8].data||[];
+    var lastTarget=results[9].data?.[0]||null;
+    state.targetedObservation=lastTarget?{...(lastTarget.provider_status?.targeted_observation||{}),
+      checked_at:lastTarget.created_at,provider_status:lastTarget.provider_status}:null;
     state.candidates=[];
     if(state.scan&&state.scan.id){
       var cr=await sb.from("pulse_wallet_candidates").select("address,buy_count,sell_count,buy_sol_total,max_buy_sol,unique_mints,activity_score,category_suggestion,created_at").eq("scan_id",state.scan.id).order("activity_score",{ascending:false}).limit(20);
@@ -121,7 +126,7 @@ function render(counts){
   var eng=state.signals.map(function(s){return s.engine_only_ms;});
   var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
   el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
-  renderStatus(); renderBenchmark(); renderScanner(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
+  renderStatus(); renderBenchmark(); renderScanner(); renderTargetedObservation(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
 }
 function renderStatus(){
   var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
@@ -276,6 +281,29 @@ function renderScanner(){
     return "<tr><td><b>#"+(i+1)+"</b></td><td class='mono' title='"+esc(c.address)+"'>"+esc(short(c.address,7))+"</td><td>"+Number(c.buy_sol_total||0).toFixed(3)+" SOL</td><td>"+Number(c.max_buy_sol||0).toFixed(3)+" SOL</td><td>"+Number(c.buy_count||0)+"</td><td>"+Number(c.unique_mints||0)+"</td><td><span class='"+(strong?"decision-pass":"muted")+" tip' data-tip='Força somente desta amostra. Não é categoria A/B/C do registry.'>"+(strong?"FORTE":"OBSERVAR")+" · "+Number(c.activity_score||0).toFixed(1)+"</span></td><td><span class='tip qualification' data-tip='"+esc(qNote)+"'>"+esc(qLabel)+" · "+esc(progressScans)+"/3 scans · "+esc(progressSol)+"/3 SOL</span></td></tr>";
   }).join("");
   el("candidateRows").innerHTML=html||"<tr><td colspan='8' class='empty'>O scan terminou, mas nenhuma wallet passou do filtro mínimo de 0,10 SOL nesta amostra.</td></tr>";
+}
+
+function renderTargetedObservation(){
+ var b=el("targetObserveBtn"),status=el("targetObserveStatus"),table=el("targetObserveRows");
+ if(!b||!status||!table)return;
+ b.disabled=Boolean(state.campaign.running||state.probeBusy);
+ var x=state.targetedObservation;
+ if(!x||!Array.isArray(x.observations)){
+  status.textContent="Nenhuma observação direcionada registrada. Clique em OBSERVAR TOP 2 · 30S.";
+  table.innerHTML="<tr><td colspan='6' class='empty'>Sem observação direcionada.</td></tr>";
+  return;
+ }
+ var total=x.observations.reduce(function(n,o){return n+Number(o.observed_events||0);},0);
+ status.textContent="Última observação "+fmtTime(x.checked_at)+": "+x.observations.length+
+   " candidatas C acompanhadas, "+total+" evento(s) únicos observados em 30s. "+
+   "Sem promoção, PASS ou execução real. Zero eventos não prova inatividade.";
+ table.innerHTML=x.observations.map(function(w){
+   return "<tr><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,7))+
+    "</td><td>"+esc(String(w.scanner_suggestion||"C"))+" (triagem)</td><td>"+
+    Number(w.observed_events||0)+"</td><td>"+
+    Number(w.observed_buys||0)+" / "+Number(w.observed_sells||0)+"</td><td>"+
+    Number(w.distinct_mints||0)+"</td><td>Somente C · NÃO APROVADA</td></tr>";
+ }).join("")||"<tr><td colspan='6' class='empty'>Nenhuma candidata elegível.</td></tr>";
 }
 
 function renderShadow(){
