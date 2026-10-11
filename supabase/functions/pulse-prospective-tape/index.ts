@@ -2,7 +2,9 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {persistCapturedEvents} from "./event-persistence.mjs";
 import {selectProspectiveWallets,strictCurvePrice,normalizeProspectiveTrade,
  prospectivePriceReport,PROSPECTIVE_WINDOW_MS,PROSPECTIVE_SIGNAL_CUTOFF_MS,
- PROSPECTIVE_MAX_TOKEN_STREAMS,PROSPECTIVE_MAX_SIGNALS,PROSPECTIVE_MAX_EVENTS
+ PROSPECTIVE_MAX_TOKEN_STREAMS,PROSPECTIVE_MAX_SIGNALS,PROSPECTIVE_MAX_EVENTS,
+ PROSPECTIVE_MAX_SEEN_SIGNATURES,PROSPECTIVE_TARGETS_MS,PROSPECTIVE_MAX_MARK_LAG_MS,
+ eligibleProspectiveSignal
 } from "./prospective-tape.mjs";
 
 // Explicit foreground RESEARCH only. Never updates registry, signals,
@@ -52,10 +54,18 @@ Deno.serve(async(req:Request)=>{
   const selectedSet=new Set(selected.map(w=>w.address));
   const signalList:Array<{signature:string;wallet:string;mint:string;at:number;price:number;subscription_requested:boolean}>=[];
   const tapeEvents:NonNullable<Event>[]=[];
-  const eventSignatures=new Set<string>();
+  // Signal baselines and first eligible marks only: this is not a general
+  // raw market-tape archive. High-rate messages are counted, not persisted.
+  const evidenceSignatures=new Set<string>();
+  const seenSignatures=new Set<string>();
+  const observedTargets=new Set<string>();
   const subscribedTokens=new Set<string>();
-  const signalSignatures=new Set<string>();
   const providerErrors:string[]=[];
+  const observedByWallet=new Map(selected.map(w=>[w.address,{
+   address:w.address,buys_seen:0,sells_seen:0,invalid_buy_quotes:0
+  }]));
+  let sourceTradeMessagesSeen=0,ignoredTradeMessages=0;
+  let duplicateMessages=0,signatureSetCapped=false;
   const startedAt=Date.now();
   const socket=new WebSocket("wss://pumpdev.io/ws");
   let connected=false,subscribed=false,captureActive=true,truncated=false;
@@ -83,33 +93,72 @@ Deno.serve(async(req:Request)=>{
       providerErrors.push("PUMPDEV_"+String(raw.code||raw.error||"PROVIDER_ERROR").slice(0,80));return;
     }
     const event=normalizeProspectiveTrade(raw,now);
-    if(!event||eventSignatures.has(event.signature))return;
-    // Account subscriptions observe target wallets, token subscriptions may
-    // observe ANY wallet. No untrusted wallet is allowed to start a signal.
-    const trackedWallet=selectedSet.has(event.wallet);
-    const trackedMint=subscribedTokens.has(event.mint);
-    if(!trackedWallet&&!trackedMint)return;
-    eventSignatures.add(event.signature);
-    if(tapeEvents.length>=PROSPECTIVE_MAX_EVENTS){
-      truncated=true;captureActive=false;resolveFinish();return;
+    if(!event)return;
+    if(seenSignatures.has(event.signature)){duplicateMessages++;return;}
+    if(seenSignatures.size>=PROSPECTIVE_MAX_SEEN_SIGNATURES){
+      signatureSetCapped=true;ignoredTradeMessages++;return;
     }
-    tapeEvents.push(event);
-    if(trackedWallet&&event.side==="BUY"&&
-       now-startedAt<=PROSPECTIVE_SIGNAL_CUTOFF_MS&&
-       signalList.length<PROSPECTIVE_MAX_SIGNALS&&
-       !signalSignatures.has(event.signature)){
-      signalSignatures.add(event.signature);
-      const price=strictCurvePrice(raw);
-      if(price==null)return; // invalid baseline cannot support a price markout.
-      let requested=subscribedTokens.has(event.mint);
-      if(!requested&&subscribedTokens.size<PROSPECTIVE_MAX_TOKEN_STREAMS){
-       try{
-        socket.send(JSON.stringify({method:"subscribeTokenTrade",keys:[event.mint]}));
-        subscribedTokens.add(event.mint);requested=true;
-       }catch{providerErrors.push("TOKEN_SUBSCRIPTION_SEND_FAILED");}
+    seenSignatures.add(event.signature);
+    sourceTradeMessagesSeen++;
+    const walletTracked=selectedSet.has(event.wallet);
+    const tokenTracked=subscribedTokens.has(event.mint);
+    if(!walletTracked&&!tokenTracked){ignoredTradeMessages++;return;}
+    let evidenceNeeded=false;
+    if(walletTracked){
+      const counter=observedByWallet.get(event.wallet);
+      if(counter){
+       if(event.side==="BUY")counter.buys_seen++;
+       if(event.side==="SELL")counter.sells_seen++;
+       if(event.side==="BUY"&&now-startedAt<=PROSPECTIVE_SIGNAL_CUTOFF_MS&&
+          strictCurvePrice(raw)==null)counter.invalid_buy_quotes++;
       }
-      signalList.push({signature:event.signature,wallet:event.wallet,mint:event.mint,
-       at:now,price,subscription_requested:requested});
+    }
+    // STRICT fairness: at most ONE valid BUY signal per recurring wallet.
+    // The busiest wallet can no longer occupy the other wallet's reserved slot.
+    if(eligibleProspectiveSignal({event,selectedWallets:selected,signals:signalList,
+       now,startedAt})){
+      if(subscribedTokens.size<PROSPECTIVE_MAX_TOKEN_STREAMS){
+       let subscribedToken=subscribedTokens.has(event.mint);
+       if(!subscribedToken){
+        try{
+         socket.send(JSON.stringify({method:"subscribeTokenTrade",keys:[event.mint]}));
+         subscribedTokens.add(event.mint);
+         subscribedToken=true;
+        }catch{providerErrors.push("TOKEN_SUBSCRIPTION_SEND_FAILED");}
+       }
+       if(subscribedToken){
+        signalList.push({signature:event.signature,wallet:event.wallet,mint:event.mint,
+         at:now,price:strictCurvePrice(raw)!,subscription_requested:true});
+        evidenceNeeded=true;
+       }
+      }
+    }
+    // Fixed 5/15/30 second targets, each backed by the FIRST valid later
+    // trade from another wallet on that same token. The provider does not
+    // independently ACK token subscriptions. Do not infer complete coverage.
+    if(tokenTracked&&strictCurvePrice(raw)!=null){
+      for(const sig of signalList){
+       if(sig.mint!==event.mint||sig.wallet===event.wallet||
+          sig.signature===event.signature||!sig.subscription_requested)continue;
+       for(const target of PROSPECTIVE_TARGETS_MS){
+        const key=sig.signature+":"+target;
+        if(observedTargets.has(key))continue;
+        if(now>=sig.at+target&&now<=sig.at+target+PROSPECTIVE_MAX_MARK_LAG_MS){
+          observedTargets.add(key);
+          evidenceNeeded=true;
+        }
+       }
+      }
+    }
+    if(evidenceNeeded&&!evidenceSignatures.has(event.signature)){
+      if(tapeEvents.length>=PROSPECTIVE_MAX_EVENTS){
+       truncated=true;ignoredTradeMessages++;
+      }else{
+       evidenceSignatures.add(event.signature);
+       tapeEvents.push(event);
+      }
+    }else if(!evidenceNeeded){
+      ignoredTradeMessages++;
     }
    }catch{providerErrors.push("INVALID_PROVIDER_MESSAGE");}
   };
@@ -119,7 +168,12 @@ Deno.serve(async(req:Request)=>{
   try{socket.close(1000,"prospective-window-closed");}catch{}
   const closedAt=Date.now();
   const report=prospectivePriceReport(signalList,tapeEvents,{startedAt,closedAt,
-   connected,subscribed,errors:providerErrors,truncated});
+   connected,subscribed,errors:providerErrors,truncated,
+   seenTradeMessages:sourceTradeMessagesSeen,
+   ignoredTradeMessages,
+   seenByWallet:[...observedByWallet.values()],
+   oversizedSignatureSet:signatureSetCapped});
+  report.duplicate_trade_messages=duplicateMessages;
   // Persist and verify source trade events BEFORE storing aggregate claims.
   // Missing rows cause a hard failure, not "zero price movement".
   const persistence=await persistCapturedEvents({userId,url,key:service,events:tapeEvents});
@@ -133,7 +187,8 @@ Deno.serve(async(req:Request)=>{
    feed_event_persistence:persistence,
    started_at:new Date(startedAt).toISOString(),
    ended_at:new Date(closedAt).toISOString(),
-   observed_window_ms:closedAt-startedAt};
+   observed_window_ms:closedAt-startedAt,
+   raw_traffic_disclosure:"Messages not supporting selected baselines or fixed target marks are counted but deliberately not persisted. This is a sparse research sample, not a full feed archive."};
   const bench={user_id:userId,probe_wallet:selected[0].address,
    duration_ms:closedAt-startedAt,pumpdev_connected:connected,
    pumpportal_connected:false,pumpdev_events:tapeEvents.length,
