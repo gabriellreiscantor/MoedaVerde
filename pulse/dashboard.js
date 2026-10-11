@@ -317,6 +317,11 @@ function renderScanner(){
   el("candidateRows").innerHTML=html||"<tr><td colspan='8' class='empty'>O scan terminou, mas nenhuma wallet passou do filtro mínimo de 0,10 SOL nesta amostra.</td></tr>";
 }
 
+function fmtRadarStamp(value){
+ var date=new Date(value);
+ return Number.isNaN(date.getTime())?"—":
+  date.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+}
 function renderRecurrenceRadar(){
  var x=state.recurrenceRadar||{},s=el("radarScans"),r=el("radarRepeated"),
   m=el("radarMultiMint"),note=el("radarNote"),body=el("radarRows");
@@ -349,7 +354,7 @@ function renderRecurrenceRadar(){
    "</td><td>"+Number(w.days_utc)+
    "</td><td>"+Number(w.distinct_mints)+
    "</td><td>"+Number(w.buys)+" / "+Number(w.sol).toFixed(3)+" SOL"+
-   "</td><td>"+fmtTime(w.first_scan_at)+" → "+fmtTime(w.last_scan_at)+
+   "</td><td>"+fmtRadarStamp(w.first_scan_at)+" → "+fmtRadarStamp(w.last_scan_at)+
    "</td><td>"+esc(names[w.status]||"AMOSTRA INCOMPLETA")+"</td></tr>";
  }).join("")||"<tr><td colspan='7' class='empty'>Nenhuma carteira observada nos scans consultados.</td></tr>";
 }
