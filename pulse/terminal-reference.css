@@ -153,6 +153,7 @@ body[data-pulse-view="home"] .op-main .pulse-ref{max-width:1500px;margin:0 auto}
 .pulse-ref .ref-bottom-note b{color:#d7f7d5}
 .pulse-ref .ref-note-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#bfff51;margin-right:5px}
 .pulse-ref .ref-mobile-metrics{display:none}
+.pulse-ref .ref-mobile-menu,.pulse-ref .ref-mobile-start{display:none}
 @media(max-width:1220px){
  .pulse-ref .ref-home-top{grid-template-columns:minmax(0,1.95fr) minmax(215px,.85fr)}
  .pulse-ref .ref-toolbar-counter:last-child{display:none}
@@ -170,13 +171,18 @@ body[data-pulse-view="home"] .op-main .pulse-ref{max-width:1500px;margin:0 auto}
 }
 @media(max-width:750px){
  body[data-pulse-view="home"] .app{display:block}
- body[data-pulse-view="home"] .app>.sidebar{min-height:0;padding:10px 14px;flex-direction:row;align-items:center;gap:4px}
+ body[data-pulse-view="home"] .app>.sidebar{display:none!important}
  body[data-pulse-view="home"] .app>.sidebar>.brand{padding:0}
  body[data-pulse-view="home"] .app>.sidebar .brand img{width:28px;height:28px}
  body[data-pulse-view="home"] .app>.sidebar nav,body[data-pulse-view="home"] .app>.sidebar .mode-card,
  body[data-pulse-view="home"] .app>.sidebar .product-switch,body[data-pulse-view="home"] .app>.sidebar .user-box{display:none}
  body[data-pulse-view="home"] .op-main{padding:12px 12px calc(90px + env(safe-area-inset-bottom,0px))}
- .pulse-ref .ref-toolbar{padding:0 2px 9px;margin-bottom:12px}
+ .pulse-ref .ref-toolbar{padding:0 2px 11px;margin-bottom:11px;display:grid;grid-template-columns:33px minmax(0,1fr) 33px;gap:7px}
+ .pulse-ref .ref-mobile-menu{display:grid;place-items:center;font-size:15px}
+ .pulse-ref .ref-brandline{justify-content:center;grid-column:2;grid-row:1}
+ .pulse-ref .ref-brandline .ref-brand-symbol{width:25px;height:25px}
+ .pulse-ref .ref-toolbar>.ref-icon-button:not(.ref-mobile-menu){grid-column:3;grid-row:1}
+ .pulse-ref .ref-toolbar-status{display:none}
  .pulse-ref .ref-brandline small{font-size:7px}
  .pulse-ref .ref-toolbar-status{gap:3px}
  .pulse-ref .ref-toolbar-counter{display:none}
@@ -205,6 +211,7 @@ body[data-pulse-view="home"] .op-main .pulse-ref{max-width:1500px;margin:0 auto}
  .pulse-ref .ref-chart-container{height:225px;margin-top:12px}
  .pulse-ref .ref-svg-chart{width:calc(100% + 28px);margin-left:-14px}
  .pulse-ref .ref-chart-footer{padding-top:10px}
+ .pulse-ref .ref-mobile-start{display:block;width:100%;margin-top:15px;min-height:48px;border-radius:8px;font-size:12px}
  .pulse-ref .ref-event-bubble{top:6%;right:6%;min-width:108px}
  .pulse-ref .ref-yaxis{left:1px;font-size:6px}
  .pulse-ref .ref-aside-panel{min-height:0;padding:15px}
