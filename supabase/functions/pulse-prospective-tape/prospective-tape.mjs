@@ -2,13 +2,25 @@
 // This measures sparse trades AFTER a monitored wallet BUY, from OTHER wallets.
 // It does not measure executable price, order fill, or a continuous price stream.
 export const PROSPECTIVE_WINDOW_MS=70000;
-export const PROSPECTIVE_SIGNAL_CUTOFF_MS=35000;
+export const PROSPECTIVE_SIGNAL_CUTOFF_MS=30000;
 export const PROSPECTIVE_TARGETS_MS=Object.freeze([5000,15000,30000]);
 export const PROSPECTIVE_MAX_MARK_LAG_MS=10000;
 export const PROSPECTIVE_MAX_WALLETS=2;
 export const PROSPECTIVE_MAX_TOKEN_STREAMS=2;
-export const PROSPECTIVE_MAX_SIGNALS=3;
-export const PROSPECTIVE_MAX_EVENTS=500;
+export const PROSPECTIVE_MAX_SIGNALS=2;
+// Only baselines and FIRST eligible price ticks are retained, not the entire
+// high-rate account feed. All ignored messages are counted, not silently lost.
+export const PROSPECTIVE_MAX_EVENTS=24;
+export const PROSPECTIVE_MAX_SEEN_SIGNATURES=15000;
+export const PROSPECTIVE_WINDOW_TOLERANCE_MS=100;
+export function eligibleProspectiveSignal({event,selectedWallets,signals,now,startedAt}){
+ if(!event||event.side!=="BUY"||!Array.isArray(selectedWallets)||!Array.isArray(signals)||
+   !Number.isFinite(now)||!Number.isFinite(startedAt)||now<startedAt)return false;
+ if(now-startedAt>PROSPECTIVE_SIGNAL_CUTOFF_MS||signals.length>=PROSPECTIVE_MAX_SIGNALS||
+   !selectedWallets.some(w=>w.address===event.wallet)||signals.some(s=>s.wallet===event.wallet))
+  return false;
+ return strictCurvePrice(event.raw)!=null;
+}
 export const WSOL="So11111111111111111111111111111111111111112";
 const BASE58=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const finite=v=>v!==null&&v!==undefined&&v!==""&&Number.isFinite(Number(v));
@@ -61,7 +73,10 @@ export function normalizeProspectiveTrade(raw,nowMs){
   tokenAmount:finite(raw.tokenAmount)?Number(raw.tokenAmount):null,
   pool:raw.pool==null?null:String(raw.pool),raw};
 }
-export function prospectivePriceReport(signals,events,{startedAt,closedAt,connected,subscribed,errors=[],truncated=false}){
+export function prospectivePriceReport(signals,events,{
+ startedAt,closedAt,connected,subscribed,errors=[],truncated=false,
+ seenTradeMessages=0,ignoredTradeMessages=0,seenByWallet=[],oversizedSignatureSet=false
+}){
  if(!Array.isArray(signals)||!Array.isArray(events)||!Number.isFinite(startedAt)||
   !Number.isFinite(closedAt)||closedAt<startedAt)
   throw new TypeError("PROSPECTIVE_REPORT_INVALID");
@@ -79,7 +94,7 @@ export function prospectivePriceReport(signals,events,{startedAt,closedAt,connec
   for(const target of PROSPECTIVE_TARGETS_MS){
    let status="NO_INDEPENDENT_TRADE_QUOTE",tick=null;
    if(!out.signal_eligible_for_followup)status="NO_TOKEN_STREAM_SLOT";
-   else if(sig.at+target>closedAt)status="WINDOW_CENSORED_BEFORE_TARGET";
+   else if(sig.at+target+PROSPECTIVE_MAX_MARK_LAG_MS>closedAt)status="WINDOW_CENSORED_BEFORE_TARGET";
    else {
     tick=tape.find(e=>e.mint===sig.mint&&e.wallet!==sig.wallet&&
      e.signature!==sig.signature&&e.receivedTsMs>=sig.at+target&&
@@ -100,7 +115,23 @@ export function prospectivePriceReport(signals,events,{startedAt,closedAt,connec
   return out;
  });
  const observed=output.reduce((n,s)=>n+s.followups.filter(f=>f.status==="OBSERVED_OTHER_WALLET_TRADE").length,0);
- return {status:!connected||!subscribed||errors.length||truncated?"INCOMPLETE_PROSPECTIVE_COLLECTION":"PROSPECTIVE_SPARSE_TAPE_RESEARCH",
+ const measuredMs=closedAt-startedAt;
+ const fullWindow=measuredMs>=PROSPECTIVE_WINDOW_MS-PROSPECTIVE_WINDOW_TOLERANCE_MS;
+ const walletsInSignals=new Set(output.map(s=>s.wallet));
+ const byWallet=seenByWallet.map(row=>({
+  address:String(row.address),buys_seen:Number(row.buys_seen||0),
+  sells_seen:Number(row.sells_seen||0),invalid_buy_quotes:Number(row.invalid_buy_quotes||0),
+  selected_for_followup:walletsInSignals.has(String(row.address))
+ }));
+ return {status:!connected||!subscribed||errors.length||truncated||!fullWindow||oversizedSignatureSet?
+    "INCOMPLETE_PROSPECTIVE_COLLECTION":"PROSPECTIVE_SPARSE_TAPE_RESEARCH",
+  policy_revision:"FAIR_ONE_SIGNAL_PER_WALLET_SPARSE_EVIDENCE_V2",
+  full_window_elapsed:fullWindow,measured_window_ms:measuredMs,
+  source_trade_messages_seen:seenTradeMessages,
+  intentionally_unsampled_trade_messages:ignoredTradeMessages,
+  seen_by_wallet:byWallet,
+  signature_dedupe_cap_reached:Boolean(oversizedSignatureSet),
+  bounded_evidence_policy:"BASELINE_AND_FIRST_VALID_OTHER_WALLET_TRADE_PER_TARGET",
   signals:output.length,observed_markouts:observed,targets_per_signal:PROSPECTIVE_TARGETS_MS.length,
   wallets_observed:[...new Set(output.map(s=>s.wallet))].length,
   followups:output,raw_event_count:events.length,unique_event_count:tape.length,
