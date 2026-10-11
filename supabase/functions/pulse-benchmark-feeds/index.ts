@@ -323,7 +323,9 @@ Deno.serve(async (req: Request) => {
       counts:{active_B:0,active_C:targeted.eligible_count||0,
         selected_B:0,selected_C:targeted.selected.length,
         selected_total:targeted.selected.length,total_available:targeted.eligible_count||0},
-      rotation_policy:"TOP_2_LATEST_SCANNER_OBSERVE_ONLY_C"
+      rotation_policy:"TOP_2_LATEST_SCANNER_OBSERVE_ONLY_C",
+      activity_probe:{mode:"TARGETED_SCANNER_C_ONLY",eligible_C_count:0,
+        priority_selected:false,last_observed_activity_at:null}
     } : selectActivityAwareProbeWallets(
       registry,probeLookup.activity_rows,
       Math.floor(selectionNowMs / PROBE_WINDOW_MS),WALLET_PROBE_SLOTS,selectionNowMs);
