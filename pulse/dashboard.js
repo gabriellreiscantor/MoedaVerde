@@ -1046,6 +1046,101 @@ async function benchmarkFeeds(){
 }
 
 
+// Foreground campaign only. Each confirmed window is written by the existing
+// Edge Function; reloads can reconstruct evidence from pulse_feed_benchmarks.
+async function startTargetedSeries(){
+ var series=state.targetedSeries;
+ if(series.running||state.campaign.running||state.probeBusy)
+  return pulseToast("Conclua a coleta em andamento antes de acompanhar o Top 2.");
+ if(!state.session?.user?.id)return pulseToast("Entre no Pulse antes de iniciar o acompanhamento.");
+ if(document.visibilityState!=="visible")
+  return pulseToast("Mantenha a aba aberta e visível para acompanhar o Top 2.");
+ const scanId=state.scan?.id,userId=state.session.user.id;
+ if(!isCurrentTargetedScan(state.scan,scanId))
+  return pulseToast("O último scanner expirou ou não concluiu. Use ESCANEAR 30S.");
+ Object.assign(series,{running:true,stopRequested:false,windows:0,status:"Validando o scanner do Top 2..."});
+ state.probeBusy="target_series";
+ renderTargetedSeries();
+ try{
+  let pinnedAddresses=null;
+  for(let i=0;i<TARGETED_SERIES_WINDOWS;i++){
+   if(i>0){
+    series.status="Pausa supervisionada de 30s antes da janela "+(i+1)+"/"+TARGETED_SERIES_WINDOWS+".";
+    renderTargetedSeries();
+    // Check visibility, user and stop requests DURING the interval, not after.
+    for(let elapsed=0;elapsed<TARGETED_SERIES_GAP_MS;elapsed+=1000){
+     const gate=canContinueTargetedSeries({windows:series.windows,
+      stopRequested:series.stopRequested,pageVisible:document.visibilityState==="visible",
+      sameUser:state.session?.user?.id===userId,
+      scanValid:isCurrentTargetedScan(state.scan,scanId)});
+     if(!gate.continue)break;
+     await new Promise(resolve=>setTimeout(resolve,Math.min(1000,TARGETED_SERIES_GAP_MS-elapsed)));
+    }
+   }
+   const gate=canContinueTargetedSeries({windows:series.windows,
+    stopRequested:series.stopRequested,pageVisible:document.visibilityState==="visible",
+    sameUser:state.session?.user?.id===userId,
+    scanValid:isCurrentTargetedScan(state.scan,scanId)});
+   if(!gate.continue){
+    const reason={STOP_REQUESTED:"Parada solicitada pelo usuário.",
+     PAGE_NOT_VISIBLE:"A aba deixou de ficar visível.",
+     SESSION_CHANGED:"Sessão alterada.",
+     SCAN_EXPIRED_OR_CHANGED:"Scanner expirou ou mudou.",
+     SERIES_LIMIT_REACHED:"As três janelas foram concluídas."};
+    series.status=(reason[gate.reason]||gate.reason)+" Histórico gravado até aqui: "+
+      series.windows+" janela(s).";
+    break;
+   }
+   series.status="Janela "+(i+1)+"/"+TARGETED_SERIES_WINDOWS+
+     ": observando as mesmas duas carteiras C por 30 segundos (SHADOW ONLY).";
+   renderTargetedSeries();
+   const result=await sb.functions.invoke("pulse-benchmark-feeds",{
+    body:{duration_ms:TARGETED_SERIES_WINDOW_MS,mode:"candidate_observation",expected_scan_id:scanId}
+   });
+   if(result.error||!result.data||result.data.ok!==true)
+    throw new Error("Falha na janela "+(i+1)+": "+
+      String(result.data?.error||result.error?.message||"FEED_UNAVAILABLE"));
+   const d=result.data,obs=d.targeted_observation;
+   if(state.session?.user?.id!==userId)
+    throw new Error("A sessão mudou, interrompendo o acompanhamento.");
+   if(d.observation_mode!=="CANDIDATE_OBSERVE_ONLY"||
+      obs?.scan_id!==scanId||obs?.count!==2||!Array.isArray(obs?.observations)||
+      obs.observations.length!==2||obs.observations.some(x=>x.category!=="C"||
+        x.automatically_promoted!==false)||
+      d.shadow_entries_created!==0||d.shadow_quote_quality?.pass_signals!==0||
+      d.event_persistence?.capture_closed_before_persist!==true||
+      d.event_persistence?.missing_event_count!==0)
+    throw new Error("Amostra ou proteção SHADOW não validada; lote interrompido.");
+   const addresses=obs.observations.map(x=>x.address).sort();
+   if(pinnedAddresses&&JSON.stringify(addresses)!==JSON.stringify(pinnedAddresses))
+    throw new Error("As carteiras selecionadas mudaram; não misturar janelas.");
+   pinnedAddresses=addresses;
+   series.windows++;
+   series.status="Janela "+series.windows+"/"+TARGETED_SERIES_WINDOWS+
+     " concluída. "+obs.observations.reduce((n,x)=>n+Number(x.observed_events||0),0)+
+     " evento(s) observados, sem ordens e sem promoção.";
+   await refresh();
+   renderTargetedSeries();
+  }
+  if(series.windows===TARGETED_SERIES_WINDOWS){
+   series.status="Acompanhamento completo: 3 janelas de 30s, com pausas. "+
+     "Consulte o histórico por carteira abaixo; atividade não comprova lucro.";
+   pulseToast("Top 2: três janelas supervisionadas registradas e auditadas.");
+  }
+ }catch(e){
+  series.status="Lote interrompido após "+series.windows+" janela(s): "+
+   String(e?.message||"erro desconhecido").slice(0,160)+
+   ". O histórico já persistido foi preservado.";
+  console.error("Pulse targeted series",e);
+  pulseToast("Acompanhamento interrompido; consulte o motivo na seção Scanner.");
+ }finally{
+  series.running=false;
+  state.probeBusy=null;
+  renderTargetedSeries();
+  try{await refresh();}catch(e){console.error("Refresh targeted series",e);}
+ }
+}
+
 async function observeTopCandidates(){
  if(state.campaign.running||state.probeBusy)
   return pulseToast("Conclua a observação em andamento antes de iniciar outra.");
