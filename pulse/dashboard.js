@@ -750,7 +750,7 @@ function renderWalletSamples(){
    w.textContent=b.textContent=s.textContent="—";
    note.textContent=a?.status==="DATA_UNAVAILABLE"?
      "Falha ao consultar uma fonte. Não é possível afirmar que não houve atividade.":
-     "Atualize a análise SHADOW para consultar as janelas registradas.";
+     "Para descobrir candidatas, clique em IR PARA O SCANNER e depois em ESCANEAR 30S. A atualização do relatório fica na seção Shadow.";
    rows.innerHTML="<tr><td colspan='5' class='empty'>Sem evidência suficiente.</td></tr>";
    c.textContent="Nenhuma wallet foi promovida; sem dados suficientes não há qualificação.";
    if(qualityEl)qualityEl.textContent="Fonte dos sinais: evidência incompleta, sem autorização para promoção ou execução.";
