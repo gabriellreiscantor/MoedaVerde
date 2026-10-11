@@ -241,3 +241,10 @@ body[data-pulse-view="home"] .op-main .pulse-ref{max-width:1500px;margin:0 auto}
 }
 /* Keep contrast on non-home pages as originally implemented */
 body:not([data-pulse-view="home"]) .pulse-ref{display:none}
+
+/* Manual data refresh in the chart header (does not invoke trading). */
+.pulse-ref .ref-chart-controls{display:inline-flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
+.pulse-ref .ref-refresh-button{background:rgba(183,255,77,.055);border:1px solid rgba(183,255,77,.25);border-radius:6px;color:#c6fa88;cursor:pointer;padding:7px 10px;font-family:inherit;font-size:10px;font-weight:750;white-space:nowrap;min-height:34px}
+.pulse-ref .ref-refresh-button:hover{background:rgba(183,255,77,.14)}
+.pulse-ref .ref-refresh-button:focus-visible{outline:2px solid #bdff50;outline-offset:3px}
+@media(max-width:750px){.pulse-ref .ref-chart-controls{gap:6px}.pulse-ref .ref-refresh-button{min-height:36px;padding:8px;font-size:9px}}

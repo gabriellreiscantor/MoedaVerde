@@ -188,6 +188,7 @@ function bind(){
   });
   el("logoutBtn").onclick=function(){sb.auth.signOut();};
   el("refreshBtn").onclick=function(){refresh(true);};
+  el("opRefreshBtn").onclick=function(){pulseToast("Consultando dados do Pulse…");refresh(true);};
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   el("opBenchmarkMobileBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;

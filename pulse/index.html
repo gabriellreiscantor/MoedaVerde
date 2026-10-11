@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="./dashboard.css?v=20261009-mobile-v2">
 <link rel="stylesheet" href="./home-dashboard.css?v=20261010-op-home-v1">
-<link rel="stylesheet" href="./terminal-reference.css?v=20261011-littlebee-ref-v1">
+<link rel="stylesheet" href="./terminal-reference.css?v=20261011-littlebee-ref-v2">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -101,7 +101,7 @@
               <div class="ref-balance-number">— <span>SOL</span></div>
               <span class="ref-balance-sub">Sem carteira LIVE conectada</span>
             </div>
-            <div class="ref-chart-caption"><div><b>Atividade capturada</b><small id="opChartRange">Aguardando amostra do feed</small></div><span class="ref-caption-legend"><i></i> EVENTOS / SHADOW</span></div>
+            <div class="ref-chart-caption"><div><b>Atividade capturada</b><small id="opChartRange">Aguardando amostra do feed</small></div><div class="ref-chart-controls"><span class="ref-caption-legend"><i></i> EVENTOS / SHADOW</span><button type="button" id="opRefreshBtn" class="ref-refresh-button" aria-label="Atualizar dados do Pulse" title="Consultar novamente o feed e as carteiras">↻ Atualizar</button></div></div>
             <div class="ref-chart-container" id="opActivityChart" aria-label="Gráfico de atividade observacional do feed, sem relação com preço ou lucro">
               <div class="ref-yaxis" aria-hidden="true"><span>ALTA</span><span>MÉDIA</span><span>BAIXA</span></div>
               <svg class="ref-svg-chart" viewBox="0 0 1000 240" preserveAspectRatio="none" role="img" aria-label="Curva de quantidade de eventos capturados em intervalos de tempo; não representa preço nem rentabilidade">
@@ -683,6 +683,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261011-terminal-ref-v1"></script>
+<script type="module" src="./dashboard.js?v=20261011-terminal-ref-v2"></script>
 </body>
 </html>
