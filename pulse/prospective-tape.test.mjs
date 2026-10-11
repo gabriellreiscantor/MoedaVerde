@@ -163,5 +163,5 @@ test("optional UI cannot trade, and only selected observations are persisted",()
  assert.match(src,/ignoredTradeMessages/);
  assert.doesNotMatch(src,/resolveFinish\(\);return;\s*\}\s*tapeEvents\.push\(event\)/);
  assert.match(src,/tapeEvents\.push\(event\)/);
- assert.match(src,/report\.duplicate_trade_messages/);
+ assert.match(src,/duplicate_trade_messages:duplicateMessages/);
 });
