@@ -847,9 +847,9 @@ function renderShadowCampaign(){
   el("campaignStartBtn").textContent=replay?
     "INICIAR LOTE DE REPLAY SHADOW":"INICIAR LOTE SHADOW";
   el("campaignStopBtn").disabled=!b.running||b.stopRequested;
-  for(var key of ["benchmarkFeedsBtn","scanWalletsBtn","exitWindowBtn"]){
+  for(var key of ["benchmarkFeedsBtn","scanWalletsBtn","exitWindowBtn","targetObserveBtn"]){
     var btn=el(key);
-    if(btn)btn.disabled=b.running;
+    if(btn)btn.disabled=Boolean(b.running||state.probeBusy);
   }
 }
 
@@ -891,6 +891,7 @@ async function readShadowCampaignProgress(){
 async function startShadowCampaign(){
   var b=state.campaign;
   if(b.running)return;
+  if(state.probeBusy)return pulseToast("Uma observação está em andamento.");
   if(!state.session?.user?.id){pulseToast("Faça login no Pulse antes de coletar.");return;}
   if(document.visibilityState!=="visible"){
     pulseToast("Mantenha o Pulse aberto e visível para iniciar a coleta.");return;
@@ -974,9 +975,10 @@ async function startShadowCampaign(){
 }
 
 async function benchmarkFeeds(){
+  if(state.probeBusy)return pulseToast("Outra observação está em andamento.");
   if(state.campaign.running)return pulseToast("Há um lote SHADOW em execução. Aguarde ou solicite a parada.");
   var btn=el("benchmarkFeedsBtn");
-  btn.disabled=true; btn.textContent="OBSERVANDO 30S…";
+  state.probeBusy="benchmark";btn.disabled=true; btn.textContent="OBSERVANDO 30S…";
   try{
     var r=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:30000}});
     if(r.error) throw r.error;
@@ -994,15 +996,50 @@ async function benchmarkFeeds(){
     console.error("pulse feed benchmark",e);
     pulseToast("Benchmark com erro. O último resultado válido foi mantido.");
   }finally{
-    btn.disabled=false; btn.textContent="OBSERVAR CANDIDATAS 30S";
+    state.probeBusy=null;btn.disabled=false; btn.textContent="OBSERVAR CANDIDATAS 30S";
   }
 }
 
 
+async function observeTopCandidates(){
+ if(state.campaign.running||state.probeBusy)
+  return pulseToast("Conclua a observação em andamento antes de iniciar outra.");
+ if(!state.session?.user?.id)return pulseToast("Entre no Pulse antes de observar candidatas.");
+ if(document.visibilityState!=="visible")
+  return pulseToast("Mantenha o Pulse visível durante a observação supervisionada.");
+ var btn=el("targetObserveBtn");
+ state.probeBusy="target";btn.disabled=true;btn.textContent="OBSERVANDO TOP 2…";
+ el("targetObserveStatus").textContent="Acompanhando duas candidatas do último scanner por 30 segundos. SHADOW ONLY.";
+ try{
+  var r=await sb.functions.invoke("pulse-benchmark-feeds",{
+    body:{duration_ms:30000,mode:"candidate_observation"}
+  });
+  if(r.error)throw r.error;
+  var data=r.data||{},obs=data.targeted_observation;
+  if(!data.ok||data.observation_mode!=="CANDIDATE_OBSERVE_ONLY"||
+     !obs||!Array.isArray(obs.observations)||
+     Number(data.shadow_entries_created||0)!==0)
+    throw new Error(data.error||"OBSERVACAO_DIRECIONADA_INVALIDA");
+  state.targetedObservation={...obs,checked_at:data.checked_at};
+  pulseToast("Top 2 observado: "+obs.observations.reduce(function(n,w){return n+Number(w.observed_events||0);},0)+
+    " evento(s). Nenhuma operação real ou promoção.");
+  await refresh();
+ }catch(e){
+  console.error("pulse targeted observe",e);
+  el("targetObserveStatus").textContent="Não foi possível concluir a observação. "+
+   "Se o último scanner tiver mais de 24 horas, use ESCANEAR 30S antes de tentar novamente.";
+  pulseToast("Observação dirigida indisponível. As wallets continuam sem alteração.");
+ }finally{
+  state.probeBusy=null;btn.disabled=false;btn.textContent="OBSERVAR TOP 2 · 30S";
+  renderTargetedObservation();
+ }
+}
+
 async function scanWallets(){
+  if(state.probeBusy)return pulseToast("Outra observação está em andamento.");
   if(state.campaign.running)return pulseToast("Pause o lote SHADOW antes de iniciar um scanner separado.");
   var btn=el("scanWalletsBtn");
-  btn.disabled=true; btn.textContent="ESCANEANDO 30S…";
+  state.probeBusy="scanner";btn.disabled=true; btn.textContent="ESCANEANDO 30S…";
   el("scanState").textContent="AO VIVO";
   try{
     var r=await sb.functions.invoke("pulse-scan-wallets",{body:{duration_ms:30000}});
@@ -1016,15 +1053,16 @@ async function scanWallets(){
     pulseToast("Scanner não concluiu. Vou manter os dados anteriores.");
     el("scanState").textContent="ERRO";
   }finally{
-    btn.disabled=false; btn.textContent="ESCANEAR 30S";
+    state.probeBusy=null;btn.disabled=false; btn.textContent="ESCANEAR 30S";
   }
 }
 
 
 async function runExitWindow(){
+  if(state.probeBusy)return pulseToast("Outra observação está em andamento.");
   if(state.campaign.running)return pulseToast("Lote SHADOW em execução. Use o Exit Engine manual após a parada.");
   var btn=el("exitWindowBtn");
-  btn.disabled=true; btn.textContent="EXIT V2 MONITORANDO 30S…";
+  state.probeBusy="exit";btn.disabled=true; btn.textContent="EXIT V2 MONITORANDO 30S…";
   try{
     var r=await sb.functions.invoke("pulse-exit-window",{body:{duration_ms:30000}});
     if(r.error) throw r.error;
@@ -1041,6 +1079,6 @@ async function runExitWindow(){
     console.error("pulse exit window",e);
     pulseToast("Exit Engine com erro. Nenhuma posição real foi afetada.");
   }finally{
-    btn.disabled=false; btn.textContent="RODAR EXIT V2 · 30S";
+    state.probeBusy=null;btn.disabled=false; btn.textContent="RODAR EXIT V2 · 30S";
   }
 }
