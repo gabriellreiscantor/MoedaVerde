@@ -302,6 +302,13 @@ Deno.serve(async (req: Request) => {
   if(body.mode!=null && body.mode!=="candidate_observation")
     return json({ok:false,error:"UNSUPPORTED_PROBE_MODE"},400);
   const targetedMode=body.mode==="candidate_observation";
+  // Only an exact previously displayed scanner ID may pin a multi-window
+  // series; never accept wallet addresses or eligibility from the client.
+  const expectedScanId=body.expected_scan_id;
+  if(targetedMode&&expectedScanId!=null&&
+    (typeof expectedScanId!=="string"||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(expectedScanId)))
+    return json({ok:false,error:"INVALID_EXPECTED_SCANNER_ID"},400);
 
   // PumpPortal is benchmark-only: never block valid PumpDev SHADOW
   // observations because the secondary provider is unavailable.
@@ -318,6 +325,9 @@ Deno.serve(async (req: Request) => {
     const selectionNowMs=Date.now();
     const targeted=targetedMode?
       await loadTargetedCandidates(userId,probeLookup.registry_all):null;
+    if(targetedMode&&expectedScanId!=null&&targeted?.scan_id!==expectedScanId)
+      return json({ok:false,error:"TARGETED_SCANNER_CHANGED",mode:"candidate_observation",
+        requires_scanner:true},409);
     const selection = targetedMode ? {
       selected:targeted.selected,
       counts:{active_B:0,active_C:targeted.eligible_count||0,
