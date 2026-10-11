@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050907">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700;750;800;900&display=swap" rel="stylesheet">
 <title>MoedaVerde Pulse</title>
 <link rel="icon" type="image/png" sizes="32x32" href="../web/assets/icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="../web/assets/icons/favicon-16.png">
@@ -11,6 +14,7 @@
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="./dashboard.css?v=20261009-mobile-v2">
 <link rel="stylesheet" href="./home-dashboard.css?v=20261010-op-home-v1">
+<link rel="stylesheet" href="./terminal-reference.css?v=20261011-littlebee-ref-v1">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -66,69 +70,94 @@
       </div>
     </header>
 
-    <section id="home" class="section op-page" aria-labelledby="homeTitle">
-      <div class="op-heading">
-        <div><span class="op-mini">PAINEL OPERACIONAL</span><h2 id="homeTitle">Seu centro de operações.</h2>
-          <p>Capital, carteiras e resultados em um só lugar. Pesquisa e diagnóstico continuam no Laboratório, sem misturar retornos observados com lucro.</p></div>
-        <div class="op-hero-controls"><button class="op-button op-security-open" type="button">⌁ Estado de segurança</button></div>
-      </div>
-      <div class="op-grid">
-        <article class="op-card op-balance" aria-label="Saldo operacional indisponível">
-          <div><div class="op-mini">SALDO DA WALLET PULSE</div><div class="op-balance-amount">— <small>SOL</small></div>
-            <p class="op-sub">Carteira operacional LIVE não conectada. Sem valores inventados e sem ordens reais.</p></div>
-          <div class="op-balance-actions">
-            <button class="op-button op-button-primary op-security-open" type="button">▷ INICIAR</button>
-            <button class="op-button op-navigate" type="button" data-target="settings">⚙ Ajustes</button>
+    <section id="home" class="section op-page pulse-ref" aria-labelledby="homeTitle">
+      <header class="ref-toolbar">
+        <div class="ref-brandline"><span class="ref-brand-symbol">✦</span><div><span class="ref-brandname">MOEDAVERDE <em>PULSE</em></span><small>TERMINAL DE OPERAÇÕES</small></div></div>
+        <div class="ref-toolbar-status" aria-label="Situação do sistema">
+          <span class="ref-status"><i></i> SHADOW / PESQUISA</span>
+          <span class="ref-toolbar-counter"><span id="opSampleEvents">—</span> eventos na amostra</span>
+          <span class="ref-toolbar-counter">LIVE <b>BLOQUEADO</b></span>
+        </div>
+        <button type="button" class="ref-icon-button op-navigate" data-target="settings" aria-label="Abrir configurações">⚙</button>
+        <button type="button" class="op-button op-button-primary op-security-open">▷ INICIAR</button>
+      </header>
+
+      <div class="ref-home-top">
+        <div class="ref-main-pane">
+          <div class="ref-mobile-metrics">
+            <div class="ref-mobile-metric"><span>WALLETS</span><strong id="opWalletCount">—</strong><small>MONITORADAS</small></div>
+            <div class="ref-mobile-metric"><span>ATIVIDADE</span><strong id="opMobileEvents">—</strong><small>NA AMOSTRA</small></div>
+            <div class="ref-mobile-metric"><span>PREÇOS</span><strong id="opTapeMarks">—</strong><small>OBSERVADOS</small></div>
           </div>
-        </article>
-        <div class="op-kpis" aria-label="Indicadores reais indisponíveis">
-          <article class="op-card op-kpi"><div class="op-mini">P/L REAL DO DIA</div><div class="op-kpi-value">—</div><div class="op-kpi-note">Sem histórico LIVE reconciliado</div></article>
-          <article class="op-card op-kpi"><div class="op-mini">P/L REAL ACUMULADO</div><div class="op-kpi-value">—</div><div class="op-kpi-note">Não utiliza P/L SHADOW</div></article>
-          <article class="op-card op-kpi"><div class="op-mini">POSIÇÕES REAIS ABERTAS</div><div class="op-kpi-value">—</div><div class="op-kpi-note">Sem executor LIVE validado</div></article>
-          <article class="op-card op-kpi"><div class="op-mini">TAXA DE ACERTO REAL</div><div class="op-kpi-value">—</div><div class="op-kpi-note">Requer fechamentos auditados</div></article>
+
+          <article class="ref-chart-card" aria-label="Painel de saldo e atividade observada">
+            <div class="ref-chart-head">
+              <div><span class="ref-overline">VISÃO GERAL / PERFORMANCE</span><h2 id="homeTitle">Balance <span class="ref-quiet">/ Live</span></h2></div>
+              <span class="ref-chart-range">AMOSTRA RECENTE <span aria-hidden="true">⌄</span></span>
+            </div>
+            <div class="ref-center-balance">
+              <span class="ref-balance-label">SALDO DA WALLET PULSE</span>
+              <div class="ref-balance-number">— <span>SOL</span></div>
+              <span class="ref-balance-sub">Sem carteira LIVE conectada</span>
+            </div>
+            <div class="ref-chart-caption"><div><b>Atividade capturada</b><small id="opChartRange">Aguardando amostra do feed</small></div><span class="ref-caption-legend"><i></i> EVENTOS / SHADOW</span></div>
+            <div class="ref-chart-container" id="opActivityChart" aria-label="Gráfico de atividade observacional do feed, sem relação com preço ou lucro">
+              <div class="ref-yaxis" aria-hidden="true"><span>ALTA</span><span>MÉDIA</span><span>BAIXA</span></div>
+              <svg class="ref-svg-chart" viewBox="0 0 1000 240" preserveAspectRatio="none" role="img" aria-label="Curva de quantidade de eventos capturados em intervalos de tempo; não representa preço nem rentabilidade">
+                <defs>
+                  <linearGradient id="opLimeArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#b7ff4b" stop-opacity=".39"/><stop offset="70%" stop-color="#7ce635" stop-opacity=".085"/><stop offset="100%" stop-color="#7ce635" stop-opacity="0"/></linearGradient>
+                  <filter id="opLimeGlow" x="-50%" y="-100%" width="200%" height="300%"><feGaussianBlur stdDeviation="5"/></filter>
+                </defs>
+                <path class="ref-grid-line" d="M0 38 H1000 M0 91 H1000 M0 145 H1000 M0 199 H1000"/>
+                <path id="opActivityArea" d="" fill="url(#opLimeArea)"/>
+                <path id="opActivityGlow" d="" stroke="#a9ff3b" stroke-width="9" stroke-opacity=".32" filter="url(#opLimeGlow)" fill="none"/>
+                <path id="opActivityLine" d="" stroke="#b4ff4d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                <circle id="opActivityDot" r="7" cx="0" cy="0" stroke="#d9ff9d" stroke-width="2" fill="#abff38" visibility="hidden"/>
+              </svg>
+              <div id="opChartEmpty" class="ref-chart-empty">Aguardando eventos suficientes para exibir uma curva real</div>
+              <div id="opEventBubble" class="ref-event-bubble" hidden><span>ÚLTIMO INTERVALO</span><b id="opBubbleCount">—</b><small>trades da amostra</small></div>
+            </div>
+            <div class="ref-chart-footer"><span id="opFeedWhen">Nenhuma atividade recente confirmada</span><span id="opChartSummary">PESQUISA / NÃO É PNL</span></div>
+          </article>
         </div>
+
+        <aside class="ref-aside-panel">
+          <div class="ref-aside-heading"><span class="ref-overline">GESTÃO OPERACIONAL</span><h3>Position &amp; risk</h3></div>
+          <div class="ref-settings-grid">
+            <div><span>REDE</span><strong>SOLANA</strong></div><div><span>MODO</span><strong>SHADOW</strong></div>
+            <div><span>TIPO</span><strong>MONITORAMENTO</strong></div><div><span>EXECUÇÃO</span><strong class="ref-offline">DESLIGADA</strong></div>
+          </div>
+          <div class="ref-divider"></div>
+          <div class="ref-aside-heading"><span class="ref-overline">STATUS DO COLETOR</span><h3>Auto research</h3></div>
+          <div class="ref-pilot-progress"><div class="ref-pilot-total"><strong id="opPilotProgress">—</strong><span>TENTATIVAS</span></div><div id="opPilotState" class="ref-subdued">Consultando agendamento…</div></div>
+          <div class="ref-aside-heading"><span class="ref-overline">COTAÇÕES FUTURAS</span><p id="opTapeMeta" class="ref-subdued">Aguardando trilha prospectiva</p></div>
+          <button class="ref-lime-cta op-navigate" data-target="lab" type="button">ABRIR LABORATÓRIO <span>↗</span></button>
+          <div class="ref-aside-foot"><span><i></i> Proteção LIVE ativa</span><span>Sem ordens reais</span></div>
+        </aside>
       </div>
-      <div class="op-subgrid">
-        <article class="op-card">
-          <div class="op-card-heading"><div><div class="op-card-title">Evolução do capital</div>
-            <div class="op-sub">Curva de resultados reais, apenas quando houver execuções comprovadas.</div></div>
-            <span class="op-label">NÃO DISPONÍVEL</span></div>
-          <div class="op-empty-chart"><div class="op-chart-arrow" aria-hidden="true">↗</div>
-            <div class="op-empty-title">Aguardando histórico operacional</div>
-            <p class="op-empty-text">Nenhum gráfico fictício. Aqui entra a curva de capital validada com taxas e transações confirmadas.</p></div>
+
+      <div class="ref-bottom-grid">
+        <article class="ref-small-feature">
+          <div class="ref-feature-top"><span>01 / PESQUISA</span><span>✦</span></div>
+          <div class="ref-feature-glow" aria-hidden="true"><span class="ref-coin-ring">◈</span></div>
+          <h3>Monitoramento inteligente.</h3>
+          <p>Carteiras recorrentes e eventos capturados, sem operações reais.</p>
+          <button class="ref-feature-cta op-navigate" type="button" data-target="lab">VER SCANNERS <span>↗</span></button>
         </article>
-        <article class="op-card">
-          <div class="op-card-heading"><div><div class="op-card-title">Big Players monitorados</div>
-            <div class="op-sub">Carteiras reais do seu registro, apenas observação.</div></div>
-            <button type="button" class="op-link op-navigate" data-target="wallets">Ver todos →</button></div>
-          <div id="opHomePlayers" aria-live="polite"><p class="op-sub">Carregando suas carteiras monitoradas…</p></div>
-          <p class="op-sub">Recorrência e volume não comprovam lucro copiável.</p>
+        <article class="ref-events-card">
+          <div class="ref-card-title"><div><span class="ref-overline">MONITORAMENTO</span><h3>Recent activity</h3></div><button type="button" class="ref-text-link op-navigate" data-target="feed">VER FEED ↗</button></div>
+          <div id="opHomeActivity" class="ref-event-list"><p class="ref-subdued">Lendo atividade recente…</p></div>
+        </article>
+        <article class="ref-watchlist-card">
+          <div class="ref-card-title"><div><span class="ref-overline">PESQUISA SHADOW</span><h3>Big Players</h3></div><button type="button" class="ref-text-link op-navigate" data-target="wallets">TODOS ↗</button></div>
+          <div id="opHomePlayers" class="ref-watchlist"><p class="ref-subdued">Carregando carteiras…</p></div>
         </article>
       </div>
-      <article class="op-card" style="margin-top:14px">
-        <div class="op-card-heading"><div><div class="op-card-title">Status da pesquisa automática</div>
-          <div class="op-sub">Coleta SHADOW supervisionada pelo servidor, não o executor de trades.</div></div>
-          <button class="op-link op-navigate" data-target="lab" type="button">Laboratório →</button></div>
-        <div class="op-kpis" style="margin-top:15px">
-          <div><span class="op-mini">JANELAS DO PILOTO</span><div class="op-kpi-value" id="opPilotProgress">—</div><div class="op-kpi-note" id="opPilotState">Buscando dados de agendamento…</div></div>
-          <div><span class="op-mini">CARTEIRAS ATIVAS</span><div class="op-kpi-value" id="opWalletCount">—</div><div class="op-kpi-note">Registro B/C e outras categorias autorizadas</div></div>
-          <div><span class="op-mini">ÚLTIMA PESQUISA</span><div class="op-kpi-value" id="opTapeMarks">—</div><div class="op-kpi-note" id="opTapeMeta">Marcações de preço, não lucro</div></div>
-          <div><span class="op-mini">AMOSTRA DE EVENTOS</span><div class="op-kpi-value" id="opSampleEvents">—</div><div class="op-kpi-note" id="opFeedWhen">Eventos observados no feed</div></div>
-        </div>
-      </article>
-      <article class="op-card" style="margin-top:14px">
-        <div class="op-card-heading"><div><div class="op-card-title">Posições e resultados reais</div>
-          <div class="op-sub">Entradas e saídas executadas aparecerão aqui após reconciliação on-chain.</div></div>
-          <button class="op-link op-navigate" data-target="shadow" type="button">Resultados →</button></div>
-        <div class="op-activity"><div class="op-empty-title">Nenhuma integração de execução LIVE</div>
-          <p class="op-empty-text">No Laboratório, você ainda encontra as observações e operações simuladas em seção separada.</p></div>
-      </article>
-      <div class="op-actions">
-        <button class="op-action op-security-open" type="button"><span class="op-action-icon">▷</span><span><b>INICIAR</b><small>Execução bloqueada até autorizações e testes</small></span></button>
-        <button class="op-action op-navigate" data-target="wallets" type="button"><span class="op-action-icon">◈</span><span><b>BIG PLAYERS</b><small>Carteiras monitoradas, perfil e recorrência</small></span></button>
-        <button class="op-action op-navigate" data-target="shadow" type="button"><span class="op-action-icon">▥</span><span><b>RESULTADOS</b><small>Evidências separadas entre REAL e SHADOW</small></span></button>
+
+      <div class="ref-bottom-note">
+        <div><span class="ref-note-dot"></span><b>SHADOW ONLY</b> · Os gráficos mostram eventos observados, nunca uma curva de lucro; saldo, ganhos, perdas e rentabilidade LIVE permanecem indisponíveis até validação e reconciliação.</div>
+        <button class="ref-text-link op-navigate" data-target="shadow" type="button">RESULTADOS ↗</button>
       </div>
-      <div class="op-disclaimer"><span aria-hidden="true">ⓘ</span><div><b>Pesquisa SHADOW, não negociação real.</b> A plataforma consulta dados autenticados do Supabase para carteiras e observações. Saldo, P/L e posições LIVE ficam indisponíveis até existirem transações executadas e reconciliadas.</div></div>
     </section>
 
     <section id="lab" class="section op-page" hidden>
@@ -652,6 +681,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261010-op-home-v1"></script>
+<script type="module" src="./dashboard.js?v=20261011-terminal-ref-v1"></script>
 </body>
 </html>
