@@ -7,7 +7,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -67,6 +67,7 @@ function bind(){
   el("refreshBtn").onclick=function(){refresh(true);};
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;
+  el("walletFollowthroughBtn").onclick=function(){loadShadowReport({includeWalletResearch:true});};
   el("targetObserveBtn").onclick=observeTopCandidates;
   el("targetSeriesBtn").onclick=startTargetedSeries;
   el("targetSeriesStopBtn").onclick=function(){state.targetedSeries.stopRequested=true;
@@ -157,7 +158,7 @@ function render(counts){
   var eng=state.signals.map(function(s){return s.engine_only_ms;});
   var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
   el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
-  renderStatus(); renderBenchmark(); renderScanner(); renderRecurrenceRadar(); renderTargetedObservation(); renderTargetedHistory(); renderTargetedSeries(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
+  renderStatus(); renderBenchmark(); renderScanner(); renderRecurrenceRadar(); renderWalletFollowthrough(); renderTargetedObservation(); renderTargetedHistory(); renderTargetedSeries(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
 }
 function renderStatus(){
   var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
@@ -359,6 +360,52 @@ function renderRecurrenceRadar(){
  }).join("")||"<tr><td colspan='7' class='empty'>Nenhuma carteira observada nos scans consultados.</td></tr>";
 }
 
+function renderWalletFollowthrough(){
+ var btn=el("walletFollowthroughBtn"),num=el("followthroughWalletCount"),
+  pairs=el("followthroughPairCount"),edge=el("followthroughEdgeState"),
+  note=el("followthroughNote"),table=el("followthroughRows");
+ if(!btn||!num||!pairs||!edge||!note||!table)return;
+ btn.disabled=Boolean(state.shadowReportLoading||state.campaign.running||state.probeBusy);
+ btn.textContent=state.shadowReportLoading?"AUDITANDO PREÇOS…":"AUDITAR PREÇOS PÓS-BUY";
+ edge.textContent="NÃO";
+ const info=state.walletFollowthrough;
+ if(state.walletFollowthroughError){
+  note.textContent="Falha na consulta autenticada: "+String(state.walletFollowthroughError).slice(0,140)+
+    ". Nenhuma conclusão econômica foi gerada.";
+  num.textContent="—";pairs.textContent="—";
+  table.innerHTML="<tr><td colspan='7' class='empty'>Pesquisa indisponível.</td></tr>";
+  return;
+ }
+ if(!info){
+  num.textContent="—";pairs.textContent="—";
+  note.textContent="Clique em AUDITAR PREÇOS PÓS-BUY para examinar as carteiras recorrentes. "+
+    "Variações de reservas da própria wallet não são lucros nem evidência de execução.";
+  table.innerHTML="<tr><td colspan='7' class='empty'>Pesquisa ainda não executada.</td></tr>";
+  return;
+ }
+ var wallets=Array.isArray(info.wallets)?info.wallets:[];
+ num.textContent=String(wallets.length);
+ var complete=info.status==="RESEARCH_NOT_PROFIT_PROOF";
+ pairs.textContent=complete?String(wallets.reduce(function(n,w){return n+Number(w.paired_quotes||0);},0)):"—";
+ note.textContent=(complete?"Pesquisa observacional concluída. ":"Cobertura incompleta: "+String(info.status||"indisponível")+". ")+
+   "Somente eventos posteriores da mesma wallet, 5–60s, em reservas WSOL; "+
+   "amostra seletiva, sem trilha contínua ou custos completos. "+
+   "Nenhuma vantagem econômica comprovada ou operação real.";
+ var display={SAME_WALLET_QUOTE_MARKOUT_SAMPLE:"PREÇO OBSERVADO, NÃO P/L",
+  NO_PERSISTED_WALLET_FEED:"SEM FEED PERSISTIDO",
+  EVENT_ROW_CAP_REACHED:"AMOSTRA EXCEDEU LIMITE",
+  INVALID_PERSISTED_FEED_ROW:"DADO INCONSISTENTE",
+  EVENT_QUERY_UNAVAILABLE:"CONSULTA INDISPONÍVEL"};
+ table.innerHTML=wallets.map(function(w){
+  var paired=w.paired_quotes==null?"—":String(w.paired_quotes);
+  var med=w.markout_p50_pct==null?"—":Number(w.markout_p50_pct).toFixed(2)+"%*";
+  return "<tr><td class='mono' title='"+esc(w.address)+"'>"+esc(short(w.address,6))+
+   "</td><td>"+Number(w.scans||0)+"</td><td>"+
+   (w.sampled_events==null?"—":Number(w.sampled_events))+"</td><td>"+
+   (w.valid_buy_quotes==null?"—":Number(w.valid_buy_quotes))+"</td><td>"+
+   paired+"</td><td>"+med+"</td><td>"+esc(display[w.status]||w.status||"SEM PROVA")+"</td></tr>";
+ }).join("")||"<tr><td colspan='7' class='empty'>Nenhuma carteira recorrente elegível à pesquisa.</td></tr>";
+}
 function renderTargetedObservation(){
  var b=el("targetObserveBtn"),status=el("targetObserveStatus"),table=el("targetObserveRows");
  if(!b||!status||!table)return;
@@ -831,7 +878,7 @@ function renderShadowLatency(){
   }).join("");
   el("shadowLatencyRows").innerHTML=html||"<tr><td colspan='4' class='empty'>Sem medições válidas.</td></tr>";
 }
-async function loadShadowReport(){
+async function loadShadowReport(options={}){
   if(!state.session || state.shadowReportLoading) return;
   var userId=state.session.user.id;
   var button=el("shadowLatencyBtn");
@@ -839,11 +886,17 @@ async function loadShadowReport(){
   if(button){button.disabled=true;button.textContent="CONSULTANDO…";}
   renderShadowLatency();
   try{
-    var result=await sb.functions.invoke("pulse-shadow-report",{body:{}});
+    var result=await sb.functions.invoke("pulse-shadow-report",{
+      body:options.includeWalletResearch===true?{include_wallet_research:true}:{}
+    });
     if(result.error || !result.data || result.data.ok!==true)
       throw result.error||new Error("INVALID_SHADOW_REPORT");
     if(state.session?.user?.id!==userId)return; // Do not mix sessions.
     state.shadowReport=result.data;state.shadowReportError=null;
+    if(options.includeWalletResearch===true){
+      state.walletFollowthrough=result.data.wallet_followthrough||{status:"RESEARCH_REPORT_MISSING"};
+      state.walletFollowthroughError=null;
+    }
     // On initial page load the campaign counters were never synchronized:
     // all of 31 CLOSED appeared in the positions table, while the campaign
     // wrongly showed "-- / 30" and its old button until the user clicked START.
@@ -860,11 +913,13 @@ async function loadShadowReport(){
     console.error("pulse shadow latency report",e);
     state.shadowReport=null;state.shadowReportError=String(e&&e.message||"RELATORIO_INDISPONIVEL");
     state.campaign.error="Falha no relatório SHADOW: "+state.shadowReportError.slice(0,150);
+    if(options.includeWalletResearch===true)state.walletFollowthroughError=state.shadowReportError;
     renderShadowCampaign();
   }finally{
     state.shadowReportLoading=false;
     if(button){button.disabled=false;button.textContent="ATUALIZAR ANÁLISE";}
     renderShadowLatency();
+    renderWalletFollowthrough();
   }
 }
 
