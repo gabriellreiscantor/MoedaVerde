@@ -44,15 +44,22 @@ async function loadPilotStatus(){
  pilotBusy=true;pilotLastFetchMs=Date.now();
  const userId=state.session.user.id;
  try{
-  const r=await sb.from("pulse_auto_research_pilot")
-   .select("enabled,max_attempts,attempts_started,windows_verified,last_result").maybeSingle();
+  const [r,discovery]=await Promise.all([
+   sb.from("pulse_auto_research_pilot")
+    .select("enabled,max_attempts,attempts_started,windows_verified,last_result").maybeSingle(),
+   sb.from("pulse_auto_discovery_pilot")
+    .select("enabled,max_attempts,attempts_started,windows_verified,last_result,last_candidates,last_trades_seen,last_attempt_at,expires_at").maybeSingle()
+  ]);
   if(state.session?.user?.id!==userId)return;
   state.opPilot=r.error?null:r.data;
   state.opPilotError=r.error?String(r.error.message||"RLS indisponível"):null;
+  state.opDiscovery=discovery.error?null:discovery.data;
+  state.opDiscoveryError=discovery.error?String(discovery.error.message||"RLS indisponível"):null;
   renderOperationalHome();
  }catch(e){
   if(state.session?.user?.id===userId){
    state.opPilot=null;state.opPilotError=String(e?.message||"Erro de consulta");
+   state.opDiscovery=null;state.opDiscoveryError=String(e?.message||"Erro de consulta");
    renderOperationalHome();
   }
  }finally{pilotBusy=false;}
@@ -102,6 +109,20 @@ function renderOperationalHome(){
   (x.pilotError?"Falha ao consultar o piloto":"Sem piloto confirmado");
  el("opPilotState").textContent=pilotDesc;
  el("opSettingsPilot").textContent=pilotDesc;
+ const discovery=state.opDiscovery;
+ el("opDiscoveryProgress").textContent=discovery?
+  String(discovery.attempts_started)+" / "+String(discovery.max_attempts):"—";
+ const discoveryDetail=discovery?
+  ((discovery.enabled&&new Date(discovery.expires_at).getTime()>Date.now())?
+   "Ativo · 6 em 6 horas":"Encerrado ou pausado")+
+   " · "+Number(discovery.windows_verified||0)+" coletas verificadas"+
+   " · últimas candidatas: "+Number(discovery.last_candidates||0):
+  (state.opDiscoveryError?"Dados indisponíveis":"Sem coleta automática confirmada");
+ el("opDiscoveryState").textContent=discoveryDetail;
+ el("opDiscoveryLabState").textContent=discovery?
+  discoveryDetail+" · última tentativa: "+(discovery.last_attempt_at?fmtTime(discovery.last_attempt_at):"ainda não executada")+
+  " · trades vistos na última: "+Number(discovery.last_trades_seen||0):
+  discoveryDetail;
  el("opTapeMarks").textContent=x.tape?String(x.tape.marks):"—";
  el("opTapeMeta").textContent=x.tape?
   x.tape.signals+" sinais observados · "+x.tape.marks+
@@ -150,7 +171,7 @@ async function boot(){
       if(session){
         showApp();ensurePolling();refresh();
         if(priorUser!==nextUser){
-          state.opPilot=null;state.opPilotError=null;state.opDataReady=false;
+          state.opPilot=null;state.opPilotError=null;state.opDiscovery=null;state.opDiscoveryError=null;state.opDataReady=false;
           state.wallets=[];state.events=[];state.signals=[];state.shadowTrades=[];
           state.prospectiveTape=null;pilotLastFetchMs=0;
           renderOperationalHome();
@@ -164,7 +185,7 @@ async function boot(){
         }
       }else{
         state.shadowReport=null;state.shadowReportError=null;
-        state.opPilot=null;state.opPilotError=null;state.opDataReady=false;
+        state.opPilot=null;state.opPilotError=null;state.opDiscovery=null;state.opDiscoveryError=null;state.opDataReady=false;
         state.wallets=[];state.events=[];state.signals=[];state.shadowTrades=[];
         state.prospectiveTape=null;pilotLastFetchMs=0;
         renderOperationalHome();

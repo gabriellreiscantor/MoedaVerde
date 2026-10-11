@@ -81,3 +81,12 @@ test("manual refresh updates the authenticated observations without placing trad
  assert.match(html,/aria-label="Atualizar dados do Pulse"/);
  assert.ok(js.includes('el("opRefreshBtn").onclick=function(){pulseToast("Consultando dados do Pulse…");refresh(true);};')); 
 });
+
+test("bounded discovery scanner status displays authenticated server truth",()=>{
+ assert.match(html,/id="opDiscoveryProgress"/);
+ assert.match(html,/id="opDiscoveryState"/);
+ assert.match(html,/id="opDiscoveryLabState"/);
+ assert.match(html,/nenhuma carteira é promovida por esse coletor/);
+ assert.match(js,/\.from\("pulse_auto_discovery_pilot"\)/);
+ assert.match(js,/state\.opDiscoveryError/);
+});
