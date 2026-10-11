@@ -57,6 +57,8 @@ test("safe INICIAR uses a dialog, never sends on-chain requests",()=>{
  assert.match(js,/\.showModal\(\)/);
  assert.match(js,/\.from\("pulse_auto_research_pilot"\)/);
  assert.match(js,/function renderOperationalHome\(/);
+ assert.match(html,/id="opBenchmarkMobileBtn"/);
+ assert.match(js,/el\("opBenchmarkMobileBtn"\)\.onclick=benchmarkFeeds/);
  assert.match(js,/opWalletCount/);
  assert.match(html,/Saldo.*?wallet|SALDO DA WALLET PULSE/i);
  assert.doesNotMatch(js,/op-security-open[\s\S]{0,600}sendTransaction/);
