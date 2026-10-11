@@ -154,6 +154,26 @@
           </table>
         </div>
       </article>
+      <article class="card shadow-analysis" id="recurrenceRadarCard" aria-label="Radar de recorrência de carteiras observadas nos scanners">
+        <div class="card-head">
+          <div>
+            <span class="kicker">RADAR DE RECORRÊNCIA · PESQUISA</span>
+            <h2>Quais wallets reapareceram?</h2>
+          </div>
+          <span class="scanner-note tip" data-tip="Compara até os 20 últimos scanners SHADOW concluídos e os tokens relatados. Uma compra grande isolada não é recorrência.">SCANNERS INDEPENDENTES ⓘ</span>
+        </div>
+        <div class="shadow-analysis-kpis">
+          <div><span>Scanners auditados</span><b id="radarScans">—</b></div>
+          <div><span>Wallets recorrentes</span><b id="radarRepeated">—</b></div>
+          <div><span>Recorrentes em múltiplos tokens</span><b id="radarMultiMint">—</b></div>
+        </div>
+        <p id="radarNote" class="shadow-analysis-note">Conferindo reaparições entre scanners. Não valida rentabilidade, não altera categorias e não autoriza entradas.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Carteira</th><th>Scans / independentes</th><th>Dias UTC</th><th>Tokens distintos</th><th>Compras / SOL</th><th>Primeiro → último</th><th>Evidência</th></tr></thead>
+          <tbody id="radarRows"><tr><td colspan="7" class="empty">Histórico de scanner ainda não consultado.</td></tr></tbody>
+        </table></div>
+        <p class="shadow-analysis-note">Independentes = observações com pelo menos 5 minutos entre scans. O radar é limitado aos 20 scans mais recentes; nenhuma carteira é promovida para B automaticamente.</p>
+      </article>
       <article class="card shadow-analysis" id="targetedObservationCard">
         <div class="card-head">
           <div>
