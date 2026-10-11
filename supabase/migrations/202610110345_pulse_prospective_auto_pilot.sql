@@ -103,7 +103,7 @@ grant execute on function public.pulse_auto_finish_pilot(uuid,uuid,boolean,text)
 do $pilot$
 declare selected_id uuid; matching_accounts integer;
 begin
- select count(*), min(user_id) into matching_accounts,selected_id
+ select count(*), (array_agg(user_id))[1] into matching_accounts,selected_id
  from (
   select user_id from public.pulse_wallet_candidate_rollup
   where scan_count>=2 and distinct_mints>=2
