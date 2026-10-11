@@ -24,7 +24,7 @@ test("each Pulse action carries one unique explicit label, including reset state
  assert.match(js,/benchmarkFeedsBtn"\)\.onclick=benchmarkFeeds/);
  assert.match(js,/targetObserveBtn"\)\.onclick=observeTopCandidates/);
  assert.match(js,/targetSeriesBtn"\)\.onclick=startTargetedSeries/);
- assert.match(js,/id="scanner"/);
+ assert.match(html,/id="scanner"/);
  assert.match(html,/id="prospectiveTapeCard"/);
 });
 test("each scanner still invokes its actual distinct Supabase function without real trading",()=>{
