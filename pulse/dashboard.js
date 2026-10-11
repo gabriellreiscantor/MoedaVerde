@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
 import {buildRecurrenceRadar,RADAR_SCAN_LIMIT,RADAR_CANDIDATE_ROWS_LIMIT} from "./recurrence-radar.mjs";
 import { CONFIG } from "../web/config.js";
+import {operationalHomeModel,pulseViewFromHash,pulseNavGroup} from "./home-dashboard.mjs";
 import { summarizeShadowCampaign, shouldContinueShadowCampaign, SHADOW_CAMPAIGN_MAX_WINDOWS } from "./shadow-campaign-policy.mjs";
 import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_MS,TARGETED_HISTORY_LIMIT,
   canContinueTargetedSeries,isCurrentTargetedScan,summarizeTargetedHistory } from "./targeted-series.mjs";
@@ -22,9 +23,80 @@ function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=messag
 function showAuth(){ state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
+// Page routing is UI-only. All pre-existing research sections keep their IDs
+// and API calls; navigation never invokes a scanner or authorizes real trading.
+const pulsePageIds=["home","wallets","shadow","lab","settings","overview","scanner","feed","latency"];
+let pilotLastFetchMs=0,pilotBusy=false;
+function navigatePulse(view,updateUrl=true){
+ const target=pulseViewFromHash("#"+view),group=pulseNavGroup(target);
+ for(const id of pulsePageIds){const section=el(id);if(section)section.hidden=id!==target;}
+ document.querySelectorAll(".nav,.op-bottomnav .op-nav-link").forEach(function(btn){
+  const selected=btn.dataset.target===group;
+  btn.classList.toggle("active",selected);
+  if(selected)btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current");
+ });
+ document.body.dataset.pulseView=target;
+ if(updateUrl)window.history.pushState(null,"","#"+target);
+ window.scrollTo({top:0,behavior:"instant"});
+}
+async function loadPilotStatus(){
+ if(!state.session?.user?.id||pilotBusy||Date.now()-pilotLastFetchMs<60000)return;
+ pilotBusy=true;pilotLastFetchMs=Date.now();
+ const userId=state.session.user.id;
+ try{
+  const r=await sb.from("pulse_auto_research_pilot")
+   .select("enabled,max_attempts,attempts_started,windows_verified,last_result").maybeSingle();
+  if(state.session?.user?.id!==userId)return;
+  state.opPilot=r.error?null:r.data;
+  state.opPilotError=r.error?String(r.error.message||"RLS indisponível"):null;
+  renderOperationalHome();
+ }catch(e){
+  if(state.session?.user?.id===userId){
+   state.opPilot=null;state.opPilotError=String(e?.message||"Erro de consulta");
+   renderOperationalHome();
+  }
+ }finally{pilotBusy=false;}
+}
+function renderOperationalHome(){
+ if(!el("opHomePlayers"))return;
+ const x=operationalHomeModel({
+  wallets:state.wallets,signals:state.signals,events:state.events,
+  shadowTrades:state.shadowTrades,pilot:state.opPilot,
+  pilotError:state.opPilotError,prospectiveTape:state.prospectiveTape
+ });
+ el("opWalletCount").textContent=state.opDataReady?String(x.activeWalletCount):"—";
+ el("opSampleEvents").textContent=state.opDataReady?String(state.events.length):"—";
+ el("opFeedWhen").textContent=x.lastFeedAt?
+  "Último evento às "+fmtTime(x.lastFeedAt)+" · amostra de até 100 registros":
+  (state.opDataReady?"Nenhum evento na amostra recente":"Aguardando consulta ao feed");
+ const root=el("opHomePlayers");
+ const rows=x.wallets.map(w=>"<div class='op-wallet-row'><div class='op-wallet-main'>"+
+  "<span class='op-wallet-mark' aria-hidden='true'>"+esc((w.alias||w.address||"?").charAt(0).toUpperCase())+"</span>"+
+  "<div style='min-width:0'><div class='op-wallet-name mono' title='"+esc(w.address)+"'>"+
+  esc(w.alias||short(w.address,6))+"</div><div class='op-wallet-meta'>"+
+  esc(short(w.address,5))+" · monitorada</div></div></div>"+
+  "<span class='op-wallet-tag'>"+esc(w.category)+" · PESQUISA</span></div>").join("");
+ root.innerHTML=rows||(state.opDataReady?
+   "<p class='op-sub'>Nenhuma carteira ativa encontrada no seu registro.</p>":
+   "<p class='op-sub'>Carregando carteiras…</p>");
+ el("opPilotProgress").textContent=x.pilot?x.pilot.attempted+" / "+x.pilot.max:"—";
+ const pilotDesc=x.pilot?
+   (x.pilot.enabled?"Piloto SHADOW ativo":"Piloto pausado ou concluído")+
+   " · "+x.pilot.verified+" janela(s) verificada(s)":
+   (x.pilotError?"Falha na leitura do piloto; dados não confirmados":"Sem piloto confirmado para esta sessão");
+ el("opPilotState").textContent=pilotDesc;
+ el("opSettingsPilot").textContent=pilotDesc;
+ el("opTapeMarks").textContent=x.tape?String(x.tape.marks):"—";
+ el("opTapeMeta").textContent=x.tape?
+  x.tape.signals+" sinal(is) · "+x.tape.status+" · não são fills":
+  "Sem trilha prospectiva verificada";
+ el("opSettingsEmail").textContent=state.session?.user?.email||"Sessão autenticada";
+}
 function ensurePolling(){ if(!state.timer)state.timer=setInterval(refresh,3000); }
 async function boot(){
   bind();
+  navigatePulse(pulseViewFromHash(window.location.hash),false);
+  window.addEventListener("popstate",function(){navigatePulse(pulseViewFromHash(window.location.hash),false);});
   // Register before getSession: otherwise a fresh login from the auth gate
   // has no listener, and the 3-second refresh never starts.
   sb.auth.onAuthStateChange(function(_event,session){
@@ -35,6 +107,10 @@ async function boot(){
       if(session){
         showApp();ensurePolling();refresh();
         if(priorUser!==nextUser){
+          state.opPilot=null;state.opPilotError=null;state.opDataReady=false;
+          state.wallets=[];state.events=[];state.signals=[];state.shadowTrades=[];
+          state.prospectiveTape=null;pilotLastFetchMs=0;
+          renderOperationalHome();
           state.campaign.stopRequested=true;
           state.campaign.progress=null;
           state.campaign.replayMode=false;
@@ -45,6 +121,10 @@ async function boot(){
         }
       }else{
         state.shadowReport=null;state.shadowReportError=null;
+        state.opPilot=null;state.opPilotError=null;state.opDataReady=false;
+        state.wallets=[];state.events=[];state.signals=[];state.shadowTrades=[];
+        state.prospectiveTape=null;pilotLastFetchMs=0;
+        renderOperationalHome();
         state.campaign.progress=null;state.campaign.replayMode=false;
         state.campaign.error=null;state.campaign.status="Entre na sua conta para consultar a amostra.";
         renderShadowCampaign();
@@ -74,10 +154,7 @@ function bind(){
   el("targetSeriesStopBtn").onclick=function(){state.targetedSeries.stopRequested=true;
     state.targetedSeries.status="Parada solicitada: nenhuma nova janela será iniciada.";
     renderTargetedSeries();};
-  el("sampleOpenScanner").onclick=function(){
-    var n=document.querySelector('[data-target="scanner"]');
-    if(n)n.click();
-  };
+  el("sampleOpenScanner").onclick=function(){navigatePulse("scanner");};
   el("exitWindowBtn").onclick=runExitWindow;
   el("shadowLatencyBtn").onclick=loadShadowReport;
   el("campaignStartBtn").onclick=startShadowCampaign;
@@ -88,10 +165,17 @@ function bind(){
   };
   el("campaignStopBtn").onclick=function(){state.campaign.stopRequested=true;state.campaign.status="Parada solicitada: a janela em execução será concluída, sem iniciar outra.";renderShadowCampaign();};
   renderShadowCampaign();
-  document.querySelectorAll(".nav").forEach(function(btn){btn.onclick=function(){
-    document.querySelectorAll(".nav").forEach(function(x){x.classList.toggle("active",x===btn);});
-    var target=document.getElementById(btn.dataset.target); if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
-  };});
+  document.querySelectorAll(".nav,.op-navigate").forEach(function(btn){
+    btn.addEventListener("click",function(){navigatePulse(btn.dataset.target);});
+  });
+  document.querySelectorAll(".op-security-open").forEach(function(btn){
+    btn.addEventListener("click",function(){
+      var dialog=el("opSecurityDialog");
+      if(dialog&&typeof dialog.showModal==="function")dialog.showModal();
+      else pulseToast("LIVE BLOQUEADO: pesquisa SHADOW apenas. Nenhuma ordem real é enviada.");
+    });
+  });
+  el("opLogoutBtn").onclick=function(){sb.auth.signOut();};
 }
 async function refresh(){
   if(!state.session||state.loading)return; state.loading=true;
@@ -150,7 +234,9 @@ async function refresh(){
       state.recurrenceRadar={status:"DATA_UNAVAILABLE",reason:"RADAR_DATA_QUERY_FAILED",
         ranked:[],scans_checked:null,independently_repeated:null,recurring_multi_mint:null};
     }
+    state.opDataReady=true;
     render({total:results[3].count||0,pass:results[4].count||0,skip:results[5].count||0});
+    void loadPilotStatus();
   }catch(e){console.error("pulse dashboard",e);}
   finally{state.loading=false;}
 }
@@ -163,7 +249,7 @@ function render(counts){
   var eng=state.signals.map(function(s){return s.engine_only_ms;});
   var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
   el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
-  renderStatus(); renderBenchmark(); renderScanner(); renderRecurrenceRadar(); renderWalletFollowthrough(); renderProspectiveTape(); renderTargetedObservation(); renderTargetedHistory(); renderTargetedSeries(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
+  renderStatus(); renderBenchmark(); renderScanner(); renderRecurrenceRadar(); renderWalletFollowthrough(); renderProspectiveTape(); renderTargetedObservation(); renderTargetedHistory(); renderTargetedSeries(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets(); renderOperationalHome();
 }
 function renderStatus(){
   var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
