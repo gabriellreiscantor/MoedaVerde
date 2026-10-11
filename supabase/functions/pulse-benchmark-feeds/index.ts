@@ -509,17 +509,17 @@ Deno.serve(async (req: Request) => {
               const category = categoryByWallet.get(event.wallet) || "C";
               // Strict SHADOW-only reservation cap (existing OPEN mints + this window).
               // Conservative: closed positions do not release a slot until next window.
-              const gate = targetedMode
-                ? {decision:"SKIP",skipReason:"TARGETED_OBSERVE_ONLY_CATEGORY_C"}
-                : decideShadowCopy({
+              const gate = decideShadowCopy({
                 side: event.side,
-                category,
+                category: targetedMode ? "C" : category,
                 mintAlreadyReserved: openShadowMints.has(event.mint),
                 reservedMintCount: openShadowMints.size,
                 maxPositions: MAX_SHADOW_POSITIONS,
               });
-              const decision = gate.decision;
-              const skipReason = gate.skipReason;
+              // Targeted scanner candidates are forced to observation even if
+              // provider metadata or future registry updates disagree.
+              const decision = targetedMode ? "SKIP" : gate.decision;
+              const skipReason = targetedMode ? "TARGETED_OBSERVE_ONLY_CATEGORY_C" : gate.skipReason;
               const decisionPerfMs=performance.now();
               const decisionTsMs = Date.now();
               signalBySignature.set(event.signature, {
