@@ -10,6 +10,7 @@
 <link rel="shortcut icon" href="../web/assets/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="./dashboard.css?v=20261009-mobile-v2">
+<link rel="stylesheet" href="./home-dashboard.css?v=20261010-op-home-v1">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -30,19 +31,18 @@
   <aside class="sidebar">
     <div class="brand">
       <img src="../web/assets/icons/moedaverde-mark.svg?v=20261006-0102" alt="">
-      <div><b>MoedaVerde</b><small>Pulse Execution Lab</small></div>
+      <div><b>MoedaVerde</b><small>Pulse · Centro de Operações</small></div>
     </div>
     <div class="product-switch">
       <a href="../web/">QUANT</a>
       <a class="active" href="./">PULSE</a>
     </div>
-    <nav>
-      <button class="nav active" data-target="overview">⌂ <span>Visão geral</span></button>
-      <button class="nav" data-target="scanner">⌕ <span>Scanner</span></button>
-      <button class="nav" data-target="wallets">◈ <span>Big players</span></button>
-      <button class="nav" data-target="shadow">◇ <span>Shadow</span></button>
-      <button class="nav" data-target="feed">≋ <span>Live feed</span></button>
-      <button class="nav" data-target="latency">⚡ <span>Latência</span></button>
+    <nav aria-label="Navegação principal">
+      <button class="nav active" data-target="home" type="button" aria-current="page">▦ <span>Início</span></button>
+      <button class="nav" data-target="wallets" type="button">◈ <span>Big Players</span></button>
+      <button class="nav" data-target="shadow" type="button">▥ <span>Resultados</span></button>
+      <button class="nav" data-target="lab" type="button">⌁ <span>Laboratório</span></button>
+      <button class="nav" data-target="settings" type="button">⚙ <span>Configurações</span></button>
     </nav>
     <div class="mode-card">
       <span>● SHADOW ONLY</span>
@@ -52,7 +52,7 @@
     <div class="user-box"><span id="userEmail"></span><button id="logoutBtn">Sair</button></div>
   </aside>
 
-  <main>
+  <main class="op-main">
     <header class="topbar">
       <div>
         <div class="eyebrow">SOLANA · COPY-FLOW SCALPING</div>
@@ -66,7 +66,99 @@
       </div>
     </header>
 
-    <section id="overview" class="section">
+    <section id="home" class="section op-page" aria-labelledby="homeTitle">
+      <div class="op-heading">
+        <div><span class="op-mini">PAINEL OPERACIONAL</span><h2 id="homeTitle">Seu centro de operações.</h2>
+          <p>Capital, carteiras e resultados em um só lugar. Pesquisa e diagnóstico continuam no Laboratório, sem misturar retornos observados com lucro.</p></div>
+        <div class="op-hero-controls"><button class="op-button op-security-open" type="button">⌁ Estado de segurança</button></div>
+      </div>
+      <div class="op-grid">
+        <article class="op-card op-balance" aria-label="Saldo operacional indisponível">
+          <div><div class="op-mini">SALDO DA WALLET PULSE</div><div class="op-balance-amount">— <small>SOL</small></div>
+            <p class="op-sub">Carteira operacional LIVE não conectada. Sem valores inventados e sem ordens reais.</p></div>
+          <div class="op-balance-actions">
+            <button class="op-button op-button-primary op-security-open" type="button">▷ INICIAR</button>
+            <button class="op-button op-navigate" type="button" data-target="settings">⚙ Ajustes</button>
+          </div>
+        </article>
+        <div class="op-kpis" aria-label="Indicadores reais indisponíveis">
+          <article class="op-card op-kpi"><div class="op-mini">P/L REAL DO DIA</div><div class="op-kpi-value">—</div><div class="op-kpi-note">Sem histórico LIVE reconciliado</div></article>
+          <article class="op-card op-kpi"><div class="op-mini">P/L REAL ACUMULADO</div><div class="op-kpi-value">—</div><div class="op-kpi-note">Não utiliza P/L SHADOW</div></article>
+          <article class="op-card op-kpi"><div class="op-mini">POSIÇÕES REAIS ABERTAS</div><div class="op-kpi-value">—</div><div class="op-kpi-note">Sem executor LIVE validado</div></article>
+          <article class="op-card op-kpi"><div class="op-mini">TAXA DE ACERTO REAL</div><div class="op-kpi-value">—</div><div class="op-kpi-note">Requer fechamentos auditados</div></article>
+        </div>
+      </div>
+      <div class="op-subgrid">
+        <article class="op-card">
+          <div class="op-card-heading"><div><div class="op-card-title">Evolução do capital</div>
+            <div class="op-sub">Curva de resultados reais, apenas quando houver execuções comprovadas.</div></div>
+            <span class="op-label">NÃO DISPONÍVEL</span></div>
+          <div class="op-empty-chart"><div class="op-chart-arrow" aria-hidden="true">↗</div>
+            <div class="op-empty-title">Aguardando histórico operacional</div>
+            <p class="op-empty-text">Nenhum gráfico fictício. Aqui entra a curva de capital validada com taxas e transações confirmadas.</p></div>
+        </article>
+        <article class="op-card">
+          <div class="op-card-heading"><div><div class="op-card-title">Big Players monitorados</div>
+            <div class="op-sub">Carteiras reais do seu registro, apenas observação.</div></div>
+            <button type="button" class="op-link op-navigate" data-target="wallets">Ver todos →</button></div>
+          <div id="opHomePlayers" aria-live="polite"><p class="op-sub">Carregando suas carteiras monitoradas…</p></div>
+          <p class="op-sub">Recorrência e volume não comprovam lucro copiável.</p>
+        </article>
+      </div>
+      <article class="op-card" style="margin-top:14px">
+        <div class="op-card-heading"><div><div class="op-card-title">Status da pesquisa automática</div>
+          <div class="op-sub">Coleta SHADOW supervisionada pelo servidor, não o executor de trades.</div></div>
+          <button class="op-link op-navigate" data-target="lab" type="button">Laboratório →</button></div>
+        <div class="op-kpis" style="margin-top:15px">
+          <div><span class="op-mini">JANELAS DO PILOTO</span><div class="op-kpi-value" id="opPilotProgress">—</div><div class="op-kpi-note" id="opPilotState">Buscando dados de agendamento…</div></div>
+          <div><span class="op-mini">CARTEIRAS ATIVAS</span><div class="op-kpi-value" id="opWalletCount">—</div><div class="op-kpi-note">Registro B/C e outras categorias autorizadas</div></div>
+          <div><span class="op-mini">ÚLTIMA PESQUISA</span><div class="op-kpi-value" id="opTapeMarks">—</div><div class="op-kpi-note" id="opTapeMeta">Marcações de preço, não lucro</div></div>
+          <div><span class="op-mini">AMOSTRA DE EVENTOS</span><div class="op-kpi-value" id="opSampleEvents">—</div><div class="op-kpi-note" id="opFeedWhen">Eventos observados no feed</div></div>
+        </div>
+      </article>
+      <article class="op-card" style="margin-top:14px">
+        <div class="op-card-heading"><div><div class="op-card-title">Posições e resultados reais</div>
+          <div class="op-sub">Entradas e saídas executadas aparecerão aqui após reconciliação on-chain.</div></div>
+          <button class="op-link op-navigate" data-target="shadow" type="button">Resultados →</button></div>
+        <div class="op-activity"><div class="op-empty-title">Nenhuma integração de execução LIVE</div>
+          <p class="op-empty-text">No Laboratório, você ainda encontra as observações e operações simuladas em seção separada.</p></div>
+      </article>
+      <div class="op-actions">
+        <button class="op-action op-security-open" type="button"><span class="op-action-icon">▷</span><span><b>INICIAR</b><small>Execução bloqueada até autorizações e testes</small></span></button>
+        <button class="op-action op-navigate" data-target="wallets" type="button"><span class="op-action-icon">◈</span><span><b>BIG PLAYERS</b><small>Carteiras monitoradas, perfil e recorrência</small></span></button>
+        <button class="op-action op-navigate" data-target="shadow" type="button"><span class="op-action-icon">▥</span><span><b>RESULTADOS</b><small>Evidências separadas entre REAL e SHADOW</small></span></button>
+      </div>
+      <div class="op-disclaimer"><span aria-hidden="true">ⓘ</span><div><b>Pesquisa SHADOW, não negociação real.</b> A plataforma consulta dados autenticados do Supabase para carteiras e observações. Saldo, P/L e posições LIVE ficam indisponíveis até existirem transações executadas e reconciliadas.</div></div>
+    </section>
+
+    <section id="lab" class="section op-page" hidden>
+      <div class="op-heading"><div><span class="op-mini">PESQUISA &amp; DIAGNÓSTICO</span><h2>Laboratório.</h2><p>Todos os scanners, relatórios de latência e ferramentas SHADOW continuam disponíveis sem interferir na Home operacional.</p></div></div>
+      <div class="op-lab-grid">
+        <button class="op-card op-lab-jump op-navigate" type="button" data-target="scanner"><b>⌕ Scanner 1 + Scanner 2</b><small>Descoberta de carteiras e monitoramento de preços pós-BUY · janelas supervisionadas.</small></button>
+        <button class="op-card op-lab-jump op-navigate" type="button" data-target="overview"><b>▦ Visão técnica</b><small>Benchmark dos feeds, eventos, sinais e decisões PASS/SKIP.</small></button>
+        <button class="op-card op-lab-jump op-navigate" type="button" data-target="feed"><b>≋ Feed auditável</b><small>Histórico da origem dos trades e observações em cold path.</small></button>
+        <button class="op-card op-lab-jump op-navigate" type="button" data-target="latency"><b>⚡ Latência e qualidade</b><small>Tempos internos, integridade e limites da amostragem.</small></button>
+        <button class="op-card op-lab-jump op-navigate" type="button" data-target="shadow"><b>◇ SHADOW / Exit V2</b><small>Experimentos de entrada e saída, simulações e replay, dentro de Resultados.</small></button>
+      </div>
+    </section>
+
+    <section id="settings" class="section op-page" hidden>
+      <div class="op-heading"><div><span class="op-mini">CONTROLES &amp; SEGURANÇA</span><h2>Configurações.</h2><p>Status de segurança e automação. Nenhum controle nesta página habilita execução financeira.</p></div></div>
+      <article class="op-card">
+        <div class="op-settings-list">
+          <div class="op-settings-row"><div><b>Modo operacional</b><small>Pesquisa e testes supervisionados</small></div><span class="op-pill">SHADOW</span></div>
+          <div class="op-settings-row"><div><b>Operação com dinheiro real</b><small>Não existe estratégia líquida e executor LIVE aprovados</small></div><span class="op-pill">BLOQUEADA</span></div>
+          <div class="op-settings-row"><div><b>Wallet operacional</b><small>Saldo real ainda não integrado nem reconciliado</small></div><span class="op-pill">NÃO CONECTADA</span></div>
+          <div class="op-settings-row"><div><b>Pesquisa automática</b><small id="opSettingsPilot">Consultando status do piloto…</small></div><span class="op-pill">SHADOW ONLY</span></div>
+          <div class="op-settings-row"><div><b>Kill switch de ordens LIVE</b><small>Será obrigatório antes de liberar qualquer operação real</small></div><span class="op-pill">A VALIDAR</span></div>
+          <div class="op-settings-row"><div><b>Conta</b><small id="opSettingsEmail">Sessão autenticada no Supabase</small></div><button id="opLogoutBtn" class="op-button" type="button">Sair</button></div>
+        </div>
+      </article>
+      <div class="op-disclaimer">As configurações atuais de bancos, carteira LIVE, orçamento e risco permanecem bloqueadas até que existam implementação e validação técnica. Nenhum botão desta tela altera o modo no backend.</div>
+    </section>
+
+    <section id="overview" class="section op-legacy" hidden>
+      <button type="button" class="op-button op-lab-back op-navigate" data-target="lab">← Voltar ao Laboratório</button>
       <div class="metrics">
         <article><span class="tip" data-tip="Eventos reais recebidos dos feeds monitorados. Zero significa que nenhuma operação da wallet foi capturada ainda.">Feed Pulse ⓘ</span><strong id="feedStatus">—</strong><small id="feedMeta">aguardando dados</small></article>
         <article><span class="tip" data-tip="Decisões PASS/SKIP geradas pelos eventos monitorados. Scanner de discovery não cria trade; observação de wallets B/C cria decisão shadow.">Sinais hoje ⓘ</span><strong id="signalsToday">0</strong><small><b id="passToday">0 PASS</b> · <span id="skipToday">0 SKIP</span></small></article>
@@ -122,7 +214,8 @@
     </section>
 
 
-    <section id="scanner" class="section">
+    <section id="scanner" class="section op-legacy" hidden>
+      <button type="button" class="op-button op-lab-back op-navigate" data-target="lab">← Voltar ao Laboratório</button>
       <div class="section-head">
         <div>
           <span class="kicker">SCANNER 1 · DESCOBERTA</span>
@@ -246,7 +339,7 @@
       </article>
     </section>
 
-    <section id="wallets" class="section">
+    <section id="wallets" class="section" hidden>
       <div class="section-head"><div><span class="kicker">BIG PLAYERS</span><h2>Wallet Registry</h2><p>Lista completamente separada das configurações do Quant.</p></div></div>
       <div class="category-legend">
         <span class="tip" data-tip="Validada para shadow copy. Maior confiança."><b>A</b> validada</span>
@@ -282,7 +375,8 @@
       </article>
     </section>
 
-    <section id="shadow" class="section">
+    <section id="shadow" class="section" hidden>
+      <div class="op-disclaimer"><b>Resultados SHADOW:</b> os cenários e operações simuladas abaixo não são ganhos reais, nem comprovam lucratividade depois de todos os custos. Execução LIVE continua bloqueada.</div>
       <div class="section-head">
         <div>
           <span class="kicker">SHADOW ENTRY + EXIT</span>
@@ -514,7 +608,8 @@
       </article>
     </section>
 
-    <section id="feed" class="section">
+    <section id="feed" class="section op-legacy" hidden>
+      <button type="button" class="op-button op-lab-back op-navigate" data-target="lab">← Voltar ao Laboratório</button>
       <div class="section-head"><div><span class="kicker">EVENTOS</span><h2>Stream auditável</h2><p>Este painel lê o cold path; ele nunca participa da decisão.</p></div></div>
       <article class="card">
         <div class="table-wrap tall">
@@ -526,7 +621,8 @@
       </article>
     </section>
 
-    <section id="latency" class="section">
+    <section id="latency" class="section op-legacy" hidden>
+      <button type="button" class="op-button op-lab-back op-navigate" data-target="lab">← Voltar ao Laboratório</button>
       <div class="section-head"><div><span class="kicker">SPEED</span><h2>Latência interna</h2><p>Tempo local entre chegada da mensagem e decisão, não blockchain → feed ou execução. Sem timestamp confiável da origem, latência de cópia real permanece desconhecida.</p></div></div>
       <div class="latency-grid">
         <article class="card latency-hero"><span>received → decision · p50</span><strong id="latP50Big">—</strong><small>mediana</small></article>
@@ -537,9 +633,22 @@
       <article class="card note-card"><b>Fase atual</b><p>Shadow Entry e Exit Engine V2 experimentais ativos. O P/L já inclui impacto da curva e taxa Pump.fun modelada; network/priority fee/tips ainda faltam, então o custo total continua parcial.</p></article>
     </section>
   </main>
+  <nav class="op-bottomnav" aria-label="Navegação principal no celular">
+    <button class="op-nav-link active op-navigate" type="button" data-target="home" aria-current="page"><span aria-hidden="true">▦</span><strong>Início</strong></button>
+    <button class="op-nav-link op-navigate" type="button" data-target="wallets"><span aria-hidden="true">◈</span><strong>Carteiras</strong></button>
+    <button class="op-nav-link op-navigate" type="button" data-target="shadow"><span aria-hidden="true">▥</span><strong>Resultados</strong></button>
+    <button class="op-nav-link op-navigate" type="button" data-target="lab"><span aria-hidden="true">⌁</span><strong>Laboratório</strong></button>
+    <button class="op-nav-link op-navigate" type="button" data-target="settings"><span aria-hidden="true">⚙</span><strong>Ajustes</strong></button>
+  </nav>
+  <dialog id="opSecurityDialog" class="op-security-dialog" aria-labelledby="opSecurityTitle">
+    <div class="op-mini">PROTEÇÃO DA CONTA · SHADOW ONLY</div><h2 id="opSecurityTitle">Execução real bloqueada</h2>
+    <p>O Pulse está realizando pesquisa observacional e testes SHADOW. O botão INICIAR não envia transações, não conecta uma wallet real e não habilita operações.</p>
+    <p>Para uma futura modalidade LIVE serão necessários resultados líquidos auditados, simulação com custos completos, teste de execução, limite de risco, parada de emergência e sua autorização explícita.</p>
+    <form method="dialog"><button class="op-button op-button-primary" type="submit">Entendi, voltar ao painel</button></form>
+  </dialog>
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261010-scanner-button-labels-v1"></script>
+<script type="module" src="./dashboard.js?v=20261010-op-home-v1"></script>
 </body>
 </html>
