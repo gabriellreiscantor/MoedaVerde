@@ -163,10 +163,24 @@
           <button id="targetObserveBtn" class="scanner-btn" type="button">OBSERVAR TOP 2 · 30S</button>
         </div>
         <p class="shadow-analysis-note">Observa até duas wallets por 30 segundos, sem compras, sem promoção para B e sem afirmar rentabilidade. Só usa candidatas do último scanner concluído (até 24 horas).</p>
+        <div class="row-actions">
+          <button id="targetSeriesBtn" class="scanner-btn" type="button">ACOMPANHAR TOP 2 · 3 JANELAS</button>
+          <button id="targetSeriesStopBtn" class="api-test-btn" type="button" disabled>PARAR APÓS A JANELA</button>
+        </div>
+        <p id="targetSeriesStatus" class="shadow-analysis-note" aria-live="polite">Lote supervisionado: 3 janelas de 30s, com pausas de 30s. Mantenha a aba visível. Não executa em segundo plano.</p>
         <p id="targetObserveStatus" class="shadow-analysis-note">Nenhuma observação direcionada registrada. Clique em OBSERVAR TOP 2 · 30S.</p>
         <div class="table-wrap"><table>
           <thead><tr><th>Wallet observada</th><th>Sugestão do scanner</th><th>Eventos</th><th>BUY / SELL</th><th>Tokens vistos</th><th>Elegibilidade</th></tr></thead>
           <tbody id="targetObserveRows"><tr><td colspan="6" class="empty">Sem observação direcionada.</td></tr></tbody>
+        </table></div>
+        <div class="card-head">
+          <div><span class="kicker">EVIDÊNCIA HISTÓRICA · SOMENTE OBSERVAÇÃO</span>
+          <h3>Histórico por carteira e janela</h3></div>
+        </div>
+        <p id="targetHistorySummary" class="shadow-analysis-note">Carregando histórico das observações do último scanner.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Horário</th><th>Wallet</th><th>Eventos</th><th>BUY / SELL</th><th>Tokens na janela</th><th>Status</th></tr></thead>
+          <tbody id="targetHistoryRows"><tr><td colspan="6" class="empty">Sem histórico ainda.</td></tr></tbody>
         </table></div>
       </article>
     </section>
