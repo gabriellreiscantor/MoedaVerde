@@ -167,13 +167,13 @@ Deno.serve(async(req:Request)=>{
   clearTimeout(timer);
   try{socket.close(1000,"prospective-window-closed");}catch{}
   const closedAt=Date.now();
-  const report=prospectivePriceReport(signalList,tapeEvents,{startedAt,closedAt,
+  const report={...prospectivePriceReport(signalList,tapeEvents,{startedAt,closedAt,
    connected,subscribed,errors:providerErrors,truncated,
    seenTradeMessages:sourceTradeMessagesSeen,
    ignoredTradeMessages,
    seenByWallet:[...observedByWallet.values()],
-   oversizedSignatureSet:signatureSetCapped});
-  report.duplicate_trade_messages=duplicateMessages;
+   oversizedSignatureSet:signatureSetCapped}),
+   duplicate_trade_messages:duplicateMessages};
   // Persist and verify source trade events BEFORE storing aggregate claims.
   // Missing rows cause a hard failure, not "zero price movement".
   const persistence=await persistCapturedEvents({userId,url,key:service,events:tapeEvents});
