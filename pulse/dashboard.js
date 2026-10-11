@@ -338,7 +338,7 @@ function renderRecurrenceRadar(){
  m.textContent=usable||x.status==="NO_COMPLETED_SCANS"?String(x.recurring_multi_mint||0):"—";
  if(!usable){
   note.textContent=x.status==="NO_COMPLETED_SCANS"?
-    "Nenhum scanner SHADOW concluído. Clique em ESCANEAR 30S para gerar observações.":
+    "Nenhum scanner SHADOW concluído. Clique em SCANNER 1 · DESCOBRIR WALLETS · 30S para gerar observações.":
     "Radar inconclusivo: fonte de dados incompleta ou indisponível ("+
     String(x.reason||x.status||"sem relatório").slice(0,80)+"). Não é correto afirmar zero recorrência.";
   body.innerHTML="<tr><td colspan='7' class='empty'>Evidência histórica insuficiente para ranking.</td></tr>";
@@ -417,7 +417,7 @@ function renderProspectiveTape(){
   tbody=el("prospectiveRows");
  if(!btn||!signals||!marks||!profit||!note||!tbody)return;
  btn.disabled=Boolean(state.probeBusy||state.campaign.running);
- btn.textContent=state.probeBusy==="prospective"?"OBSERVANDO STREAM DE TOKENS…":"OBSERVAR PREÇOS FUTUROS · 70S";
+ btn.textContent=state.probeBusy==="prospective"?"SCANNER 2 · MONITORANDO PREÇOS…":"SCANNER 2 · MONITORAR PREÇOS · 70S";
  profit.textContent="NÃO";
  var x=state.prospectiveTape;
  if(state.prospectiveError){
@@ -429,7 +429,7 @@ function renderProspectiveTape(){
  }
  if(!x){
   signals.textContent="—";marks.textContent="—";
-  note.textContent="Sem janela prospectiva registrada. Clique em OBSERVAR PREÇOS FUTUROS · 70S.";
+  note.textContent="Sem janela prospectiva registrada. Clique em SCANNER 2 · MONITORAR PREÇOS · 70S.";
   tbody.innerHTML="<tr><td colspan='6' class='empty'>Nenhum sinal prospectivo.</td></tr>";
   return;
  }
@@ -503,7 +503,7 @@ function renderTargetedObservation(){
  b.disabled=Boolean(state.campaign.running||state.probeBusy);
  var x=state.targetedObservation;
  if(!x||!Array.isArray(x.observations)){
-  status.textContent="Nenhuma observação direcionada registrada. Clique em OBSERVAR TOP 2 · 30S.";
+  status.textContent="Nenhuma observação direcionada registrada. Clique em TOP 2 DO SCANNER 1 · OBSERVAR 30S.";
   table.innerHTML="<tr><td colspan='6' class='empty'>Sem observação direcionada.</td></tr>";
   return;
  }
@@ -550,7 +550,7 @@ function renderTargetedSeries(){
   button.textContent="ACOMPANHANDO TOP 2…";
   message.textContent=info.status||"Observação em andamento. Mantenha a aba visível.";
  }else{
-  button.textContent="ACOMPANHAR TOP 2 · 3 JANELAS";
+  button.textContent="TOP 2 DO SCANNER 1 · 3 JANELAS";
   message.textContent=info.status||"Lote supervisionado: 3 janelas de 30s, com pausas de 30s. Mantenha a aba visível. Não executa em segundo plano.";
  }
 }
@@ -1035,7 +1035,7 @@ function renderWalletSamples(){
    w.textContent=b.textContent=s.textContent="—";
    note.textContent=a?.status==="DATA_UNAVAILABLE"?
      "Falha ao consultar uma fonte. Não é possível afirmar que não houve atividade.":
-     "Para descobrir candidatas, clique em IR PARA O SCANNER e depois em ESCANEAR 30S. A atualização do relatório fica na seção Shadow.";
+     "Para descobrir candidatas, clique em ABRIR SCANNER 1 · DESCOBERTA e depois em SCANNER 1 · DESCOBRIR WALLETS · 30S. A atualização do relatório fica na seção Shadow.";
    rows.innerHTML="<tr><td colspan='5' class='empty'>Sem evidência suficiente.</td></tr>";
    c.textContent="Nenhuma wallet foi promovida; sem dados suficientes não há qualificação.";
    if(qualityEl)qualityEl.textContent="Fonte dos sinais: evidência incompleta, sem autorização para promoção ou execução.";
@@ -1235,7 +1235,7 @@ async function benchmarkFeeds(){
   if(state.probeBusy)return pulseToast("Outra observação está em andamento.");
   if(state.campaign.running)return pulseToast("Há um lote SHADOW em execução. Aguarde ou solicite a parada.");
   var btn=el("benchmarkFeedsBtn");
-  state.probeBusy="benchmark";btn.disabled=true; btn.textContent="OBSERVANDO 30S…";
+  state.probeBusy="benchmark";btn.disabled=true; btn.textContent="FEED B/C · OBSERVANDO 30S…";
   try{
     var r=await sb.functions.invoke("pulse-benchmark-feeds",{body:{duration_ms:30000}});
     if(r.error) throw r.error;
@@ -1253,7 +1253,7 @@ async function benchmarkFeeds(){
     console.error("pulse feed benchmark",e);
     pulseToast("Benchmark com erro. O último resultado válido foi mantido.");
   }finally{
-    state.probeBusy=null;btn.disabled=false; btn.textContent="OBSERVAR CANDIDATAS 30S";
+    state.probeBusy=null;btn.disabled=false; btn.textContent="FEED B/C · OBSERVAR 30S";
   }
 }
 
@@ -1269,7 +1269,7 @@ async function startTargetedSeries(){
   return pulseToast("Mantenha a aba aberta e visível para acompanhar o Top 2.");
  const scanId=state.scan?.id,userId=state.session.user.id;
  if(!isCurrentTargetedScan(state.scan,scanId))
-  return pulseToast("O último scanner expirou ou não concluiu. Use ESCANEAR 30S.");
+  return pulseToast("O último scanner expirou ou não concluiu. Use SCANNER 1 · DESCOBRIR WALLETS · 30S.");
  Object.assign(series,{running:true,stopRequested:false,windows:0,status:"Validando o scanner do Top 2..."});
  state.probeBusy="target_series";
  renderTargetedSeries();
@@ -1360,7 +1360,7 @@ async function observeTopCandidates(){
  if(document.visibilityState!=="visible")
   return pulseToast("Mantenha o Pulse visível durante a observação supervisionada.");
  var btn=el("targetObserveBtn");
- state.probeBusy="target";btn.disabled=true;btn.textContent="OBSERVANDO TOP 2…";
+ state.probeBusy="target";btn.disabled=true;btn.textContent="TOP 2 DO SCANNER 1 · OBSERVANDO…";
  el("targetObserveStatus").textContent="Acompanhando duas candidatas do último scanner por 30 segundos. SHADOW ONLY.";
  try{
   var r=await sb.functions.invoke("pulse-benchmark-feeds",{
@@ -1379,10 +1379,10 @@ async function observeTopCandidates(){
  }catch(e){
   console.error("pulse targeted observe",e);
   el("targetObserveStatus").textContent="Não foi possível concluir a observação. "+
-   "Se o último scanner tiver mais de 24 horas, use ESCANEAR 30S antes de tentar novamente.";
+   "Se o último scanner tiver mais de 24 horas, use SCANNER 1 · DESCOBRIR WALLETS · 30S antes de tentar novamente.";
   pulseToast("Observação dirigida indisponível. As wallets continuam sem alteração.");
  }finally{
-  state.probeBusy=null;btn.disabled=false;btn.textContent="OBSERVAR TOP 2 · 30S";
+  state.probeBusy=null;btn.disabled=false;btn.textContent="TOP 2 DO SCANNER 1 · OBSERVAR 30S";
   renderTargetedObservation();
  }
 }
@@ -1391,7 +1391,7 @@ async function scanWallets(){
   if(state.probeBusy)return pulseToast("Outra observação está em andamento.");
   if(state.campaign.running)return pulseToast("Pause o lote SHADOW antes de iniciar um scanner separado.");
   var btn=el("scanWalletsBtn");
-  state.probeBusy="scanner";btn.disabled=true; btn.textContent="ESCANEANDO 30S…";
+  state.probeBusy="scanner";btn.disabled=true; btn.textContent="SCANNER 1 · DESCOBRINDO WALLETS…";
   el("scanState").textContent="AO VIVO";
   try{
     var r=await sb.functions.invoke("pulse-scan-wallets",{body:{duration_ms:30000}});
@@ -1405,7 +1405,7 @@ async function scanWallets(){
     pulseToast("Scanner não concluiu. Vou manter os dados anteriores.");
     el("scanState").textContent="ERRO";
   }finally{
-    state.probeBusy=null;btn.disabled=false; btn.textContent="ESCANEAR 30S";
+    state.probeBusy=null;btn.disabled=false; btn.textContent="SCANNER 1 · DESCOBRIR WALLETS · 30S";
   }
 }
 
