@@ -80,7 +80,7 @@ test("production backend uses only server-side current scan and forbids targeted
 test("Scanner HTML has the real named button, visible evidence row, and JS calls explicit observation mode",()=>{
  const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
  const js=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
- assert.match(html,/<button id="targetObserveBtn"[^>]*>OBSERVAR TOP 2 · 30S<\/button>/);
+ assert.match(html,/<button id="targetObserveBtn"[^>]*>TOP 2 DO SCANNER 1 · OBSERVAR 30S<\/button>/);
  assert.match(html,/id="targetObserveRows"/);
  assert.match(js,/el\("targetObserveBtn"\)\.onclick=observeTopCandidates/);
  assert.match(js,/body:\{duration_ms:30000,mode:"candidate_observation"\}/);
