@@ -83,7 +83,7 @@ test("front-end has the exact buttons, reads persisted windows and enforces visi
  const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
  const js=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
  const backend=readFileSync(new URL("../supabase/functions/pulse-benchmark-feeds/index.ts",import.meta.url),"utf8");
- assert.match(html,/id="targetSeriesBtn"[^>]*>ACOMPANHAR TOP 2 · 3 JANELAS<\/button>/);
+ assert.match(html,/id="targetSeriesBtn"[^>]*>TOP 2 DO SCANNER 1 · 3 JANELAS<\/button>/);
  assert.match(html,/id="targetSeriesStopBtn"[^>]*>PARAR APÓS A JANELA<\/button>/);
  assert.match(html,/id="targetHistoryRows"/);
  assert.match(js,/\.contains\("provider_status",\{probe_mode:"CANDIDATE_OBSERVE_ONLY"\}\)/);
