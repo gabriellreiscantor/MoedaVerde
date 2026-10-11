@@ -45,7 +45,7 @@ test("same-wallet next quote 5-60s markout reports directional ratio, never prof
  assert.equal(r.buy_events,2);
  assert.equal(r.valid_buy_quotes,2);
  assert.equal(r.paired_quotes,2);
- assert.equal(r.markout_p50_pct,8.824); // buy1 to 110=10%; buy at 102 to 110=7.843%.
+ assert.equal(r.markout_p50_pct,8.922); // mean of 10% and 7.843% valid paired quote markouts.
  assert.equal(r.paired_mints,1);
  assert.equal(r.complete_market_tape,false);
  assert.equal(r.net_pnl_sol,null);
