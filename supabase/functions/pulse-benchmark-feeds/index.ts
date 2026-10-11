@@ -4,6 +4,7 @@ import { PROBE_WINDOW_MS } from "./probe-rotation.mjs";
 import { selectDiscoveryProbeCandidates } from "./discovery-probes.mjs";
 import { selectActivityAwareProbeWallets,ACTIVITY_LOOKBACK_MS,ACTIVITY_ROWS_PER_WALLET } from "./activity-probes.mjs";
 import { persistCapturedEvents } from "./event-persistence.mjs";
+import { selectTargetedCandidates,summarizeTargetedObservation } from "./targeted-candidates.mjs";
 import { summarizeLatencyEvidence } from "./latency-evidence.mjs";
 import { createReserveTape, appendReserveTick, POST_EXIT_TAIL_MS } from "./reserve-tape.mjs";
 import { getQuoteReserveEvidence, classifyPumpdevQuote, missingQuoteReasonCounts } from "./quote-diagnostics.mjs";
@@ -162,11 +163,35 @@ async function getProbeWallets(userId: string) {
     activitySampleCappedWallets=0;
   }
   return { rows: [...active, ...discovery], discovery_status: discoveryStatus,
-    discovery_candidates_eligible: discovery.length,
+    discovery_candidates_eligible: discovery.length,registry_all:all,
     activity_status:activityStatus,activity_rows:activityRows,
     activity_sampled_wallets:activityStatus==="OK_BOUNDED_PER_WALLET"?observeCs.length:0,
     activity_sample_capped_wallets:activitySampleCappedWallets,
     activity_max_rows_per_wallet:ACTIVITY_ROWS_PER_WALLET };
+}
+
+// Only server-fetched latest-scanner candidates can enter targeted observation.
+// Client supplies a boolean mode, never wallets or an approval category.
+async function loadTargetedCandidates(userId:string,registered:Record<string,unknown>[]){
+ const url=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+ if(!url||!key)throw new Error("SUPABASE_SERVER_ENV_MISSING");
+ const headers={apikey:key,Authorization:"Bearer "+key};
+ const scanQ=new URLSearchParams({select:"id,created_at,status,mode",
+   user_id:"eq."+userId,order:"created_at.desc",limit:"1"});
+ const scanRes=await fetch(url+"/rest/v1/pulse_scans?"+scanQ,{headers});
+ if(!scanRes.ok)throw new Error("TARGETED_SCAN_LOOKUP_HTTP_"+scanRes.status);
+ const scans=await scanRes.json();
+ if(!Array.isArray(scans))throw new Error("TARGETED_SCANS_INVALID");
+ const scan=scans[0];
+ if(!scan)return selectTargetedCandidates(null,[],registered,Date.now());
+ // Scanner rows are not wallet approvals; sample both highest-score leads.
+ const candidateQ=new URLSearchParams({select:"address,activity_score,buy_sol_total,buy_count,category_suggestion",
+   user_id:"eq."+userId,scan_id:"eq."+scan.id,order:"activity_score.desc",limit:"100"});
+ const candRes=await fetch(url+"/rest/v1/pulse_wallet_candidates?"+candidateQ,{headers});
+ if(!candRes.ok)throw new Error("TARGETED_CANDIDATES_LOOKUP_HTTP_"+candRes.status);
+ const candidates=await candRes.json();
+ if(!Array.isArray(candidates))throw new Error("TARGETED_CANDIDATES_INVALID");
+ return selectTargetedCandidates(scan,candidates,registered,Date.now());
 }
 
 async function persistEvents(userId: string, events: CapturedEvent[]) {
@@ -274,6 +299,9 @@ Deno.serve(async (req: Request) => {
   try { body = await req.json(); } catch {}
   const requested = Number(body.duration_ms || 20000);
   const durationMs = Math.max(5000, Math.min(30000, Number.isFinite(requested) ? requested : 20000));
+  if(body.mode!=null && body.mode!=="candidate_observation")
+    return json({ok:false,error:"UNSUPPORTED_PROBE_MODE"},400);
+  const targetedMode=body.mode==="candidate_observation";
 
   // PumpPortal is benchmark-only: never block valid PumpDev SHADOW
   // observations because the secondary provider is unavailable.
@@ -288,10 +316,21 @@ Deno.serve(async (req: Request) => {
     // Do not promote C to trade eligibility; speed/inclusion advantage unproven.
     const WALLET_PROBE_SLOTS = 2;
     const selectionNowMs=Date.now();
-    const selection = selectActivityAwareProbeWallets(
+    const targeted=targetedMode?
+      await loadTargetedCandidates(userId,probeLookup.registry_all):null;
+    const selection = targetedMode ? {
+      selected:targeted.selected,
+      counts:{active_B:0,active_C:targeted.eligible_count||0,
+        selected_B:0,selected_C:targeted.selected.length,
+        selected_total:targeted.selected.length,total_available:targeted.eligible_count||0},
+      rotation_policy:"TOP_2_LATEST_SCANNER_OBSERVE_ONLY_C"
+    } : selectActivityAwareProbeWallets(
       registry,probeLookup.activity_rows,
       Math.floor(selectionNowMs / PROBE_WINDOW_MS),WALLET_PROBE_SLOTS,selectionNowMs);
     const probes = selection.selected;
+    if(targetedMode&&!probes.length)
+      return json({ok:false,error:targeted.status||"NO_RECENT_SCANNER_CANDIDATES",
+        mode:"candidate_observation",requires_scanner:true},409);
     if (!probes.length) return json({ ok: false, error: "NO_ACTIVE_PULSE_WALLET" }, 409);
 
     const wallets = probes.map((x) => String(x.address)).filter(Boolean);
@@ -301,6 +340,7 @@ Deno.serve(async (req: Request) => {
     const sourceByWallet = new Map(probes.map((x) => [String(x.address), String(x.probe_source || "REGISTRY")]));
     const discoveryProbeCoverage = {
       ...selection.counts,
+      targeted_candidate_observation:targetedMode,
       discovery_lookup_status: probeLookup.discovery_status,
       discovery_eligible: probeLookup.discovery_candidates_eligible,
       discovery_selected: probes.filter((p) => p.probe_source === "DISCOVERY_OBSERVE_ONLY").length,
@@ -309,10 +349,10 @@ Deno.serve(async (req: Request) => {
       activity_sampled_wallets:probeLookup.activity_sampled_wallets,
       activity_sample_capped_wallets:probeLookup.activity_sample_capped_wallets,
       activity_max_rows_per_wallet:probeLookup.activity_max_rows_per_wallet,
-      activity_priority_mode:selection.activity_probe.mode,
-      activity_eligible_C:selection.activity_probe.eligible_C_count,
-      activity_priority_selected:selection.activity_probe.priority_selected,
-      activity_last_observed_at:selection.activity_probe.last_observed_activity_at,
+      activity_priority_mode:targetedMode?"TARGETED_SCANNER_C_ONLY":selection.activity_probe.mode,
+      activity_eligible_C:targetedMode?0:selection.activity_probe.eligible_C_count,
+      activity_priority_selected:targetedMode?false:selection.activity_probe.priority_selected,
+      activity_last_observed_at:targetedMode?null:selection.activity_probe.last_observed_activity_at,
       activity_lookback_hours:ACTIVITY_LOOKBACK_MS/3600000,
     };
     const openShadowMints = await getOpenShadowMints(userId);
@@ -469,7 +509,9 @@ Deno.serve(async (req: Request) => {
               const category = categoryByWallet.get(event.wallet) || "C";
               // Strict SHADOW-only reservation cap (existing OPEN mints + this window).
               // Conservative: closed positions do not release a slot until next window.
-              const gate = decideShadowCopy({
+              const gate = targetedMode
+                ? {decision:"SKIP",skipReason:"TARGETED_OBSERVE_ONLY_CATEGORY_C"}
+                : decideShadowCopy({
                 side: event.side,
                 category,
                 mintAlreadyReserved: openShadowMints.has(event.mint),
@@ -659,6 +701,14 @@ Deno.serve(async (req: Request) => {
       pumpdevFirst > pumpportalFirst ? "pumpdev" :
       pumpportalFirst > pumpdevFirst ? "pumpportal" : "tie";
 
+    const targetedObservation=targetedMode?
+      {mode:"CANDIDATE_OBSERVE_ONLY",scan_id:targeted.scan_id,scan_at:targeted.scan_at,
+        count:probes.length,observations:summarizeTargetedObservation(probes,captured),
+        new_wallet_qualification:false,approved_for_copy:false,real_trades:false,
+        note:"A 30-second wallet trade observation is not evidence of profitability, fill speed, or category B eligibility."}
+      :null;
+    if(targetedMode && (passSignals!==0||shadowEntries.length!==0))
+      throw new Error("TARGETED_OBSERVATION_EXCLUSIVITY_FAILED");
     await persistBenchmark(userId, {
       probe_wallet: wallets[0],
       duration_ms: durationMs,
@@ -672,7 +722,9 @@ Deno.serve(async (req: Request) => {
       ties,
       avg_pumpdev_minus_pumpportal_ms: avgDelta == null ? null : Number(avgDelta.toFixed(3)),
       winner,
-      provider_status: { ...status, monitored_wallets: wallets, event_persistence: eventPersistence,
+      provider_status: { ...status, monitored_wallets: wallets,
+        probe_mode:targetedMode?"CANDIDATE_OBSERVE_ONLY":"B_C_SHADOW_BENCHMARK",
+        targeted_observation:targetedObservation,event_persistence: eventPersistence,
         shadow_quote_quality: shadowQuoteQuality,
         probe_coverage: discoveryProbeCoverage, latency_observability: latencyEvidence, probe_rotation_policy: selection.rotation_policy,
         coverage_policy_note:"B_PRIORITY_WITH_ONE_ROTATING_C_PLUS_DISCOVERY_C_OBSERVE_ONLY" },
@@ -681,11 +733,13 @@ Deno.serve(async (req: Request) => {
     return json({
       ok: pumpdevHealthy,
       mode: "shadow",
+      observation_mode:targetedMode?"CANDIDATE_OBSERVE_ONLY":"B_C_SHADOW_BENCHMARK",
       secondary_provider_healthy: status.pumpportal.connected && !status.pumpportal.error,
       benchmark_comparable: bothConnected && matched > 0,
       wallets: probes.map((p) => ({ address: p.address, alias: p.alias || null, category: p.category || null, source: p.probe_source || "REGISTRY" })),
       probe_coverage: discoveryProbeCoverage, latency_observability: latencyEvidence,
       event_persistence: eventPersistence,
+      targeted_observation:targetedObservation,
       probe_rotation_policy: selection.rotation_policy,
       anonymous_feed_budget: { max_total: ANONYMOUS_FEED_SLOTS, wallet_keys: wallets.length,
         token_stream_capacity: MAX_RESERVE_SUBSCRIPTIONS, sampled_not_full_market: true },
