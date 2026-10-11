@@ -174,6 +174,26 @@
         </table></div>
         <p class="shadow-analysis-note">Independentes = observações com pelo menos 5 minutos entre scans. O radar é limitado aos 20 scans mais recentes; nenhuma carteira é promovida para B automaticamente.</p>
       </article>
+      <article class="card shadow-analysis" id="walletFollowthroughCard" aria-label="Pesquisa econômica de copyability das carteiras recorrentes">
+        <div class="card-head">
+          <div>
+            <span class="kicker">COPYABILITY · PESQUISA DE PREÇOS</span>
+            <h2>O preço continuou favorável após o BUY?</h2>
+          </div>
+          <button id="walletFollowthroughBtn" class="api-test-btn" type="button">AUDITAR PREÇOS PÓS-BUY</button>
+        </div>
+        <p class="shadow-analysis-note">Examina as duas wallets mais recorrentes. Compara reservas SOL observadas em BUYs com reservas de eventos posteriores da <b>mesma carteira</b>, entre 5 e 60 segundos. Dados esparsos e enviesados: não é P/L, execução ou prova de oportunidade copiável.</p>
+        <div class="shadow-analysis-kpis">
+          <div><span>Wallets pesquisadas</span><b id="followthroughWalletCount">—</b></div>
+          <div><span>BUYs com preço posterior</span><b id="followthroughPairCount">—</b></div>
+          <div><span>Vantagem líquida comprovada</span><b id="followthroughEdgeState">NÃO</b></div>
+        </div>
+        <p id="followthroughNote" class="shadow-analysis-note">Clique em AUDITAR PREÇOS PÓS-BUY para consultar os registros reais. Ausência de preço posterior não é prejuízo nem retorno zero.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Wallet</th><th>Scans</th><th>Eventos</th><th>BUYs com cotação</th><th>Pares 5–60s</th><th>Variação mediana</th><th>Evidência</th></tr></thead>
+          <tbody id="followthroughRows"><tr><td colspan="7" class="empty">Pesquisa ainda não executada.</td></tr></tbody>
+        </table></div>
+      </article>
       <article class="card shadow-analysis" id="targetedObservationCard">
         <div class="card-head">
           <div>
