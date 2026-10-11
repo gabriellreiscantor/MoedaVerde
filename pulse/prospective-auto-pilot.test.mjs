@@ -5,6 +5,7 @@ const src=readFileSync(new URL("../supabase/functions/pulse-prospective-auto/ind
 const model=readFileSync(new URL("../supabase/functions/pulse-prospective-auto/prospective-tape.mjs",import.meta.url),"utf8");
 const manual=readFileSync(new URL("../supabase/functions/pulse-prospective-tape/index.ts",import.meta.url),"utf8");
 const sql=readFileSync(new URL("../supabase/migrations/202610110345_pulse_prospective_auto_pilot.sql",import.meta.url),"utf8");
+const cron=readFileSync(new URL("../supabase/migrations/202610110425_schedule_pulse_prospective_auto_pilot.sql",import.meta.url),"utf8");
 test("separate cron endpoint requires 256-bit Vault secret rather than weakening manual JWT function",()=>{
  assert.match(src,/x-pulse-auto-token/);
  assert.match(src,/\^\[0-9a-f\]\{64\}\$/);
@@ -40,4 +41,16 @@ test("SQL pilot is capped and authenticated with RLS, privileged leases and Vaul
  assert.match(sql,/grant execute on function public\.pulse_auto_finish_pilot\(uuid,uuid,boolean,text\) to service_role/);
  assert.match(sql,/PULSE_AUTO_PILOT_REQUIRES_EXACTLY_ONE_QUALIFYING_ACCOUNT/);
  assert.doesNotMatch(sql,/trade_execution_enabled\s*=\s*true|autoEnrollQualified/);
+});
+
+test("scheduler is bounded to opted-in pilot owners and Vault secret cannot leak in source",()=>{
+ assert.match(cron,/pulse-prospective-five-window-pilot/);
+ assert.match(cron,/0 \*\/2 \* \* \*/);
+ assert.match(cron,/enabled=true and attempts_started<max_attempts/);
+ assert.match(cron,/lease_until is null or lease_until<now\(\)/);
+ assert.match(cron,/net\.http_post\(/);
+ assert.match(cron,/moedaverde_pulse_auto_cron_secret/);
+ assert.match(cron,/timeout_milliseconds:=115000/);
+ assert.match(cron,/pulse-prospective-auto/);
+ assert.doesNotMatch(cron,/sb_secret_[A-Za-z0-9]+/);
 });
