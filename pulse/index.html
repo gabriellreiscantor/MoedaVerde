@@ -60,7 +60,7 @@
         <p>Big player compra. Pulse detecta. Decide em memória. Mede tudo.</p>
       </div>
       <div class="top-pills">
-        <button id="benchmarkFeedsBtn" class="api-test-btn" type="button">OBSERVAR CANDIDATAS 30S</button>
+        <button id="benchmarkFeedsBtn" class="api-test-btn" type="button">FEED B/C · OBSERVAR 30S</button>
         <span id="streamPill" class="pill idle"><i></i>SEM EVENTOS</span>
         <span class="pill shadow"><i></i>SHADOW</span>
       </div>
@@ -125,11 +125,11 @@
     <section id="scanner" class="section">
       <div class="section-head">
         <div>
-          <span class="kicker">DISCOVERY</span>
-          <h2>Scanner automático de big players</h2>
-          <p>Observa compras reais em lançamentos novos e separa wallets candidatas por tamanho e frequência. É triagem, não aprovação.</p>
+          <span class="kicker">SCANNER 1 · DESCOBERTA</span>
+          <h2>Encontrar novas wallets</h2>
+          <p>Scanner 1 descobre carteiras em lançamentos. O Scanner 2, abaixo, acompanha preços após compras das carteiras recorrentes. Descoberta é triagem, não aprovação.</p>
         </div>
-        <button id="scanWalletsBtn" class="scanner-btn" type="button">ESCANEAR 30S</button>
+        <button id="scanWalletsBtn" class="scanner-btn" type="button">SCANNER 1 · DESCOBRIR WALLETS · 30S</button>
       </div>
 
       <div class="scanner-metrics">
@@ -177,10 +177,10 @@
       <article class="card shadow-analysis" id="prospectiveTapeCard">
         <div class="card-head">
           <div>
-            <span class="kicker">ETAPA 4 · PREÇOS APÓS O SINAL</span>
-            <h2>Trilha prospectiva independente da carteira</h2>
+            <span class="kicker">SCANNER 2 · TRILHA PROSPECTIVA</span>
+            <h2>Acompanhar preços após o BUY</h2>
           </div>
-          <button id="prospectiveTapeBtn" class="scanner-btn" type="button">OBSERVAR PREÇOS FUTUROS · 70S</button>
+          <button id="prospectiveTapeBtn" class="scanner-btn" type="button">SCANNER 2 · MONITORAR PREÇOS · 70S</button>
         </div>
         <p class="shadow-analysis-note">Pesquisa supervisionada de 70 segundos. Reserva até um sinal BUY por carteira recorrente C, com no máximo dois streams de token. Após um BUY com reservas SOL válidas, observa trades de <b>outras wallets</b> naquele token. Registra preços em alvos de 5, 15 e 30 segundos, com tolerância explícita. Ausência de negócio posterior é <b>amostra censurada</b>, nunca retorno zero. Mantenha a aba visível.</p>
         <div class="shadow-analysis-kpis">
@@ -188,7 +188,7 @@
           <div><span>Preços posteriores observados</span><b id="prospectiveMarks">—</b></div>
           <div><span>Lucro líquido comprovado</span><b id="prospectiveProfit">NÃO</b></div>
         </div>
-        <p id="prospectiveNote" class="shadow-analysis-note">Ainda não há janela prospectiva. Clique em OBSERVAR PREÇOS FUTUROS · 70S. Sem ordens, sem promoção B e sem simulação de fills.</p>
+        <p id="prospectiveNote" class="shadow-analysis-note">Ainda não há janela prospectiva. Clique em SCANNER 2 · MONITORAR PREÇOS · 70S. Sem ordens, sem promoção B e sem simulação de fills.</p>
         <div class="table-wrap"><table>
           <thead><tr><th>Wallet sinal</th><th>Token</th><th>Alvo</th><th>Atraso observado</th><th>Variação da reserva</th><th>Evidência</th></tr></thead>
           <tbody id="prospectiveRows"><tr><td colspan="6" class="empty">Nenhuma janela prospectiva registrada.</td></tr></tbody>
@@ -219,17 +219,17 @@
         <div class="card-head">
           <div>
             <span class="kicker">PESQUISA DIRECIONADA · SHADOW ONLY</span>
-            <h2>Top 2 candidatas do último scanner</h2>
+            <h2>Top 2 candidatas do Scanner 1</h2>
           </div>
-          <button id="targetObserveBtn" class="scanner-btn" type="button">OBSERVAR TOP 2 · 30S</button>
+          <button id="targetObserveBtn" class="scanner-btn" type="button">TOP 2 DO SCANNER 1 · OBSERVAR 30S</button>
         </div>
         <p class="shadow-analysis-note">Observa até duas wallets por 30 segundos, sem compras, sem promoção para B e sem afirmar rentabilidade. Só usa candidatas do último scanner concluído (até 24 horas).</p>
         <div class="row-actions">
-          <button id="targetSeriesBtn" class="scanner-btn" type="button">ACOMPANHAR TOP 2 · 3 JANELAS</button>
+          <button id="targetSeriesBtn" class="scanner-btn" type="button">TOP 2 DO SCANNER 1 · 3 JANELAS</button>
           <button id="targetSeriesStopBtn" class="api-test-btn" type="button" disabled>PARAR APÓS A JANELA</button>
         </div>
         <p id="targetSeriesStatus" class="shadow-analysis-note" aria-live="polite">Lote supervisionado: 3 janelas de 30s, com pausas de 30s. Mantenha a aba visível. Não executa em segundo plano.</p>
-        <p id="targetObserveStatus" class="shadow-analysis-note">Nenhuma observação direcionada registrada. Clique em OBSERVAR TOP 2 · 30S.</p>
+        <p id="targetObserveStatus" class="shadow-analysis-note">Nenhuma observação direcionada registrada. Clique em TOP 2 DO SCANNER 1 · OBSERVAR 30S.</p>
         <div class="table-wrap"><table>
           <thead><tr><th>Wallet observada</th><th>Sugestão do scanner</th><th>Eventos</th><th>BUY / SELL</th><th>Tokens vistos</th><th>Elegibilidade</th></tr></thead>
           <tbody id="targetObserveRows"><tr><td colspan="6" class="empty">Sem observação direcionada.</td></tr></tbody>
@@ -270,7 +270,7 @@
         <tbody id="sampleRows"><tr><td colspan="5" class="empty">Sem relatório.</td></tr></tbody>
         </table></div>
         <p id="sampleCandidates" class="shadow-analysis-note">Candidatas precisam de observação e revisão humana; não existe promoção automática para B.</p>
-        <button id="sampleOpenScanner" class="api-test-btn" type="button">IR PARA O SCANNER</button>
+        <button id="sampleOpenScanner" class="api-test-btn" type="button">ABRIR SCANNER 1 · DESCOBERTA</button>
       </article>
       <article class="card">
         <div class="table-wrap">
@@ -540,6 +540,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261010-prospective-tape-v2"></script>
+<script type="module" src="./dashboard.js?v=20261010-scanner-button-labels-v1"></script>
 </body>
 </html>
