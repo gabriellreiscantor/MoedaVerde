@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {selectProspectiveWallets,strictCurvePrice,normalizeProspectiveTrade,
  prospectivePriceReport,PROSPECTIVE_WINDOW_MS,PROSPECTIVE_SIGNAL_CUTOFF_MS,
  PROSPECTIVE_TARGETS_MS,PROSPECTIVE_MAX_SIGNALS,PROSPECTIVE_MAX_EVENTS,
- PROSPECTIVE_MAX_TOKEN_STREAMS} from "../supabase/functions/pulse-prospective-tape/prospective-tape.mjs";
+ PROSPECTIVE_MAX_TOKEN_STREAMS,eligibleProspectiveSignal,PROSPECTIVE_MAX_SEEN_SIGNATURES} from "../supabase/functions/pulse-prospective-tape/prospective-tape.mjs";
 import {getQuoteReserveEvidence} from "../supabase/functions/pulse-benchmark-feeds/quote-diagnostics.mjs";
 const a="BwWK17cbHxwWBKZkUYvzxLcNQ1YVyaFezduWbtm2de6s";
 const b="haqqiUUXB5gp7gDbSjpEkw3phAjQb25r86uXJsZQgWq";
@@ -86,11 +86,12 @@ test("provider gaps and cap are marked INCOMPLETE, never complete coverage",()=>
     "INCOMPLETE_PROSPECTIVE_COLLECTION");
  }
  assert.equal(PROSPECTIVE_WINDOW_MS,70000);
- assert.equal(PROSPECTIVE_SIGNAL_CUTOFF_MS,35000);
+ assert.equal(PROSPECTIVE_SIGNAL_CUTOFF_MS,30000);
  assert.deepEqual(PROSPECTIVE_TARGETS_MS,[5000,15000,30000]);
  assert.equal(PROSPECTIVE_MAX_TOKEN_STREAMS,2);
- assert.equal(PROSPECTIVE_MAX_SIGNALS,3);
- assert.equal(PROSPECTIVE_MAX_EVENTS,500);
+ assert.equal(PROSPECTIVE_MAX_SIGNALS,2);
+ assert.equal(PROSPECTIVE_MAX_EVENTS,24);
+ assert.equal(PROSPECTIVE_MAX_SEEN_SIGNATURES,15000);
 });
 test("Edge function authenticated server-side selection, frozen window, persistence and no trading",()=>{
  const src=readFileSync(new URL("../supabase/functions/pulse-prospective-tape/index.ts",import.meta.url),"utf8");
@@ -109,4 +110,58 @@ test("Edge function authenticated server-side selection, frozen window, persiste
  assert.match(js,/body:\{mode:"PROSPECTIVE_OTHER_WALLET_TAPE"\}/);
  assert.match(js,/function renderProspectiveTape\(\)/);
  assert.match(js,/\.contains\("provider_status",\{probe_mode:"PROSPECTIVE_OTHER_WALLET_TAPE"\}\)/);
+});
+
+test("fair selection reserves one signal for each recurring wallet even if one sends hundreds",()=>{
+ const selected=selectProspectiveWallets([{address:a,scan_count:3,distinct_mints:5},
+   {address:b,scan_count:2,distinct_mints:2}],[]);
+ let signals=[],clock=now;
+ for(let i=0;i<200;i++){
+  const ev=sample(a,mint,"BUY","a"+i,300,clock+i);
+  if(eligibleProspectiveSignal({event:ev,selectedWallets:selected,signals,now:clock+i,startedAt:now}))
+   signals.push({wallet:a});
+ }
+ assert.deepEqual(signals,[{wallet:a}]);
+ const other=sample(b,mint,"BUY","b1",300,now+29000);
+ assert.equal(eligibleProspectiveSignal({event:other,selectedWallets:selected,signals,
+  now:now+29000,startedAt:now}),true);
+ signals.push({wallet:b});
+ assert.equal(eligibleProspectiveSignal({event:sample(a,mint,"BUY","late",300,now+29001),
+  selectedWallets:selected,signals,now:now+29001,startedAt:now}),false);
+ assert.equal(eligibleProspectiveSignal({event:other,selectedWallets:selected,signals:[],
+  now:now+30001,startedAt:now}),false);
+});
+test("incomplete 65s windows are explicitly not fully sampled; 70s is accepted",()=>{
+ const x={startedAt:now,closedAt:now+65043,connected:true,subscribed:true,
+ seenTradeMessages:800,ignoredTradeMessages:790,
+ seenByWallet:[{address:a,buys_seen:230,sells_seen:210,invalid_buy_quotes:4},
+  {address:b,buys_seen:8,sells_seen:6,invalid_buy_quotes:1}]};
+ const incomplete=prospectivePriceReport([],[],x);
+ assert.equal(incomplete.status,"INCOMPLETE_PROSPECTIVE_COLLECTION");
+ assert.equal(incomplete.full_window_elapsed,false);
+ assert.equal(incomplete.source_trade_messages_seen,800);
+ assert.equal(incomplete.intentionally_unsampled_trade_messages,790);
+ assert.equal(incomplete.seen_by_wallet.length,2);
+ const full=prospectivePriceReport([],[],{...x,closedAt:now+70000});
+ assert.equal(full.status,"PROSPECTIVE_SPARSE_TAPE_RESEARCH");
+ assert.equal(full.full_window_elapsed,true);
+ assert.equal(full.proof_of_edge,false);
+});
+test("fixed 30-second target needs its ENTIRE 10s quote search horizon",()=>{
+ const sig={signature:"s1",wallet:a,mint,at:now+30000,price:0.3,subscription_requested:true};
+ const r=prospectivePriceReport([sig],[],{startedAt:now,closedAt:now+65000,
+ connected:true,subscribed:true});
+ assert.equal(r.followups[0].followups[2].status,"WINDOW_CENSORED_BEFORE_TARGET");
+ assert.equal(r.followups[0].followups[2].markout_pct,null);
+});
+test("optional UI cannot trade, and only selected observations are persisted",()=>{
+ const src=readFileSync(new URL("../supabase/functions/pulse-prospective-tape/index.ts",import.meta.url),"utf8");
+ assert.match(src,/const observedByWallet=new Map/);
+ assert.match(src,/eligibleProspectiveSignal\(\{/);
+ assert.match(src,/const observedTargets=new Set/);
+ assert.match(src,/sourceTradeMessagesSeen/);
+ assert.match(src,/ignoredTradeMessages/);
+ assert.doesNotMatch(src,/resolveFinish\(\);return;\s*\}\s*tapeEvents\.push\(event\)/);
+ assert.match(src,/tapeEvents\.push\(event\)/);
+ assert.match(src,/report\.duplicate_trade_messages/);
 });
