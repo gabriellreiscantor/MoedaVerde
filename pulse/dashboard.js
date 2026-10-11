@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
 import {buildRecurrenceRadar,RADAR_SCAN_LIMIT,RADAR_CANDIDATE_ROWS_LIMIT} from "./recurrence-radar.mjs";
 import { CONFIG } from "../web/config.js";
-import {operationalHomeModel,pulseViewFromHash,pulseNavGroup} from "./home-dashboard.mjs";
+import {operationalHomeModel,pulseViewFromHash,pulseNavGroup,pulseObservedActivity} from "./home-dashboard.mjs";
 import { summarizeShadowCampaign, shouldContinueShadowCampaign, SHADOW_CAMPAIGN_MAX_WINDOWS } from "./shadow-campaign-policy.mjs";
 import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_MS,TARGETED_HISTORY_LIMIT,
   canContinueTargetedSeries,isCurrentTargetedScan,summarizeTargetedHistory } from "./targeted-series.mjs";
@@ -64,33 +64,76 @@ function renderOperationalHome(){
   shadowTrades:state.shadowTrades,pilot:state.opPilot,
   pilotError:state.opPilotError,prospectiveTape:state.prospectiveTape
  });
- el("opWalletCount").textContent=state.opDataReady?String(x.activeWalletCount):"—";
- el("opSampleEvents").textContent=state.opDataReady?String(state.events.length):"—";
+ const ready=Boolean(state.opDataReady);
+ el("opWalletCount").textContent=ready?String(x.activeWalletCount):"—";
+ el("opMobileEvents").textContent=ready?String(state.events.length):"—";
+ el("opSampleEvents").textContent=ready?String(state.events.length):"—";
  el("opFeedWhen").textContent=x.lastFeedAt?
-  "Último evento às "+fmtTime(x.lastFeedAt)+" · amostra de até 100 registros":
-  (state.opDataReady?"Nenhum evento na amostra recente":"Aguardando consulta ao feed");
- const root=el("opHomePlayers");
- const rows=x.wallets.map(w=>"<div class='op-wallet-row'><div class='op-wallet-main'>"+
-  "<span class='op-wallet-mark' aria-hidden='true'>"+esc((w.alias||w.address||"?").charAt(0).toUpperCase())+"</span>"+
-  "<div style='min-width:0'><div class='op-wallet-name mono' title='"+esc(w.address)+"'>"+
-  esc(w.alias||short(w.address,6))+"</div><div class='op-wallet-meta'>"+
-  esc(short(w.address,5))+" · monitorada</div></div></div>"+
-  "<span class='op-wallet-tag'>"+esc(w.category)+" · PESQUISA</span></div>").join("");
- root.innerHTML=rows||(state.opDataReady?
-   "<p class='op-sub'>Nenhuma carteira ativa encontrada no seu registro.</p>":
-   "<p class='op-sub'>Carregando carteiras…</p>");
+  "Último evento: "+fmtTime(x.lastFeedAt)+" · até 100 trades exibidos":
+  (ready?"Sem eventos na amostra recente":"Aguardando feed…");
+ const rows=x.wallets.map(function(w){
+  const name=w.alias||short(w.address,6);
+  return "<div class='ref-wallet-row'><span class='ref-wallet-avatar' aria-hidden='true'>"+
+   esc(String(name).charAt(0).toUpperCase())+"</span><div class='ref-wallet-details'>"+
+   "<b title='"+esc(w.address)+"'>"+esc(name)+"</b>"+
+   "<small>"+esc(short(w.address,5))+" · observação</small></div>"+
+   "<span class='ref-wallet-type'>"+esc(w.category)+" / SHADOW</span></div>";
+ }).join("");
+ el("opHomePlayers").innerHTML=rows||(ready?
+  "<p class='ref-subdued'>Nenhuma carteira monitorada confirmada.</p>":
+  "<p class='ref-subdued'>Carregando carteiras…</p>");
+ const source=ready?state.events.slice(0,5):[];
+ const activityRows=source.map(function(e){
+  const side=e.side==="BUY"?"BUY":e.side==="SELL"?"SELL":"TRADE";
+  const iconSide=side==="SELL"?"sell":"buy";
+  return "<div class='ref-event-row'>"+
+   "<span class='ref-event-sign "+iconSide+"' aria-hidden='true'>"+(side==="BUY"?"↗":side==="SELL"?"↘":"·")+"</span>"+
+   "<div style='min-width:0'><b title='"+esc(e.wallet)+"'>"+esc(short(e.wallet,7))+"</b>"+
+   "<small title='"+esc(e.mint)+"'>"+esc(side)+" · "+esc(short(e.mint,4))+"</small></div>"+
+   "<span>"+esc(fmtTime(e.received_ts))+"</span></div>";
+ }).join("");
+ el("opHomeActivity").innerHTML=activityRows||(ready?
+  "<p class='ref-subdued'>Sem eventos na amostra autenticada.</p>":
+  "<p class='ref-subdued'>Aguardando feed…</p>");
  el("opPilotProgress").textContent=x.pilot?x.pilot.attempted+" / "+x.pilot.max:"—";
  const pilotDesc=x.pilot?
-   (x.pilot.enabled?"Piloto SHADOW ativo":"Piloto pausado ou concluído")+
-   " · "+x.pilot.verified+" janela(s) verificada(s)":
-   (x.pilotError?"Falha na leitura do piloto; dados não confirmados":"Sem piloto confirmado para esta sessão");
+  (x.pilot.enabled?"Piloto de pesquisa ativo":"Piloto concluído ou pausado")+
+  " · "+x.pilot.verified+" janela(s) verificadas":
+  (x.pilotError?"Falha ao consultar o piloto":"Sem piloto confirmado");
  el("opPilotState").textContent=pilotDesc;
  el("opSettingsPilot").textContent=pilotDesc;
  el("opTapeMarks").textContent=x.tape?String(x.tape.marks):"—";
  el("opTapeMeta").textContent=x.tape?
-  x.tape.signals+" sinal(is) · "+x.tape.status+" · não são fills":
-  "Sem trilha prospectiva verificada";
+  x.tape.signals+" sinais observados · "+x.tape.marks+
+  " cotações de outros traders · não são preços executáveis":
+  "Sem marcações prospectivas confirmadas";
  el("opSettingsEmail").textContent=state.session?.user?.email||"Sessão autenticada";
+ // This area plot is a histogram of timestamped RECEIVED events. It is not
+ // a simulation of account equity, wallet balance, token price or net P/L.
+ const series=ready?pulseObservedActivity(state.events):null;
+ const chartEmpty=el("opChartEmpty"),eventBubble=el("opEventBubble");
+ if(series){
+  el("opActivityLine").setAttribute("d",series.path);
+  el("opActivityGlow").setAttribute("d",series.path);
+  el("opActivityArea").setAttribute("d",series.area);
+  const last=series.points[series.points.length-1];
+  el("opActivityDot").setAttribute("cx",String(last.x));
+  el("opActivityDot").setAttribute("cy",String(last.y));
+  el("opActivityDot").setAttribute("visibility","visible");
+  chartEmpty.hidden=true;eventBubble.hidden=false;
+  el("opBubbleCount").textContent=String(last.count);
+  el("opChartRange").textContent=fmtTime(series.firstAt)+" → "+fmtTime(series.lastAt)+" (hora local)";
+  el("opChartSummary").textContent=series.totalEvents+" EVENTOS · AMOSTRA";
+ }else{
+  for(const id of ["opActivityLine","opActivityGlow","opActivityArea"])
+   el(id).setAttribute("d","");
+  el("opActivityDot").setAttribute("visibility","hidden");
+  chartEmpty.hidden=false;eventBubble.hidden=true;
+  el("opChartRange").textContent=ready?
+   "Amostra temporal insuficiente para desenhar o gráfico":
+   "Consultando timestamps do feed…";
+  el("opChartSummary").textContent="PESQUISA · SEM DADOS SUFICIENTES";
+ }
 }
 function ensurePolling(){ if(!state.timer)state.timer=setInterval(refresh,3000); }
 async function boot(){
