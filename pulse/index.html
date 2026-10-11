@@ -182,7 +182,7 @@
           </div>
           <button id="prospectiveTapeBtn" class="scanner-btn" type="button">OBSERVAR PREÇOS FUTUROS · 70S</button>
         </div>
-        <p class="shadow-analysis-note">Pesquisa supervisionada de 70 segundos. Escuta até duas carteiras recorrentes em categoria C. Após um BUY com reservas SOL válidas, solicita o stream daquele token e observa trades de <b>outras wallets</b>. Registra preços em alvos de 5, 15 e 30 segundos, com tolerância explícita. Ausência de negócio posterior é <b>amostra censurada</b>, nunca retorno zero. Mantenha a aba visível.</p>
+        <p class="shadow-analysis-note">Pesquisa supervisionada de 70 segundos. Reserva até um sinal BUY por carteira recorrente C, com no máximo dois streams de token. Após um BUY com reservas SOL válidas, observa trades de <b>outras wallets</b> naquele token. Registra preços em alvos de 5, 15 e 30 segundos, com tolerância explícita. Ausência de negócio posterior é <b>amostra censurada</b>, nunca retorno zero. Mantenha a aba visível.</p>
         <div class="shadow-analysis-kpis">
           <div><span>BUYs-sinal monitorados</span><b id="prospectiveSignals">—</b></div>
           <div><span>Preços posteriores observados</span><b id="prospectiveMarks">—</b></div>
@@ -193,7 +193,7 @@
           <thead><tr><th>Wallet sinal</th><th>Token</th><th>Alvo</th><th>Atraso observado</th><th>Variação da reserva</th><th>Evidência</th></tr></thead>
           <tbody id="prospectiveRows"><tr><td colspan="6" class="empty">Nenhuma janela prospectiva registrada.</td></tr></tbody>
         </table></div>
-        <p class="shadow-analysis-note">Preços vêm de trades esparsos de outros participantes; não são livro de ofertas, cotação executável, P/L ou comprovação de rentabilidade. Tempo recebido não mede inclusão em bloco, e o provedor não confirma individualmente cada inscrição.</p>
+        <p class="shadow-analysis-note">Para evitar interrupção precoce por volume, a v2 persiste só o BUY-base e a primeira cotação elegível por alvo, contabilizando as demais mensagens recebidas. É amostragem proposital, não arquivo completo do feed. Dados não são cotações executáveis nem P/L; o provedor não confirma individualmente cada inscrição.</p>
       </article>
       <article class="card shadow-analysis" id="walletFollowthroughCard" aria-label="Pesquisa econômica de copyability das carteiras recorrentes">
         <div class="card-head">
@@ -540,6 +540,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261010-prospective-tape-v1"></script>
+<script type="module" src="./dashboard.js?v=20261010-prospective-tape-v2"></script>
 </body>
 </html>
