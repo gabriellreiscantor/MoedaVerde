@@ -146,6 +146,7 @@ function bind(){
   el("logoutBtn").onclick=function(){sb.auth.signOut();};
   el("refreshBtn").onclick=function(){refresh(true);};
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
+  el("opBenchmarkMobileBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;
   el("walletFollowthroughBtn").onclick=function(){loadShadowReport({includeWalletResearch:true});};
   el("prospectiveTapeBtn").onclick=observeProspectiveTape;
