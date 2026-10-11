@@ -67,7 +67,10 @@ test("production backend uses only server-side current scan and forbids targeted
  assert.match(code,/body\.mode==="candidate_observation"/);
  assert.match(code,/loadTargetedCandidates\(userId,probeLookup\.registry_all\)/);
  assert.match(code,/user_id:"eq\."\+userId,scan_id:"eq\."\+scan\.id/);
- assert.match(code,/const gate = targetedMode\s*\? \{decision:"SKIP",skipReason:"TARGETED_OBSERVE_ONLY_CATEGORY_C"\}/);
+ assert.match(code,/const gate = decideShadowCopy\(/);
+ assert.match(code,/category: targetedMode \? "C" : category/);
+ assert.match(code,/const decision = targetedMode \? "SKIP" : gate\.decision/);
+ assert.match(code,/const skipReason = targetedMode \? "TARGETED_OBSERVE_ONLY_CATEGORY_C" : gate\.skipReason/);
  assert.match(code,/if\(targetedMode && \(passSignals!==0\|\|shadowEntries\.length!==0\)\)/);
  assert.match(code,/probe_mode:targetedMode\?"CANDIDATE_OBSERVE_ONLY"/);
  assert.match(code,/event_persistence: eventPersistence/);
