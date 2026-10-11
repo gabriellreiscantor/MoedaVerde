@@ -1,10 +1,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
 import { CONFIG } from "../web/config.js";
 import { summarizeShadowCampaign, shouldContinueShadowCampaign, SHADOW_CAMPAIGN_MAX_WINDOWS } from "./shadow-campaign-policy.mjs";
+import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_MS,TARGETED_HISTORY_LIMIT,
+  canContinueTargetedSeries,isCurrentTargetedScan,summarizeTargetedHistory } from "./targeted-series.mjs";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,probeBusy:null,targetedObservation:null,campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,probeBusy:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -65,6 +67,10 @@ function bind(){
   el("benchmarkFeedsBtn").onclick=benchmarkFeeds;
   el("scanWalletsBtn").onclick=scanWallets;
   el("targetObserveBtn").onclick=observeTopCandidates;
+  el("targetSeriesBtn").onclick=startTargetedSeries;
+  el("targetSeriesStopBtn").onclick=function(){state.targetedSeries.stopRequested=true;
+    state.targetedSeries.status="Parada solicitada: nenhuma nova janela será iniciada.";
+    renderTargetedSeries();};
   el("sampleOpenScanner").onclick=function(){
     var n=document.querySelector('[data-target="scanner"]');
     if(n)n.click();
@@ -98,11 +104,12 @@ async function refresh(){
       sb.from("pulse_feed_benchmarks").select("probe_wallet,duration_ms,pumpdev_connected,pumpportal_connected,pumpdev_events,pumpportal_events,matched_signatures,pumpdev_first,pumpportal_first,ties,avg_pumpdev_minus_pumpportal_ms,winner,provider_status,created_at").order("created_at",{ascending:false}).limit(1),
       sb.from("pulse_scans").select("id,source,duration_ms,tokens_watched,trades_seen,candidate_count,status,metadata,created_at").order("created_at",{ascending:false}).limit(1),
       sb.from("pulse_shadow_trades").select("signal_signature,wallet,mint,status,quote_provider,quote_method,shadow_stake_sol,entry_ts,entry_tokens,entry_spot_price_sol,entry_simulated_price_sol,entry_protocol_fee_sol,entry_price_impact_pct,cost_model_status,exit_reason,exit_ts,gross_pnl_sol,net_pnl_sol,hold_ms,max_favorable_excursion_pct,max_adverse_excursion_pct,last_mark_net_pnl_pct,created_at").order("created_at",{ascending:false}).limit(100),
-      sb.from("pulse_feed_benchmarks").select("created_at,provider_status").contains("provider_status",{probe_mode:"CANDIDATE_OBSERVE_ONLY"}).order("created_at",{ascending:false}).limit(1)
+      sb.from("pulse_feed_benchmarks").select("created_at,pumpdev_events,pumpportal_events,provider_status").contains("provider_status",{probe_mode:"CANDIDATE_OBSERVE_ONLY"}).order("created_at",{ascending:false}).limit(TARGETED_HISTORY_LIMIT)
     ]);
     if(results[0].error)throw results[0].error; if(results[1].error)throw results[1].error; if(results[2].error)throw results[2].error; if(results[6].error)throw results[6].error; if(results[7].error)throw results[7].error; if(results[8].error)throw results[8].error; if(results[9].error)throw results[9].error;
     state.wallets=results[0].data||[]; state.events=results[1].data||[]; state.signals=results[2].data||[]; state.benchmark=(results[6].data&&results[6].data[0])||null; state.scan=(results[7].data&&results[7].data[0])||null; state.shadowTrades=results[8].data||[];
-    var lastTarget=results[9].data?.[0]||null;
+    state.targetedHistory=results[9].data||[];
+    var lastTarget=state.targetedHistory[0]||null;
     state.targetedObservation=lastTarget?{...(lastTarget.provider_status?.targeted_observation||{}),
       checked_at:lastTarget.created_at,provider_status:lastTarget.provider_status}:null;
     state.candidates=[];
@@ -126,7 +133,7 @@ function render(counts){
   var eng=state.signals.map(function(s){return s.engine_only_ms;});
   var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
   el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
-  renderStatus(); renderBenchmark(); renderScanner(); renderTargetedObservation(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
+  renderStatus(); renderBenchmark(); renderScanner(); renderTargetedObservation(); renderTargetedHistory(); renderTargetedSeries(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
 }
 function renderStatus(){
   var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
@@ -307,6 +314,41 @@ function renderTargetedObservation(){
     Number(w.observed_buys||0)+" / "+Number(w.observed_sells||0)+"</td><td>"+
     Number(w.distinct_mints||0)+"</td><td>Somente C · NÃO APROVADA</td></tr>";
  }).join("")||"<tr><td colspan='6' class='empty'>Nenhuma candidata elegível.</td></tr>";
+}
+
+function renderTargetedHistory(){
+ var summary=el("targetHistorySummary"),table=el("targetHistoryRows");
+ if(!summary||!table)return;
+ var a=summarizeTargetedHistory(state.targetedHistory,state.scan?.id||null);
+ var walletInfo=a.by_wallet.map(function(w){
+  return short(w.address,5)+": "+w.buy_windows+"/"+w.windows+
+    " janelas com BUY ("+w.buys+" BUYs, "+w.sells+" SELLs)";
+ }).join(" · ");
+ summary.textContent=a.windows+" janela(s) auditadas do scanner atual, "+
+   a.unverified_windows+" incompleta(s). "+(walletInfo||"Ainda sem novas observações verificadas.")+
+   ". Repetição observada não é lucro, aprovação ou monitoramento contínuo.";
+ table.innerHTML=a.history.slice(0,16).flatMap(function(window){
+  return window.observations.map(function(w){
+   return "<tr><td>"+fmtTime(window.created_at)+"</td><td class='mono' title='"+
+     esc(w.address)+"'>"+esc(short(w.address,6))+"</td><td>"+
+     Number(w.observed_events||0)+"</td><td>"+
+     Number(w.observed_buys||0)+" / "+Number(w.observed_sells||0)+"</td><td>"+
+     Number(w.distinct_mints||0)+"</td><td>OBSERVAÇÃO C</td></tr>";
+  });
+ }).join("")||"<tr><td colspan='6' class='empty'>Nenhuma janela auditada deste scanner.</td></tr>";
+}
+function renderTargetedSeries(){
+ var info=state.targetedSeries,button=el("targetSeriesBtn"),stop=el("targetSeriesStopBtn"),message=el("targetSeriesStatus");
+ if(!button||!stop||!message)return;
+ button.disabled=Boolean(info.running||state.probeBusy||state.campaign.running);
+ stop.disabled=!info.running||info.stopRequested;
+ if(info.running){
+  button.textContent="ACOMPANHANDO TOP 2…";
+  message.textContent=info.status||"Observação em andamento. Mantenha a aba visível.";
+ }else{
+  button.textContent="ACOMPANHAR TOP 2 · 3 JANELAS";
+  message.textContent=info.status||"Lote supervisionado: 3 janelas de 30s, com pausas de 30s. Mantenha a aba visível. Não executa em segundo plano.";
+ }
 }
 
 function renderShadow(){
@@ -846,11 +888,11 @@ function renderShadowCampaign(){
     b.entries+" entradas cotadas · "+b.missingQuotes+" PASS sem cotação · "+
     b.missingStreams+" tokens sem stream · "+b.exits+" saídas reportadas. "+
     "Os resultados são simulados e custos permanecem parciais.";
-  el("campaignStartBtn").disabled=b.running;
+  el("campaignStartBtn").disabled=Boolean(b.running||state.probeBusy);
   el("campaignStartBtn").textContent=replay?
     "INICIAR LOTE DE REPLAY SHADOW":"INICIAR LOTE SHADOW";
   el("campaignStopBtn").disabled=!b.running||b.stopRequested;
-  for(var key of ["benchmarkFeedsBtn","scanWalletsBtn","exitWindowBtn","targetObserveBtn"]){
+  for(var key of ["benchmarkFeedsBtn","scanWalletsBtn","exitWindowBtn","targetObserveBtn","targetSeriesBtn"]){
     var btn=el(key);
     if(btn)btn.disabled=Boolean(b.running||state.probeBusy);
   }
