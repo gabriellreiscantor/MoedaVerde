@@ -436,9 +436,16 @@ function renderProspectiveTape(){
  signals.textContent=String(x.signals||0);marks.textContent=String(x.observed_markouts||0);
  note.textContent="Última coleta: "+String(x.status||"INDETERMINADA")+" · "+
   Number(x.raw_event_count||0)+" eventos · "+Number(x.signals||0)+" sinais · "+
-  Number(x.observed_markouts||0)+" preços de outros traders; "+
-  "cotações esparsas e assinaturas persistidas auditadas. "+
-  "Falta de cotação não significa perda nem ausência de atividade on-chain. Sem P/L ou execução.";
+  Number(x.observed_markouts||0)+" preços de outros traders · "+
+  (x.full_window_elapsed===true?"janela completa":"JANELA INCOMPLETA")+" · "+
+  Number(x.source_trade_messages_seen||0)+" trades recebidos · "+
+  Number(x.intentionally_unsampled_trade_messages||0)+" fora dos alvos (contabilizados) · "+
+  (x.event_cap_reached?"LIMITE DE EVIDÊNCIAS ALCANÇADO · ":"")+
+  (Array.isArray(x.seen_by_wallet)?x.seen_by_wallet.map(function(w){
+    return short(w.address,4)+": "+Number(w.buys_seen||0)+" BUY(s), "+
+      (w.selected_for_followup?"COM SINAL":"SEM SINAL ELEGÍVEL");
+   }).join(" · ")+" · ":"")+
+  "trades observados não são preços executáveis, P/L ou prova de lucro.";
  var status={OBSERVED_OTHER_WALLET_TRADE:"COTAÇÃO OUTRA WALLET",
    NO_INDEPENDENT_TRADE_QUOTE:"SEM COTAÇÃO NO INTERVALO",
    WINDOW_CENSORED_BEFORE_TARGET:"JANELA INCOMPLETA",
