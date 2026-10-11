@@ -29,6 +29,10 @@ test("mobile reflows main chart first with 3 top stats, usable 5-tab nav and saf
  assert.match(css,/@media\(max-width:750px\)/);
  assert.match(css,/\.ref-mobile-metrics\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
  assert.match(css,/\.ref-chart-container\{height:225px/);
+ assert.match(html,/class="ref-icon-button ref-mobile-menu op-navigate"/);
+ assert.match(html,/class="ref-mobile-start op-button op-button-primary op-security-open"/);
+ assert.match(css,/\.ref-mobile-start\{display:block/);
+ assert.match(css,/\.ref-toolbar\{padding:0 2px 11px;margin-bottom:11px;display:grid/);
  assert.match(css,/\.ref-home-top\{display:flex;flex-direction:column/);
  assert.match(css,/\.ref-bottom-grid\{display:grid;grid-template-columns:1fr 1fr/);
  assert.match(html,/class="op-bottomnav"/);
