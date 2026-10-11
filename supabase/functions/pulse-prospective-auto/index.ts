@@ -66,7 +66,6 @@ Deno.serve(async(req:Request)=>{
   user_id:"eq."+userId,order:"scan_count.desc",limit:"101"});
  const registryQ=new URLSearchParams({select:"address,category,enabled",
   user_id:"eq."+userId,limit:"201"});
- try{
   const [catalogRes,registryRes]=await Promise.all([
    fetch(url+"/rest/v1/pulse_wallet_candidate_rollup?"+catalogQ,{headers}),
    fetch(url+"/rest/v1/pulse_wallets?"+registryQ,{headers})
