@@ -105,7 +105,7 @@ test("Edge function authenticated server-side selection, frozen window, persiste
  assert.match(src,/PROSPECTIVE_EVENTS_NOT_DURABLE/);
  assert.match(src,/PROSPECTIVE_OTHER_WALLET_TAPE/);
  assert.doesNotMatch(src,/signTransaction|sendTransaction|pulse_shadow_trades|pulse_wallets\?on_conflict/);
- assert.match(html,/<button id="prospectiveTapeBtn"[^>]*>OBSERVAR PREÇOS FUTUROS · 70S<\/button>/);
+ assert.match(html,/<button id="prospectiveTapeBtn"[^>]*>SCANNER 2 · MONITORAR PREÇOS · 70S<\/button>/);
  assert.match(js,/el\("prospectiveTapeBtn"\)\.onclick=observeProspectiveTape/);
  assert.match(js,/body:\{mode:"PROSPECTIVE_OTHER_WALLET_TAPE"\}/);
  assert.match(js,/function renderProspectiveTape\(\)/);
