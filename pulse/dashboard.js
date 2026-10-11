@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
+import {buildRecurrenceRadar,RADAR_SCAN_LIMIT,RADAR_CANDIDATE_ROWS_LIMIT} from "./recurrence-radar.mjs";
 import { CONFIG } from "../web/config.js";
 import { summarizeShadowCampaign, shouldContinueShadowCampaign, SHADOW_CAMPAIGN_MAX_WINDOWS } from "./shadow-campaign-policy.mjs";
 import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_MS,TARGETED_HISTORY_LIMIT,
@@ -6,7 +7,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,probeBusy:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -120,6 +121,29 @@ async function refresh(){
     var rr=await sb.from("pulse_wallet_candidate_rollup").select("address,scan_count,distinct_mints,buy_count_total,buy_sol_total,max_buy_sol,qualification").limit(200);
     if(rr.error)throw rr.error;
     state.candidateRollup=new Map((rr.data||[]).map(function(x){return [x.address,x];}));
+    // Bounded, read-only scanner history. Fail closed when candidate rows are
+    // incomplete rather than mistaking a cap/HTTP error for zero recurrence.
+    try{
+      const previous=await sb.from("pulse_scans")
+        .select("id,created_at,status,mode,candidate_count")
+        .eq("status","complete").eq("mode","shadow")
+        .order("created_at",{ascending:false}).limit(RADAR_SCAN_LIMIT);
+      if(previous.error)throw previous.error;
+      const scans=previous.data||[];
+      let samples=[];
+      if(scans.length){
+        const candidates=await sb.from("pulse_wallet_candidates")
+          .select("scan_id,address,buy_count,buy_sol_total,unique_mints,raw_summary")
+          .in("scan_id",scans.map(x=>x.id)).limit(RADAR_CANDIDATE_ROWS_LIMIT);
+        if(candidates.error)throw candidates.error;
+        samples=candidates.data||[];
+      }
+      state.recurrenceRadar=buildRecurrenceRadar(scans,samples,state.wallets,Date.now());
+    }catch(error){
+      console.error("Pulse recurrence radar",error);
+      state.recurrenceRadar={status:"DATA_UNAVAILABLE",reason:"RADAR_DATA_QUERY_FAILED",
+        ranked:[],scans_checked:null,independently_repeated:null,recurring_multi_mint:null};
+    }
     render({total:results[3].count||0,pass:results[4].count||0,skip:results[5].count||0});
   }catch(e){console.error("pulse dashboard",e);}
   finally{state.loading=false;}
@@ -133,7 +157,7 @@ function render(counts){
   var eng=state.signals.map(function(s){return s.engine_only_ms;});
   var p50=pct(lat,.5),p95=pct(lat,.95),nums=lat.map(Number).filter(Number.isFinite),max=nums.length?Math.max.apply(null,nums):null;
   el("latencyP50").textContent=fmtMs(p50); el("latencyP95Mini").textContent="p95 "+fmtMs(p95); el("latP50Big").textContent=fmtMs(p50); el("latP95Big").textContent=fmtMs(p95); el("engineP50").textContent=fmtMs(pct(eng,.5)); el("latMax").textContent=fmtMs(max);
-  renderStatus(); renderBenchmark(); renderScanner(); renderTargetedObservation(); renderTargetedHistory(); renderTargetedSeries(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
+  renderStatus(); renderBenchmark(); renderScanner(); renderRecurrenceRadar(); renderTargetedObservation(); renderTargetedHistory(); renderTargetedSeries(); renderShadow(); renderShadowLatency(); renderFeed(); renderAudit(); renderWallets();
 }
 function renderStatus(){
   var latest=state.events[0], latestDecision=state.signals[0], pill=el("streamPill");
@@ -291,6 +315,43 @@ function renderScanner(){
     return "<tr><td><b>#"+(i+1)+"</b></td><td class='mono' title='"+esc(c.address)+"'>"+esc(short(c.address,7))+"</td><td>"+Number(c.buy_sol_total||0).toFixed(3)+" SOL</td><td>"+Number(c.max_buy_sol||0).toFixed(3)+" SOL</td><td>"+Number(c.buy_count||0)+"</td><td>"+Number(c.unique_mints||0)+"</td><td><span class='"+(strong?"decision-pass":"muted")+" tip' data-tip='Força somente desta amostra. Não é categoria A/B/C do registry.'>"+(strong?"FORTE":"OBSERVAR")+" · "+Number(c.activity_score||0).toFixed(1)+"</span></td><td><span class='tip qualification' data-tip='"+esc(qNote)+"'>"+esc(qLabel)+" · "+esc(progressScans)+"/3 scans · "+esc(progressSol)+"/3 SOL</span></td></tr>";
   }).join("");
   el("candidateRows").innerHTML=html||"<tr><td colspan='8' class='empty'>O scan terminou, mas nenhuma wallet passou do filtro mínimo de 0,10 SOL nesta amostra.</td></tr>";
+}
+
+function renderRecurrenceRadar(){
+ var x=state.recurrenceRadar||{},s=el("radarScans"),r=el("radarRepeated"),
+  m=el("radarMultiMint"),note=el("radarNote"),body=el("radarRows");
+ if(!s||!r||!m||!note||!body)return;
+ var usable=x.status==="VERIFIED_BOUNDED_RADAR";
+ s.textContent=usable||x.status==="NO_COMPLETED_SCANS"?String(x.scans_checked||0):"—";
+ r.textContent=usable||x.status==="NO_COMPLETED_SCANS"?String(x.independently_repeated||0):"—";
+ m.textContent=usable||x.status==="NO_COMPLETED_SCANS"?String(x.recurring_multi_mint||0):"—";
+ if(!usable){
+  note.textContent=x.status==="NO_COMPLETED_SCANS"?
+    "Nenhum scanner SHADOW concluído. Clique em ESCANEAR 30S para gerar observações.":
+    "Radar inconclusivo: fonte de dados incompleta ou indisponível ("+
+    String(x.reason||x.status||"sem relatório").slice(0,80)+"). Não é correto afirmar zero recorrência.";
+  body.innerHTML="<tr><td colspan='7' class='empty'>Evidência histórica insuficiente para ranking.</td></tr>";
+  return;
+ }
+ note.textContent="Janela de análise: "+Number(x.scans_checked)+" scans SHADOW concluídos, "+
+  Number(x.wallets_found)+" wallets identificadas; "+
+  Number(x.independently_repeated)+" com observações espaçadas por pelo menos 5 minutos. "+
+  "Não equivale a lucro, recomendação ou elegibilidade para cópia.";
+ var names={RECURRING_MULTI_TOKEN:"REAPARECEU · MÚLTIPLOS TOKENS",
+  RECURRING_SAME_TOKEN:"REAPARECEU · 1 TOKEN",
+  REPEAT_TOO_CLOSE:"REPETIU · INTERVALO CURTO",
+  ONE_SCAN_ONLY:"1 SCAN SÓ"};
+ body.innerHTML=(x.ranked||[]).map(function(w){
+  return "<tr><td class='mono' title='"+esc(w.address)+"'>"+
+   esc(short(w.address,6))+
+   (w.already_registered?" <span class='muted'>("+esc(w.registry_category||"registro")+")</span>":"")+
+   "</td><td>"+Number(w.scans_seen)+" / "+Number(w.independent_scans)+
+   "</td><td>"+Number(w.days_utc)+
+   "</td><td>"+Number(w.distinct_mints)+
+   "</td><td>"+Number(w.buys)+" / "+Number(w.sol).toFixed(3)+" SOL"+
+   "</td><td>"+fmtTime(w.first_scan_at)+" → "+fmtTime(w.last_scan_at)+
+   "</td><td>"+esc(names[w.status]||"AMOSTRA INCOMPLETA")+"</td></tr>";
+ }).join("")||"<tr><td colspan='7' class='empty'>Nenhuma carteira observada nos scans consultados.</td></tr>";
 }
 
 function renderTargetedObservation(){
