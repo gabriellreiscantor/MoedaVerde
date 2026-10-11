@@ -128,6 +128,7 @@ Deno.serve(async (req: Request) => {
 
   const candidates = new Map<string, Candidate>();
   let ws: WebSocket | null = null;
+  let captureActive=true; // Freeze source counts before asynchronous persistence.
 
   try {
     await new Promise<void>((resolve) => {
@@ -165,6 +166,7 @@ Deno.serve(async (req: Request) => {
       };
 
       ws.onmessage = (message) => {
+        if(!captureActive)return;
         const now = Date.now();
         try {
           const raw = JSON.parse(String(message.data));
@@ -238,6 +240,7 @@ Deno.serve(async (req: Request) => {
 
 
     });
+    captureActive=false;
 
     try { ws?.send(JSON.stringify({ method: "unsubscribeNewToken" })); } catch {}
     for (const mint of rotation.activeMints()) {
