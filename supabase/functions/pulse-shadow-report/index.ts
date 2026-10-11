@@ -11,6 +11,7 @@ import { auditExitV2Readiness } from "./exit-v2-readiness.mjs";
 import { auditWalletSamples } from "./wallet-samples.mjs";
 import { fetchWindowEventEvidence } from "./wallet-window-evidence.mjs";
 import { auditSignalSourceQuality } from "./signal-source-quality.mjs";
+import { fetchWalletFollowthrough } from "./wallet-followthrough.mjs";
 
 // Read-only SHADOW research endpoint. Never submits orders or mutates trade rows.
 const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST,OPTIONS"};
@@ -19,6 +20,9 @@ const json = (body:unknown,status=200)=>new Response(JSON.stringify(body),{statu
 Deno.serve(async(req:Request)=>{
   if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
   if(req.method!=="POST")return json({ok:false,error:"METHOD_NOT_ALLOWED"},405);
+  let body:Record<string,unknown>={};
+  try{const input=await req.json();if(input&&typeof input==="object"&&!Array.isArray(input))body=input;}catch{}
+  const walletResearchRequested=body.include_wallet_research===true;
   const auth=req.headers.get("authorization")||"";
   if(!/^Bearer\s+\S+$/i.test(auth))return json({ok:false,error:"AUTH_REQUIRED"},401);
   const url=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_ANON_KEY");
@@ -70,6 +74,14 @@ Deno.serve(async(req:Request)=>{
     now:new Date().toISOString(),available
   });
   const signalSourceQuality=auditSignalSourceQuality(walletSamples,windows,eventEvidence);
+  // Optional, explicit Scanner research only: avoid loading thousands of
+  // events in every routine Shadow report. Authenticate and use the same RLS.
+  const walletFollowthrough=walletResearchRequested?
+    (catalogAvailable?await fetchWalletFollowthrough({
+      url,access,userId:user.id,candidates:candidateRows,
+      registry:Array.isArray(fetched[0])?fetched[0]:[]
+    }):{status:"CANDIDATE_CATALOG_UNAVAILABLE",wallets:[],proof_of_edge:false,
+       trade_execution_enabled:false}):null;
   const economicAudit=auditShadowEconomics(rows,analyzed);
   const costLedger=auditCostLedger(rows);
   const exitV2Readiness=auditExitV2Readiness(rows);
@@ -87,6 +99,7 @@ Deno.serve(async(req:Request)=>{
       sampled_event_count:eventEvidence.sampled_event_count||0,capped_windows:eventEvidence.capped_windows||0,
       scope:eventEvidence.scope||"LATEST_BENCHMARK_WINDOWS_NOT_CHAINWIDE"},
     signal_source_quality:signalSourceQuality,
+    wallet_followthrough:walletFollowthrough,
     economic_audit:economicAudit,
     cost_ledger:costLedger,
     exit_v2_readiness:exitV2Readiness,
