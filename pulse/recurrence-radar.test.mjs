@@ -87,12 +87,12 @@ test("empty verified scanner is different from missing source",()=>{
  assert.equal(withZero.status,"VERIFIED_BOUNDED_RADAR");
  assert.equal(withZero.wallets_found,0);
 });
-test("Scanner UI shows read-only radar and uses real ESCANEAR 30S action",()=>{
+test("Scanner UI shows read-only radar and uses real SCANNER 1 · DESCOBRIR WALLETS · 30S action",()=>{
  const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
  const js=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
  assert.match(html,/id="recurrenceRadarCard"/);
  assert.match(html,/id="radarRows"/);
- assert.match(html,/<button id="scanWalletsBtn"[^>]*>ESCANEAR 30S<\/button>/);
+ assert.match(html,/<button id="scanWalletsBtn"[^>]*>SCANNER 1 · DESCOBRIR WALLETS · 30S<\/button>/);
  assert.match(js,/import \{buildRecurrenceRadar,RADAR_SCAN_LIMIT,RADAR_CANDIDATE_ROWS_LIMIT\}/);
  assert.match(js,/\.in\("scan_id",scans\.map\(x=>x\.id\)\)/);
  assert.match(js,/buildRecurrenceRadar\(scans,samples,state\.wallets,Date\.now\(\)\)/);
