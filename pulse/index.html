@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="../web/assets/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="./dashboard.css?v=20261009-mobile-v2">
 <link rel="stylesheet" href="./home-dashboard.css?v=20261010-op-home-v1">
-<link rel="stylesheet" href="./terminal-reference.css?v=20261011-littlebee-ref-v2">
+<link rel="stylesheet" href="./terminal-reference.css?v=20261012-wallet-ranking-v1">
 </head>
 <body>
 <div id="authGate" class="auth-gate hidden">
@@ -156,6 +156,13 @@
           <div id="opHomePlayers" class="ref-watchlist"><p class="ref-subdued">Carregando carteiras…</p></div>
         </article>
       </div>
+
+      <section class="ref-ranking-panel" aria-label="Ranking de pesquisa de carteiras">
+        <div class="ref-card-title"><div><span class="ref-overline">TRIAGEM · SEM EDGE COMPROVADO</span><h3>Ranking inteligente de carteiras</h3></div><button type="button" class="ref-text-link op-navigate" data-target="wallets">VER ANÁLISE ↗</button></div>
+        <p class="ref-ranking-disclaimer">Prioridade de pesquisa, baseada em scans distintos, diversidade de tokens e marcas verificadas de 5/15/30 segundos. NÃO é ranking de lucro nem sinal de compra.</p>
+        <div id="opRankingHighlights" class="ref-ranking-highlights" aria-live="polite">Consultando amostras verificadas…</div>
+        <div id="opRankingRows" class="ref-ranking-rows"><p class="ref-subdued">Aguardando dados autenticados…</p></div>
+      </section>
 
       <div class="ref-bottom-note">
         <div><span class="ref-note-dot"></span><b>SHADOW ONLY</b> · Os gráficos mostram eventos observados, nunca uma curva de lucro; saldo, ganhos, perdas e rentabilidade LIVE permanecem indisponíveis até validação e reconciliação.</div>
@@ -383,6 +390,15 @@
         <span class="tip" data-tip="Somente observação. Nunca gera PASS. A wallet sonda atual está aqui."><b>C</b> observar</span>
         <span class="tip" data-tip="Wallet ignorada pelo motor."><b>BLOCKED</b> ignorada</span>
       </div>
+      <article class="card ref-ranking-detail" id="walletRankingCard" aria-label="Ranking de pesquisa observacional">
+        <div class="card-head"><div><span class="kicker">RANKING INTELIGENTE · PESQUISA SHADOW</span><h2>Prioridade de investigação</h2></div><span class="scanner-note">SEM SINAL DE COMPRA</span></div>
+        <p class="ref-ranking-disclaimer">Ranking observacional por recorrência, tokens distintos e marcações de preço por trades de terceiros. Não comprova retorno líquido ou preço executável. Nenhuma carteira é promovida ou autorizada para operar por este ranking.</p>
+        <div id="walletRankingSummary" class="ref-ranking-highlights">Aguardando dados autenticados…</div>
+        <p id="walletRankingNotice" class="shadow-analysis-note">Sem aprovação para execução real.</p>
+        <div class="table-wrap"><table><thead><tr><th>Prioridade</th><th>Carteira</th><th>Recorrência</th><th>Preço observado</th><th>SHADOW</th><th>Evidência</th></tr></thead>
+          <tbody id="walletRankingRows"><tr><td colspan="6" class="empty">Consultando ranking de pesquisa…</td></tr></tbody>
+        </table></div>
+      </article>
       <article class="card shadow-analysis" id="walletSamplesCard" aria-label="Cobertura de wallets nas últimas janelas SHADOW">
         <div class="card-head"><div><span class="kicker">ETAPA 3 · ATIVIDADE OBSERVADA</span>
           <h2>Por que não houve entrada B?</h2></div>
@@ -685,6 +701,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261011-terminal-ref-v2"></script>
+<script type="module" src="./dashboard.js?v=20261012-wallet-ranking-v1"></script>
 </body>
 </html>
