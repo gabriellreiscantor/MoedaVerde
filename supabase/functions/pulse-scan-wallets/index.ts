@@ -3,6 +3,7 @@ import { createTokenRotation, DEFAULT_ROTATION } from "./token-rotation.mjs";
 import { observedSolBuy } from "./scanner-sol-evidence.mjs";
 import { createTradeEventDeduper } from "./trade-event-dedupe.mjs";
 import { createSourceTimeAudit } from "./source-time-diagnostics.mjs";
+import { createSubscriptionCoverageAudit } from "./subscription-coverage.mjs";
 import { assessScanWindow } from "./scan-window-quality.mjs";
 
 const cors = {
@@ -170,6 +171,7 @@ Deno.serve(async (req: Request) => {
 
   const tradeDeduper=createTradeEventDeduper();
   const sourceTimeAudit=createSourceTimeAudit();
+  const subscriptionAudit=createSubscriptionCoverageAudit();
   const candidates = new Map<string, Candidate>();
   let ws: WebSocket | null = null;
   let captureActive=true;
@@ -190,10 +192,12 @@ Deno.serve(async (req: Request) => {
         // never intentionally exceeds the anonymous five-token allowance.
         for (const mint of change.unsubscribe) {
           ws.send(JSON.stringify({method:"unsubscribeTokenTrade",keys:[mint]}));
+          subscriptionAudit.unrequestToken(mint,Date.now());
           stats.token_unsubscriptions++;
         }
         for (const mint of change.subscribe) {
           ws.send(JSON.stringify({method:"subscribeTokenTrade",keys:[mint]}));
+          subscriptionAudit.requestToken(mint,Date.now());
           stats.token_subscriptions++;
         }
       };
@@ -209,6 +213,7 @@ Deno.serve(async (req: Request) => {
         if(connectedAtMs===null)connectedAtMs=Date.now();
         stats.connected = true;
         ws?.send(JSON.stringify({ method: "subscribeNewToken" }));
+        subscriptionAudit.requestNewToken(Date.now());
         stats.launch_subscription = true;
       };
 
@@ -219,6 +224,7 @@ Deno.serve(async (req: Request) => {
           const raw = JSON.parse(String(message.data));
 
           if (raw?.type) {
+            subscriptionAudit.observeControl(raw);
             if (raw.type === "error") {
               stats.control_errors.push(String(raw.code || raw.message || "PROVIDER_ERROR"));
             }
@@ -249,6 +255,7 @@ Deno.serve(async (req: Request) => {
             return;
           }
           stats.trades_seen++;
+          subscriptionAudit.observeTrade(mint);
           sourceTimeAudit.record(raw,now);
 
           if (creatorByMint.get(mint) === wallet) {
@@ -304,12 +311,15 @@ Deno.serve(async (req: Request) => {
     const finishedAtMs=Date.now();
     const openAtEnd=ws?.readyState===WebSocket.OPEN;
     captureActive=false;
+    const subscriptionCoverage=subscriptionAudit.snapshot(finishedAtMs);
     const scanQuality=assessScanWindow({startedAtMs:startedAt,finishedAtMs,
       durationMs,connectedAtMs,disconnectedAtMs,openAtEnd,controlErrors:[
         ...stats.control_errors,
         ...(stats.unverifiable_trade_identity?["UNVERIFIABLE_EVENT_IDENTITY"]:[]),
         ...(stats.identity_conflicts?["CONFLICTING_EVENT_IDENTITY"]:[]),
-        ...(stats.dedupe_capacity_errors?["DEDUPE_CAPACITY_EXCEEDED"]:[])
+        ...(stats.dedupe_capacity_errors?["DEDUPE_CAPACITY_EXCEEDED"]:[]),
+        ...(subscriptionCoverage.quota_or_throttle_control_frames?["PROVIDER_QUOTA_OR_THROTTLE_SIGNAL"]:[]),
+        ...(subscriptionCoverage.untracked_subscribe_requests?["SUBSCRIPTION_LEDGER_OVERFLOW"]:[])
       ]});
 
     try { ws?.send(JSON.stringify({ method: "unsubscribeNewToken" })); } catch {}
@@ -367,6 +377,7 @@ Deno.serve(async (req: Request) => {
         ...stats,
         scan_quality:scanQuality,
         timestamp_diagnostics:sourceTimeAudit.snapshot(),
+        subscription_coverage:subscriptionCoverage,
         unverified_candidates_observed:scanQuality.complete?0:ranked.length,
         dedupe_scope:"SINGLE_SCAN_RAW_EVENT_RETRANSMISSIONS",
         token_mints: discoveryCoverage.subscribed_mints,
@@ -398,6 +409,8 @@ Deno.serve(async (req: Request) => {
         max_concurrent: MAX_TOKENS,
         rotations: discoveryCoverage.rotations,
         coverage_pct: Number((discoveryCoverage.coverage_ratio_of_seen * 100).toFixed(1)),
+        coverage_scope:"OBSERVED_LAUNCHES_SAMPLED_NOT_MARKET_COVERAGE",
+        market_coverage_proven:false,
         pending_dropped_or_expired: discoveryCoverage.pending_dropped_or_expired,
       },
       launches_seen: stats.launches_seen,
@@ -418,6 +431,7 @@ Deno.serve(async (req: Request) => {
         control_errors: stats.control_errors,
         window_quality:scanQuality,
         timestamp_diagnostics:sourceTimeAudit.snapshot(),
+        subscription_coverage:subscriptionCoverage,
       },
       checked_at: new Date().toISOString(),
     }, status === "complete" ? 200 : 502);
