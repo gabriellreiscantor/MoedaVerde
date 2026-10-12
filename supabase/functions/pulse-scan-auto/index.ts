@@ -2,6 +2,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createTokenRotation, DEFAULT_ROTATION } from "./token-rotation.mjs";
 import { observedSolBuy } from "./scanner-sol-evidence.mjs";
+import { createTradeEventDeduper } from "./trade-event-dedupe.mjs";
 import { assessScanWindow } from "./scan-window-quality.mjs";
 
 const cors = {
@@ -111,6 +112,11 @@ Deno.serve(async (req: Request) => {
     token_unsubscriptions: 0,
     launches_seen: 0,
     trades_seen: 0,
+    trade_messages_received: 0,
+    duplicate_trades_skipped: 0,
+    unverifiable_trade_identity: 0,
+    identity_conflicts: 0,
+    dedupe_capacity_errors: 0,
     ignored_creator_trades: 0,
     unverified_sol_buy_quotes: 0,
     control_errors: [] as string[],
@@ -127,6 +133,7 @@ Deno.serve(async (req: Request) => {
     lastSeenMs: number;
   };
 
+  const tradeDeduper=createTradeEventDeduper();
   const candidates = new Map<string, Candidate>();
   let ws: WebSocket | null = null;
   let captureActive=true; // Freeze source counts before asynchronous persistence.
@@ -196,6 +203,15 @@ Deno.serve(async (req: Request) => {
 
           if ((txType !== "buy" && txType !== "sell") || !mint || !wallet || !rotation.isActive(mint)) return;
 
+          stats.trade_messages_received++;
+          const dedupeResult=tradeDeduper.check(raw);
+          if(dedupeResult!=="NEW"){
+            if(dedupeResult==="DUPLICATE")stats.duplicate_trades_skipped++;
+            else if(dedupeResult==="UNVERIFIABLE")stats.unverifiable_trade_identity++;
+            else if(dedupeResult==="CONFLICT")stats.identity_conflicts++;
+            else stats.dedupe_capacity_errors++;
+            return;
+          }
           stats.trades_seen++;
 
           if (creatorByMint.get(mint) === wallet) {
@@ -251,7 +267,12 @@ Deno.serve(async (req: Request) => {
     const openAtEnd=ws?.readyState===WebSocket.OPEN;
     captureActive=false;
     const scanQuality=assessScanWindow({startedAtMs:startedAt,finishedAtMs,
-      durationMs,connectedAtMs,disconnectedAtMs,openAtEnd,controlErrors:stats.control_errors});
+      durationMs,connectedAtMs,disconnectedAtMs,openAtEnd,controlErrors:[
+        ...stats.control_errors,
+        ...(stats.unverifiable_trade_identity?["UNVERIFIABLE_EVENT_IDENTITY"]:[]),
+        ...(stats.identity_conflicts?["CONFLICTING_EVENT_IDENTITY"]:[]),
+        ...(stats.dedupe_capacity_errors?["DEDUPE_CAPACITY_EXCEEDED"]:[])
+      ]});
 
     try { ws?.send(JSON.stringify({ method: "unsubscribeNewToken" })); } catch {}
     for (const mint of rotation.activeMints()) {
@@ -307,6 +328,7 @@ Deno.serve(async (req: Request) => {
       metadata: {
         ...stats,
         scan_quality:scanQuality,
+        dedupe_scope:"SINGLE_SCAN_RAW_EVENT_RETRANSMISSIONS",
         unverified_candidates_observed:scanQuality.complete?0:ranked.length,
         token_mints: discoveryCoverage.subscribed_mints,
         discovery_coverage: { ...discoveryCoverage,
