@@ -1,3 +1,5 @@
+import { diagnoseSourceTime } from "./source-time-diagnostics.mjs";
+
 function first(obj, keys) {
   for (const key of keys) {
     if (obj?.[key] !== undefined && obj?.[key] !== null) return obj[key];
@@ -41,6 +43,9 @@ export function normalizePumpPortalTrade(raw, receivedWallMs) {
     pool: first(raw, ["pool", "venue", "market"]) ? String(first(raw, ["pool", "venue", "market"])) : null,
     sourceEventTsMs: sourceTs,
     receivedTsMs: receivedWallMs,
+    // Diagnostic only: does not change the legacy latency field or hot-path financial gate.
+    // In particular, a legacy-clamped value of 0 is NOT evidence of zero network delay.
+    sourceTiming: diagnoseSourceTime(raw, receivedWallMs),
     sourceToReceivedMs: sourceTs == null ? null : Math.max(0, receivedWallMs - sourceTs),
     raw
   };

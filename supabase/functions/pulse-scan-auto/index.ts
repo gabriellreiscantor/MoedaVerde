@@ -3,6 +3,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createTokenRotation, DEFAULT_ROTATION } from "./token-rotation.mjs";
 import { observedSolBuy } from "./scanner-sol-evidence.mjs";
 import { createTradeEventDeduper } from "./trade-event-dedupe.mjs";
+import { createSourceTimeAudit } from "./source-time-diagnostics.mjs";
 import { assessScanWindow } from "./scan-window-quality.mjs";
 
 const cors = {
@@ -134,6 +135,7 @@ Deno.serve(async (req: Request) => {
   };
 
   const tradeDeduper=createTradeEventDeduper();
+  const sourceTimeAudit=createSourceTimeAudit();
   const candidates = new Map<string, Candidate>();
   let ws: WebSocket | null = null;
   let captureActive=true; // Freeze source counts before asynchronous persistence.
@@ -213,6 +215,7 @@ Deno.serve(async (req: Request) => {
             return;
           }
           stats.trades_seen++;
+          sourceTimeAudit.record(raw,now);
 
           if (creatorByMint.get(mint) === wallet) {
             stats.ignored_creator_trades++;
@@ -328,6 +331,7 @@ Deno.serve(async (req: Request) => {
       metadata: {
         ...stats,
         scan_quality:scanQuality,
+        timestamp_diagnostics:sourceTimeAudit.snapshot(),
         dedupe_scope:"SINGLE_SCAN_RAW_EVENT_RETRANSMISSIONS",
         unverified_candidates_observed:scanQuality.complete?0:ranked.length,
         token_mints: discoveryCoverage.subscribed_mints,
@@ -382,6 +386,7 @@ Deno.serve(async (req: Request) => {
         connected: stats.connected,
         control_errors: stats.control_errors,
         window_quality:scanQuality,
+        timestamp_diagnostics:sourceTimeAudit.snapshot(),
       },
       checked_at: new Date().toISOString(),
     }, status === "complete" ? 200 : 502);
