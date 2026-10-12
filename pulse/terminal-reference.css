@@ -248,3 +248,21 @@ body:not([data-pulse-view="home"]) .pulse-ref{display:none}
 .pulse-ref .ref-refresh-button:hover{background:rgba(183,255,77,.14)}
 .pulse-ref .ref-refresh-button:focus-visible{outline:2px solid #bdff50;outline-offset:3px}
 @media(max-width:750px){.pulse-ref .ref-chart-controls{gap:6px}.pulse-ref .ref-refresh-button{min-height:36px;padding:8px;font-size:9px}}
+
+/* Read-only wallet research ranking. Not a PnL / financial leaderboard. */
+.pulse-ref .ref-ranking-panel{margin:18px 0 12px;background:#0a1b16;border:1px solid rgba(183,255,77,.14);border-radius:11px;padding:19px 20px}
+.pulse-ref .ref-ranking-panel h3{color:#efffec}
+.ref-ranking-disclaimer{color:#94a99b;line-height:1.6;font-size:12px;margin:12px 0}
+.pulse-ref .ref-ranking-highlights,.ref-ranking-detail .ref-ranking-highlights{color:#c8fa88;font-size:12px;font-weight:700;line-height:1.5;padding:10px 0}
+.pulse-ref .ref-ranking-rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.pulse-ref .ref-ranking-item{display:flex;gap:11px;align-items:center;padding:12px;background:rgba(3,13,9,.6);border:1px solid rgba(166,235,150,.11);border-radius:8px;min-width:0}
+.pulse-ref .ref-ranking-pos{color:#bfff52;font-weight:800;font-size:16px;min-width:22px}
+.pulse-ref .ref-ranking-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:4px}
+.pulse-ref .ref-ranking-info strong{font-size:12px;color:#ecfff2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pulse-ref .ref-ranking-info small{color:#86a495;font-size:10px;line-height:1.45}
+.pulse-ref .ref-ranking-gate,.ref-ranking-unproven{font-size:9px;font-weight:800;letter-spacing:.04em;color:#e4c484;border:1px solid rgba(220,180,99,.25);border-radius:4px;padding:5px;white-space:nowrap}
+.ref-ranking-detail{margin-bottom:16px}
+.ref-ranking-detail .ref-rank-sub{display:block;margin-top:4px;color:#839d92;font-size:11px;line-height:1.5}
+.ref-ranking-detail .ref-ranking-unproven{display:inline-block}
+.ref-ranking-detail .table-wrap td{line-height:1.55}
+@media(max-width:800px){.pulse-ref .ref-ranking-rows{grid-template-columns:1fr}.pulse-ref .ref-ranking-panel{padding:14px 13px}.pulse-ref .ref-ranking-gate{font-size:8px}}
