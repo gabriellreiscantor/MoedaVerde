@@ -12,14 +12,17 @@ const sample=(wallet=WALLET_A)=>({
    status:"PROSPECTIVE_SPARSE_TAPE_VERIFIED",provider_connected:true,
    feed_event_persistence:{status:"VERIFIED_EVENT_ROWS",missing_event_count:0},
    followups:[{wallet,signal_signature:"sample-source-signature",baseline_valid:true,
-     executable_fill:false,
+     executable_fill:false,signal_received_ts:"2026-10-11T10:00:00.000Z",
      followups:[
       {target_delay_ms:5000,markout_pct:16,execution_proven:false,
-       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-5"},
+       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-5",
+       observed_wallet:WALLET_C,observed_delay_ms:5050,observed_ts:"2026-10-11T10:00:05.050Z"},
       {target_delay_ms:15000,markout_pct:-31,execution_proven:false,
-       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-15"},
+       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-15",
+       observed_wallet:WALLET_C,observed_delay_ms:15100,observed_ts:"2026-10-11T10:00:15.100Z"},
       {target_delay_ms:30000,markout_pct:-55,execution_proven:false,
-       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-30"}
+       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-30",
+       observed_wallet:WALLET_C,observed_delay_ms:30300,observed_ts:"2026-10-11T10:00:30.300Z"}
      ]}]
   }
  }
@@ -71,6 +74,23 @@ test("missing provenance, fake fills and invalid marks never count as independen
  assert.equal(row.marks30,1);
  assert.equal(row.negativeMarks,1);
  assert.equal(row.edgeStatus,"NOT_PROVEN");
+});
+test("censored, self-traded, inconsistent or mistimed marks do not create price evidence",()=>{
+ const censored=sample(WALLET_A);
+ censored.provider_status.prospective_tape.followups[0].followups=[];
+ const invalid=sample(WALLET_B);
+ const marks=invalid.provider_status.prospective_tape.followups[0].followups;
+ marks[0].observed_ts="2026-10-11T10:00:30.000Z"; // disagrees with measured delay
+ marks[1].observed_wallet=WALLET_B; // source wallet, not third party
+ marks[2].observed_delay_ms=2500; // earlier than 30s target
+ const res=buildWalletResearchRanking({tapes:[censored,invalid]});
+ assert.equal(res.totals.withPriceEvidence,0);
+ for(const row of res.rows){
+  assert.equal(row.signalCount,0);
+  assert.equal(row.marks5+row.marks15+row.marks30,0);
+  assert.equal(row.stage,"AMOSTRA_INICIAL");
+  assert.equal(row.approvedForTrading,false);
+ }
 });
 test("blocked or new registry wallets remain observable but never change category or receive trading approval",()=>{
  const res=buildWalletResearchRanking({wallets:[

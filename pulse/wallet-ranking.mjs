@@ -44,8 +44,9 @@ export function buildWalletResearchRanking({
   r.lastSeenAt=w.last_seen_at||null;
   r.qualified=String(w.qualification||"ONE_SCAN_ONLY");
  }
- // Price traces are counted ONLY if the underlying source event persistence
- // was verified. The followup is a trade by somebody else, never our fill.
+ // Count a prospective signal ONLY when at least one market mark passes
+ // timestamp, observed-wallet, measured-delay and event-persistence checks.
+ // Third-party marks are NOT our fills; an absent mark is censored evidence.
  for(const record of tapes){
   if(record?.provider_status?.probe_mode!=="PROSPECTIVE_OTHER_WALLET_TAPE")continue;
   const tape=record.provider_status.prospective_tape;
@@ -58,15 +59,25 @@ export function buildWalletResearchRanking({
    const r=acquire(sample?.wallet);
    if(!r||sample?.baseline_valid!==true||
       typeof sample.signal_signature!=="string"||
-      !sample.signal_signature||sample.executable_fill===true)continue;
-   r.signalIds.add(sample.signal_signature);
+      !sample.signal_signature||sample.executable_fill!==false)continue;
+   const signalTs=Date.parse(sample.signal_received_ts||"");
+   if(!Number.isFinite(signalTs))continue;
    for(const mark of Array.isArray(sample.followups)?sample.followups:[]){
     const delay=Number(mark?.target_delay_ms);
     const pct=Number(mark?.markout_pct);
     if(![5000,15000,30000].includes(delay)||
        mark?.status!=="OBSERVED_OTHER_WALLET_TRADE"||
        mark?.execution_proven!==false||!Number.isFinite(pct)||
-       mark?.markout_pct==null||!mark.observed_signature)continue;
+       mark?.markout_pct==null||
+       typeof mark.observed_signature!=="string"||!mark.observed_signature||
+       mark.observed_signature===sample.signal_signature||
+       !validAddress(mark.observed_wallet)||mark.observed_wallet===sample.wallet)continue;
+    const markTs=Date.parse(mark.observed_ts||"");
+    const observedDelay=Number(mark.observed_delay_ms);
+    if(!Number.isFinite(markTs)||!Number.isFinite(observedDelay)||
+       observedDelay<delay||observedDelay<0||
+       Math.abs(markTs-signalTs-observedDelay)>50)continue;
+    r.signalIds.add(sample.signal_signature);
     const k=sample.signal_signature+":"+delay;
     if(r.markIds.has(k))continue;
     r.markIds.add(k);
