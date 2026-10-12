@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {buildWalletResearchRanking,WALLET_RANKING_VERSION,
+ WALLET_RANKING_ROLLUP_LIMIT} from "./wallet-ranking.mjs";
+
+const WALLET_A="A".repeat(44),WALLET_B="B".repeat(44),WALLET_C="C".repeat(44);
+const sample=(wallet=WALLET_A)=>({
+ provider_status:{
+  probe_mode:"PROSPECTIVE_OTHER_WALLET_TAPE",
+  prospective_tape:{
+   status:"PROSPECTIVE_SPARSE_TAPE_VERIFIED",provider_connected:true,
+   feed_event_persistence:{status:"VERIFIED_EVENT_ROWS",missing_event_count:0},
+   followups:[{wallet,signal_signature:"sample-source-signature",baseline_valid:true,
+     executable_fill:false,
+     followups:[
+      {target_delay_ms:5000,markout_pct:16,execution_proven:false,
+       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-5"},
+      {target_delay_ms:15000,markout_pct:-31,execution_proven:false,
+       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-15"},
+      {target_delay_ms:30000,markout_pct:-55,execution_proven:false,
+       status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-30"}
+     ]}]
+  }
+ }
+});
+test("ranking is observational and never approves wallets, even with simulated PnL",()=>{
+ const res=buildWalletResearchRanking({
+  rollups:[
+   {address:WALLET_A,scan_count:4,distinct_mints:5,buy_count_total:800,buy_sol_total:1000},
+   {address:WALLET_B,scan_count:1,distinct_mints:1,buy_count_total:4,buy_sol_total:5}
+  ],
+  wallets:[{address:WALLET_A,category:"C",enabled:true,alias:"Research only"}],
+  tapes:[sample(),sample()],
+  shadowTrades:[
+   {wallet:WALLET_A,status:"CLOSED",cost_model_status:"PARTIAL",net_pnl_sol:1000000},
+   {wallet:WALLET_A,status:"CLOSED",cost_model_status:"COMPLETE",net_pnl_sol:1000000}
+  ]
+ });
+ assert.equal(res.status,"RESEARCH_ONLY");
+ assert.equal(res.version,WALLET_RANKING_VERSION);
+ assert.equal(res.totals.approvedForTrading,0);
+ assert.equal(res.rows[0].address,WALLET_A);
+ assert.equal(res.rows[0].registryCategory,"C");
+ assert.equal(res.rows[0].priority,4*10+5*3+4+2);
+ assert.equal(res.rows[0].signalCount,1);
+ assert.equal(res.rows[0].marks5,1);
+ assert.equal(res.rows[0].marks15,1);
+ assert.equal(res.rows[0].marks30,1);
+ assert.equal(res.rows[0].positiveMarks,1);
+ assert.equal(res.rows[0].negativeMarks,2);
+ assert.equal(res.rows[0].worstMarkoutPct,-55);
+ assert.equal(res.rows[0].shadowCount,2);
+ assert.equal(res.rows[0].costIncomplete,1);
+ assert.equal(res.rows[0].edgeStatus,"NOT_PROVEN");
+ assert.equal(res.rows[0].approvedForTrading,false);
+ assert.ok(res.rows[0].blockers.includes("CUSTOS_SHADOW_INCOMPLETOS"));
+ assert.equal(res.rows[1].stage,"AMOSTRA_INICIAL");
+});
+test("missing provenance, fake fills and invalid marks never count as independent price evidence",()=>{
+ const invalid=sample();
+ invalid.provider_status.prospective_tape.feed_event_persistence.missing_event_count=2;
+ const spoof=sample(WALLET_B);
+ spoof.provider_status.prospective_tape.followups[0].followups[0].execution_proven=true;
+ spoof.provider_status.prospective_tape.followups[0].followups[1].markout_pct=null;
+ const res=buildWalletResearchRanking({tapes:[invalid,spoof]});
+ assert.equal(res.rows.find(x=>x.address===WALLET_A),undefined);
+ const row=res.rows.find(x=>x.address===WALLET_B);
+ assert.equal(row.marks5,0);
+ assert.equal(row.marks15,0);
+ assert.equal(row.marks30,1);
+ assert.equal(row.negativeMarks,1);
+ assert.equal(row.edgeStatus,"NOT_PROVEN");
+});
+test("blocked or new registry wallets remain observable but never change category or receive trading approval",()=>{
+ const res=buildWalletResearchRanking({wallets:[
+  {address:WALLET_C,category:"BLOCKED",enabled:false},
+  {address:WALLET_B,category:"A",enabled:true}
+ ],rollups:[{address:WALLET_C,scan_count:8,distinct_mints:8}]});
+ assert.equal(res.rows[0].registryCategory,"BLOCKED");
+ assert.ok(res.rows.every(x=>x.approvedForTrading===false));
+});
+test("partial or capped sources fail closed instead of quietly returning an incomplete ranking",()=>{
+ const cut=buildWalletResearchRanking({complete:false,rollups:[]});
+ assert.equal(cut.status,"DATA_UNAVAILABLE");
+ assert.equal(cut.totals,null);
+ const full=buildWalletResearchRanking({rollups:Array.from({length:WALLET_RANKING_ROLLUP_LIMIT},()=>({address:WALLET_A}))});
+ assert.equal(full.status,"DATA_UNAVAILABLE");
+});
+test("Home and Big Players render the same authenticated, read-only research ranking",()=>{
+ const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ const js=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ const css=readFileSync(new URL("./terminal-reference.css",import.meta.url),"utf8");
+ for(const id of ["opRankingHighlights","opRankingRows","walletRankingRows","walletRankingSummary","walletRankingNotice"])
+  assert.match(html,new RegExp('id="'+id+'"'));
+ assert.match(js,/\.from\("pulse_wallet_candidate_rollup"\)/);
+ assert.match(js,/\.from\("pulse_feed_benchmarks"\)/);
+ assert.match(js,/\.from\("pulse_shadow_trades"\)/);
+ assert.match(js,/buildWalletResearchRanking\(/);
+ assert.match(html,/NÃO é ranking de lucro/);
+ assert.match(js,/NÃO PROVADO/);
+ assert.match(css,/\.ref-ranking-panel/);
+ assert.doesNotMatch(js,/function renderWalletRanking\([\s\S]*?function renderOperationalHome\(\)\{[\s\S]*?sendTransaction/);
+});
