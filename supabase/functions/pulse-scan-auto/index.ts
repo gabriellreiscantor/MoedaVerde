@@ -2,6 +2,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createTokenRotation, DEFAULT_ROTATION } from "./token-rotation.mjs";
 import { observedSolBuy } from "./scanner-sol-evidence.mjs";
+import { assessScanWindow } from "./scan-window-quality.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -129,6 +130,7 @@ Deno.serve(async (req: Request) => {
   const candidates = new Map<string, Candidate>();
   let ws: WebSocket | null = null;
   let captureActive=true; // Freeze source counts before asynchronous persistence.
+  let connectedAtMs:number|null=null, disconnectedAtMs:number|null=null;
 
   try {
     await new Promise<void>((resolve) => {
@@ -160,6 +162,8 @@ Deno.serve(async (req: Request) => {
       }, 400);
 
       ws.onopen = () => {
+        if(!captureActive){try{ws?.close();}catch{}return;}
+        if(connectedAtMs===null)connectedAtMs=Date.now();
         stats.connected = true;
         ws?.send(JSON.stringify({ method: "subscribeNewToken" }));
         stats.launch_subscription = true;
@@ -231,16 +235,23 @@ Deno.serve(async (req: Request) => {
       };
 
       ws.onerror = () => {
+        if(!captureActive)return;
         stats.control_errors.push("WEBSOCKET_ERROR");
       };
 
       ws.onclose = (event) => {
-        if (event.code !== 1000) stats.control_errors.push(`CLOSED_${event.code}`);
+        if(!captureActive)return;
+        disconnectedAtMs=Date.now();
+        stats.control_errors.push(`CLOSED_${event.code}`);
       };
 
 
     });
+    const finishedAtMs=Date.now();
+    const openAtEnd=ws?.readyState===WebSocket.OPEN;
     captureActive=false;
+    const scanQuality=assessScanWindow({startedAtMs:startedAt,finishedAtMs,
+      durationMs,connectedAtMs,disconnectedAtMs,openAtEnd,controlErrors:stats.control_errors});
 
     try { ws?.send(JSON.stringify({ method: "unsubscribeNewToken" })); } catch {}
     for (const mint of rotation.activeMints()) {
@@ -284,17 +295,19 @@ Deno.serve(async (req: Request) => {
       .sort((a, b) => b.activity_score - a.activity_score)
       .slice(0, 20);
 
-    const status = stats.connected ? "complete" : "error";
+    const status = scanQuality.complete ? "complete" : "error";
     const scan = await insertScan(userId, {
       source: "pumpdev",
       mode: "shadow",
       duration_ms: durationMs,
       tokens_watched: discoveryCoverage.unique_tokens_subscribed,
       trades_seen: stats.trades_seen,
-      candidate_count: ranked.length,
+      candidate_count: scanQuality.complete ? ranked.length : 0,
       status,
       metadata: {
         ...stats,
+        scan_quality:scanQuality,
+        unverified_candidates_observed:scanQuality.complete?0:ranked.length,
         token_mints: discoveryCoverage.subscribed_mints,
         discovery_coverage: { ...discoveryCoverage,
           max_concurrent_subscriptions: MAX_TOKENS,
@@ -310,9 +323,9 @@ Deno.serve(async (req: Request) => {
     });
 
     if (!scan?.id) throw new Error("SCAN_ID_MISSING");
-    await insertCandidates(userId, scan.id, ranked);
-    scanId=String(scan.id);candidateCount=ranked.length;tradesSeen=stats.trades_seen;
-    verified=status==="complete";
+    if(scanQuality.complete)await insertCandidates(userId, scan.id, ranked);
+    scanId=String(scan.id);candidateCount=scanQuality.complete?ranked.length:0;tradesSeen=stats.trades_seen;
+    verified=scanQuality.complete;
     outcome=verified?"VERIFIED_DISCOVERY":"INCOMPLETE_DISCOVERY";
     const autoEnrolled = 0;
 
@@ -332,9 +345,9 @@ Deno.serve(async (req: Request) => {
       },
       launches_seen: stats.launches_seen,
       trades_seen: stats.trades_seen,
-      candidate_count: ranked.length,
+      candidate_count: scanQuality.complete ? ranked.length : 0,
       auto_enrolled_registry_c: autoEnrolled,
-      top_candidates: ranked.slice(0, 5).map((c) => ({
+      top_candidates: (scanQuality.complete ? ranked.slice(0, 5) : []).map((c) => ({
         address: c.address,
         buy_sol_total: c.buy_sol_total,
         max_buy_sol: c.max_buy_sol,
@@ -346,6 +359,7 @@ Deno.serve(async (req: Request) => {
       provider: {
         connected: stats.connected,
         control_errors: stats.control_errors,
+        window_quality:scanQuality,
       },
       checked_at: new Date().toISOString(),
     }, status === "complete" ? 200 : 502);
