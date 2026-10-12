@@ -1,0 +1,136 @@
+// Read-only wallet research priority. NOT a profitability score, entry gate,
+// registry classification, order execution mechanism or investment advice.
+// Scan recurrence != independent outcomes; trade-derived marks != fills.
+const nonnegative=(v)=>Number.isFinite(Number(v))&&Number(v)>=0?Number(v):0;
+const validAddress=(v)=>typeof v==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
+export const WALLET_RANKING_VERSION="RESEARCH_PRIORITY_V1";
+export const WALLET_RANKING_ROLLUP_LIMIT=500;
+export const WALLET_RANKING_TAPE_LIMIT=80;
+export const WALLET_RANKING_SHADOW_LIMIT=500;
+
+export function buildWalletResearchRanking({
+ rollups=[],wallets=[],tapes=[],shadowTrades=[],asOf=Date.now(),complete=true
+}={}){
+ if(!complete||![rollups,wallets,tapes,shadowTrades].every(Array.isArray)||
+    rollups.length>=WALLET_RANKING_ROLLUP_LIMIT||
+    tapes.length>=WALLET_RANKING_TAPE_LIMIT||
+    shadowTrades.length>=WALLET_RANKING_SHADOW_LIMIT)
+  return {status:"DATA_UNAVAILABLE",reason:"INCOMPLETE_SOURCE",rows:[],totals:null};
+ const map=new Map();
+ const acquire=(address)=>{
+   if(!validAddress(address))return null;
+   if(!map.has(address))map.set(address,{
+    address,alias:null,registryCategory:null,registryEnabled:false,
+    scanCount:0,distinctMints:0,scannerBuys:0,scannerVolumeSol:0,
+    lastSeenAt:null,qualified:"ONE_SCAN_ONLY",
+    signalIds:new Set(),markIds:new Set(),marks5:0,marks15:0,marks30:0,
+    positiveMarks:0,negativeMarks:0,worstMarkoutPct:null,
+    shadowCount:0,costIncomplete:0
+   });
+   return map.get(address);
+ };
+ for(const w of wallets){
+  const r=acquire(w?.address);if(!r)continue;
+  r.alias=typeof w.alias==="string"?w.alias:null;
+  r.registryCategory=String(w.category||"");
+  r.registryEnabled=w.enabled===true;
+ }
+ for(const w of rollups){
+  const r=acquire(w?.address);if(!r)continue;
+  r.scanCount=nonnegative(w.scan_count);
+  r.distinctMints=nonnegative(w.distinct_mints);
+  r.scannerBuys=nonnegative(w.buy_count_total);
+  r.scannerVolumeSol=nonnegative(w.buy_sol_total);
+  r.lastSeenAt=w.last_seen_at||null;
+  r.qualified=String(w.qualification||"ONE_SCAN_ONLY");
+ }
+ // Price traces are counted ONLY if the underlying source event persistence
+ // was verified. The followup is a trade by somebody else, never our fill.
+ for(const record of tapes){
+  if(record?.provider_status?.probe_mode!=="PROSPECTIVE_OTHER_WALLET_TAPE")continue;
+  const tape=record.provider_status.prospective_tape;
+  const persistence=tape?.feed_event_persistence;
+  if(tape?.status!=="PROSPECTIVE_SPARSE_TAPE_VERIFIED"||
+     persistence?.status!=="VERIFIED_EVENT_ROWS"||
+     nonnegative(persistence.missing_event_count)!==0||
+     tape.provider_connected!==true||!Array.isArray(tape.followups))continue;
+  for(const sample of tape.followups){
+   const r=acquire(sample?.wallet);
+   if(!r||sample?.baseline_valid!==true||
+      typeof sample.signal_signature!=="string"||
+      !sample.signal_signature||sample.executable_fill===true)continue;
+   r.signalIds.add(sample.signal_signature);
+   for(const mark of Array.isArray(sample.followups)?sample.followups:[]){
+    const delay=Number(mark?.target_delay_ms);
+    const pct=Number(mark?.markout_pct);
+    if(![5000,15000,30000].includes(delay)||
+       mark?.status!=="OBSERVED_OTHER_WALLET_TRADE"||
+       mark?.execution_proven!==false||!Number.isFinite(pct)||
+       mark?.markout_pct==null||!mark.observed_signature)continue;
+    const k=sample.signal_signature+":"+delay;
+    if(r.markIds.has(k))continue;
+    r.markIds.add(k);
+    if(delay===5000)r.marks5++;
+    if(delay===15000)r.marks15++;
+    if(delay===30000)r.marks30++;
+    if(pct>0)r.positiveMarks++;
+    if(pct<0)r.negativeMarks++;
+    r.worstMarkoutPct=r.worstMarkoutPct==null?pct:Math.min(r.worstMarkoutPct,pct);
+   }
+  }
+ }
+ for(const t of shadowTrades){
+  if(t?.status!=="CLOSED")continue;
+  const r=acquire(t?.wallet);if(!r)continue;
+  r.shadowCount++;
+  // Gross/net fields refer to a model, not profits realized. Do not add them
+  // to priority; partial execution costs invalidate all profitability claims.
+  if(t.cost_model_status!=="COMPLETE")r.costIncomplete++;
+ }
+ const rows=[...map.values()].map(r=>{
+  const recurring=r.scanCount>=2&&r.distinctMints>=2;
+  const evidence=r.signalIds.size;
+  // Transparent triage priority: variety/repetition/verified observation.
+  // This score is NOT predictive, not financial, and never a buy signal.
+  const priority=(
+    Math.min(r.scanCount,5)*10+
+    Math.min(r.distinctMints,5)*3+
+    Math.min(evidence,3)*4+
+    Math.min(r.marks30,3)*2
+  );
+  const stage=recurring?(evidence?"RECORRENTE_COM_MARCAS":"RECORRENTE"):
+    evidence?"PRECO_OBSERVADO":"AMOSTRA_INICIAL";
+  return {
+    address:r.address,alias:r.alias,registryCategory:r.registryCategory,
+    registryEnabled:r.registryEnabled,scanCount:r.scanCount,
+    distinctMints:r.distinctMints,scannerBuys:r.scannerBuys,
+    lastSeenAt:r.lastSeenAt,recurring,stage,priority,
+    signalCount:evidence,marks5:r.marks5,marks15:r.marks15,
+    marks30:r.marks30,positiveMarks:r.positiveMarks,
+    negativeMarks:r.negativeMarks,worstMarkoutPct:r.worstMarkoutPct,
+    shadowCount:r.shadowCount,costIncomplete:r.costIncomplete,
+    edgeStatus:"NOT_PROVEN",approvedForTrading:false,
+    // No wallet is approved even with many simulated wins.
+    blockers:[
+      ...(r.scanCount<2?["RECORRENCIA_INSUFICIENTE"]:[]),
+      ...(evidence<3?["SINAIS_PROSPECTIVOS_INSUFICIENTES"]:[]),
+      ...(r.marks30<3?["MARCA_30S_INSUFICIENTE"]:[]),
+      ...(r.shadowCount&&r.costIncomplete?["CUSTOS_SHADOW_INCOMPLETOS"]:[]),
+      "SEM_PRECO_EXECUTAVEL_INDEPENDENTE","SEM_EDGE_LIQUIDO_DEMONSTRADO"
+    ]
+  };
+ }).sort((a,b)=>b.priority-a.priority||
+     b.scanCount-a.scanCount||b.signalCount-a.signalCount||
+     a.address.localeCompare(b.address));
+ return {
+  status:"RESEARCH_ONLY",version:WALLET_RANKING_VERSION,rows,
+  totals:{
+    wallets:rows.length,
+    recurrent:rows.filter(r=>r.recurring).length,
+    withPriceEvidence:rows.filter(r=>r.signalCount>0).length,
+    withShadowSamples:rows.filter(r=>r.shadowCount>0).length,
+    approvedForTrading:0
+  },
+  sourceDisclosure:"Recorrência é observada por scan. Marcas 5/15/30s vêm de trades de outras wallets, não de fills nossos. Custos de execução, atraso e trajetória de saída ainda não foram validados. Ranking ordena prioridade de pesquisa, não retorno esperado."
+ };
+}
