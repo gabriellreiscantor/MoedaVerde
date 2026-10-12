@@ -1,6 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createTokenRotation, DEFAULT_ROTATION } from "./token-rotation.mjs";
 import { observedSolBuy } from "./scanner-sol-evidence.mjs";
+import { createTradeEventDeduper } from "./trade-event-dedupe.mjs";
+import { assessScanWindow } from "./scan-window-quality.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -144,6 +146,11 @@ Deno.serve(async (req: Request) => {
     token_unsubscriptions: 0,
     launches_seen: 0,
     trades_seen: 0,
+    trade_messages_received: 0,
+    duplicate_trades_skipped: 0,
+    unverifiable_trade_identity: 0,
+    identity_conflicts: 0,
+    dedupe_capacity_errors: 0,
     ignored_creator_trades: 0,
     unverified_sol_buy_quotes: 0,
     control_errors: [] as string[],
@@ -160,8 +167,11 @@ Deno.serve(async (req: Request) => {
     lastSeenMs: number;
   };
 
+  const tradeDeduper=createTradeEventDeduper();
   const candidates = new Map<string, Candidate>();
   let ws: WebSocket | null = null;
+  let captureActive=true;
+  let connectedAtMs:number|null=null,disconnectedAtMs:number|null=null;
 
   try {
     await new Promise<void>((resolve) => {
@@ -193,12 +203,15 @@ Deno.serve(async (req: Request) => {
       }, 400);
 
       ws.onopen = () => {
+        if(!captureActive){try{ws?.close();}catch{}return;}
+        if(connectedAtMs===null)connectedAtMs=Date.now();
         stats.connected = true;
         ws?.send(JSON.stringify({ method: "subscribeNewToken" }));
         stats.launch_subscription = true;
       };
 
       ws.onmessage = (message) => {
+        if(!captureActive)return;
         const now = Date.now();
         try {
           const raw = JSON.parse(String(message.data));
@@ -224,6 +237,15 @@ Deno.serve(async (req: Request) => {
 
           if ((txType !== "buy" && txType !== "sell") || !mint || !wallet || !rotation.isActive(mint)) return;
 
+          stats.trade_messages_received++;
+          const dedupeResult=tradeDeduper.check(raw);
+          if(dedupeResult!=="NEW"){
+            if(dedupeResult==="DUPLICATE")stats.duplicate_trades_skipped++;
+            else if(dedupeResult==="UNVERIFIABLE")stats.unverifiable_trade_identity++;
+            else if(dedupeResult==="CONFLICT")stats.identity_conflicts++;
+            else stats.dedupe_capacity_errors++;
+            return;
+          }
           stats.trades_seen++;
 
           if (creatorByMint.get(mint) === wallet) {
@@ -263,15 +285,29 @@ Deno.serve(async (req: Request) => {
       };
 
       ws.onerror = () => {
+        if(!captureActive)return;
         stats.control_errors.push("WEBSOCKET_ERROR");
       };
 
       ws.onclose = (event) => {
-        if (event.code !== 1000) stats.control_errors.push(`CLOSED_${event.code}`);
+        if(!captureActive)return;
+        disconnectedAtMs=Date.now();
+        stats.control_errors.push(`CLOSED_${event.code}`);
       };
 
 
     });
+
+    const finishedAtMs=Date.now();
+    const openAtEnd=ws?.readyState===WebSocket.OPEN;
+    captureActive=false;
+    const scanQuality=assessScanWindow({startedAtMs:startedAt,finishedAtMs,
+      durationMs,connectedAtMs,disconnectedAtMs,openAtEnd,controlErrors:[
+        ...stats.control_errors,
+        ...(stats.unverifiable_trade_identity?["UNVERIFIABLE_EVENT_IDENTITY"]:[]),
+        ...(stats.identity_conflicts?["CONFLICTING_EVENT_IDENTITY"]:[]),
+        ...(stats.dedupe_capacity_errors?["DEDUPE_CAPACITY_EXCEEDED"]:[])
+      ]});
 
     try { ws?.send(JSON.stringify({ method: "unsubscribeNewToken" })); } catch {}
     for (const mint of rotation.activeMints()) {
@@ -315,17 +351,20 @@ Deno.serve(async (req: Request) => {
       .sort((a, b) => b.activity_score - a.activity_score)
       .slice(0, 20);
 
-    const status = stats.connected ? "complete" : "error";
+    const status = scanQuality.complete ? "complete" : "error";
     const scan = await insertScan(userId, {
       source: "pumpdev",
       mode: "shadow",
       duration_ms: durationMs,
       tokens_watched: discoveryCoverage.unique_tokens_subscribed,
       trades_seen: stats.trades_seen,
-      candidate_count: ranked.length,
+      candidate_count: scanQuality.complete ? ranked.length : 0,
       status,
       metadata: {
         ...stats,
+        scan_quality:scanQuality,
+        unverified_candidates_observed:scanQuality.complete?0:ranked.length,
+        dedupe_scope:"SINGLE_SCAN_RAW_EVENT_RETRANSMISSIONS",
         token_mints: discoveryCoverage.subscribed_mints,
         discovery_coverage: { ...discoveryCoverage,
           max_concurrent_subscriptions: MAX_TOKENS,
@@ -340,8 +379,8 @@ Deno.serve(async (req: Request) => {
     });
 
     if (!scan?.id) throw new Error("SCAN_ID_MISSING");
-    await insertCandidates(userId, scan.id, ranked);
-    const autoEnrolled = await autoEnrollQualified(userId);
+    if(scanQuality.complete)await insertCandidates(userId, scan.id, ranked);
+    const autoEnrolled = scanQuality.complete ? await autoEnrollQualified(userId) : 0;
 
     return json({
       ok: status === "complete",
@@ -359,9 +398,9 @@ Deno.serve(async (req: Request) => {
       },
       launches_seen: stats.launches_seen,
       trades_seen: stats.trades_seen,
-      candidate_count: ranked.length,
+      candidate_count: scanQuality.complete ? ranked.length : 0,
       auto_enrolled_registry_c: autoEnrolled,
-      top_candidates: ranked.slice(0, 5).map((c) => ({
+      top_candidates: (scanQuality.complete ? ranked.slice(0, 5) : []).map((c) => ({
         address: c.address,
         buy_sol_total: c.buy_sol_total,
         max_buy_sol: c.max_buy_sol,
@@ -373,6 +412,7 @@ Deno.serve(async (req: Request) => {
       provider: {
         connected: stats.connected,
         control_errors: stats.control_errors,
+        window_quality:scanQuality,
       },
       checked_at: new Date().toISOString(),
     }, status === "complete" ? 200 : 502);
