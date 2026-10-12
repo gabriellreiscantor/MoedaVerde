@@ -23,7 +23,7 @@ test("reference desktop has a compact chart-first terminal and bottom three data
  assert.match(css,/--ref-lime:#bdff50/);
  assert.match(html,/fonts.googleapis.com/);
  assert.match(html,/family=Inter/);
- assert.match(html,/terminal-reference\.css\?v=20261011-littlebee-ref-v2/);
+ assert.match(html,/terminal-reference\.css\?v=20261012-wallet-ranking-v1/);
 });
 test("mobile reflows main chart first with 3 top stats, usable 5-tab nav and safe-area",()=>{
  assert.match(css,/@media\(max-width:750px\)/);
