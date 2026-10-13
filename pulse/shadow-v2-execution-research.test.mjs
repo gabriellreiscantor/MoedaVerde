@@ -27,7 +27,7 @@ test("Token-2022 transfer-fee extension cannot be assumed away",()=>{
  const x=parseMintAccount({owner:TOKEN_2022_PROGRAM,
   data:{parsed:{type:"mint",info:{decimals:6,extensions:[{extension:"transferFeeConfig"}]}}}});
  assert.equal(x.transfer_fee_verified,false);
- assert.equal(x.transfer_fee_status,"TOKEN_2022_TRANSFER_FEE_EXTENSION_PRESENT");
+ assert.equal(x.transfer_fee_status,"TOKEN_2022_TRANSFER_FEE_CONFIG_PRESENT_REQUIRES_EPOCH_CHECK");
 });
 test("third quote probes SELL for min BUY output separately",()=>{
  const now=new Date().toISOString();
@@ -125,4 +125,32 @@ test("mint RPC failures remain visible as typed diagnostic, not zero fees",()=>{
  assert.match(edge,/MINT_RPC_AUTH_DENIED/);
  assert.match(edge,/MINT_ACCOUNT_NOT_FOUND/);
  assert.match(ui,/MINT_STATUS_UNAVAILABLE/);
+});
+
+test("Token-2022 complete extension list without TransferFeeConfig rules out token transfer fee extension",()=>{
+ const x=parseMintAccount({owner:TOKEN_2022_PROGRAM,
+  data:{parsed:{type:"mint",info:{decimals:6,extensions:[
+   {extension:"metadataPointer"},{extension:"tokenMetadata"}
+  ]}}}});
+ assert.equal(x.extension_list_verified,true);
+ assert.equal(x.transfer_fee_verified,true);
+ assert.equal(x.transfer_fee_config_present,false);
+ assert.equal(x.transfer_fee_status,"TOKEN_2022_NO_TRANSFER_FEE_CONFIG_VERIFIED");
+ const gate=auditV2ExecutionReadiness({
+   status:"V2_TWO_INDICATIVE_QUOTES",min_buy_sell_status:"THIRD_INDICATIVE_EXIT_VALIDATED"
+ },x,100);
+ assert.equal(gate.blockers.includes("TOKEN_2022_TRANSFER_FEE_UNKNOWN"),false);
+ assert.equal(gate.approvedForTrading,false);
+});
+test("Token-2022 omitted or malformed extension list stays UNVERIFIED",()=>{
+ for(const info of [{decimals:6},{decimals:6,extensions:[{}]}]){
+  const x=parseMintAccount({owner:TOKEN_2022_PROGRAM,data:{parsed:{type:"mint",info}}});
+  assert.equal(x.transfer_fee_verified,false);
+  assert.equal(x.extension_list_verified,false);
+ }
+ const x=parseMintAccount({owner:TOKEN_2022_PROGRAM,
+  data:{parsed:{type:"mint",info:{decimals:6,extensions:[{extension:"transferFeeConfig"}]}}}});
+ assert.equal(x.transfer_fee_verified,false);
+ assert.equal(x.transfer_fee_config_present,true);
+ assert.equal(x.transfer_fee_status,"TOKEN_2022_TRANSFER_FEE_CONFIG_PRESENT_REQUIRES_EPOCH_CHECK");
 });

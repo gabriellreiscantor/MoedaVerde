@@ -1030,7 +1030,8 @@ function renderJupiterV2CostStudy(r){
   return;
  }
  const profile=mint?.decimals_verified?
-  (String(mint.decimals)+" decimais verificados · "+String(mint.token_program)):
+  (String(mint.decimals)+" decimais verificados · "+String(mint.token_program)+
+   " · taxa de transferência: "+String(mint.transfer_fee_status||"NÃO_VERIFICADA")):
   "decimais não verificados ("+String(mint?.status||"MINT_STATUS_UNAVAILABLE")+")";
  const minCondition=c.min_buy_sell_status==="THIRD_INDICATIVE_EXIT_VALIDATED"?
   "KNOWN (cotação indicativa independente da venda mínima)":
