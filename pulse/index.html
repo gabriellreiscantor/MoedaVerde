@@ -450,11 +450,11 @@
        </div>
        <p id="independentRouteStatus" class="shadow-analysis-note">Selecione um token observado para consultar. Nenhuma cotação de execução foi comprovada.</p>
        <div class="table-wrap"><table><thead><tr>
-        <th>Custo EXTRA por round-trip (hipótese)</th><th>Compra esperada → venda</th><th>Compra mínima → venda recotada</th><th>Natureza</th>
+        <th>Custo EXTRA por round-trip (hipótese)</th><th>Compra esperada → venda</th><th>Compra mínima → venda recotada</th><th>Dois limites de slippage*</th><th>Natureza</th>
        </tr></thead><tbody id="independentRouteStressRows">
-        <tr><td colspan="4" class="empty">Sem cotações comparáveis.</td></tr>
+        <tr><td colspan="5" class="empty">Sem cotações comparáveis.</td></tr>
        </tbody></table></div>
-       <p class="shadow-analysis-note">As taxas dos DEX incluídas nas rotas não são somadas novamente. Custos extras de rede/prioridade não são medidos. A recotação da compra mínima NÃO é um limite garantido de venda, e resultados positivos NÃO autorizam operações.</p>
+       <p class="shadow-analysis-note">As taxas dos DEX incluídas nas rotas não são somadas novamente. Custos extras de rede/prioridade não são medidos. * Aplicar simultaneamente os mínimos indicados nas duas rotas é estresse matemático, NÃO um preço garantido ou piso executável. A recotação da compra mínima NÃO garante venda, e resultados positivos NÃO autorizam operações.</p>
        <p class="shadow-analysis-note">Provedor configurado exclusivamente no backend; API key nunca é exposta ao navegador. Cotações sequenciais não representam execução garantida. LIVE bloqueado.</p>
       </article>
       <article class="card shadow-analysis" id="shadowEdgeBudgetCard" aria-label="Limite de custos e lucro modelado SHADOW">

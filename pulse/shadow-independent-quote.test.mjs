@@ -14,6 +14,9 @@ test("two independent directional quotes show an indicative roundtrip, never fil
  assert.equal(x.minimum_buy_requoted_difference_sol,"-0.000700000");
  assert.equal(x.minimum_buy_requoted_after_extra_cost_sol,"-0.000810000");
  assert.equal(x.minimum_buy_requoted_sell_min_sol,"0.009207000");
+ assert.equal(x.two_leg_slippage_thresholds_difference_sol,"-0.000793000");
+ assert.equal(x.stress_scenarios[0].two_leg_thresholds_after_cost_sol,"-0.000903000");
+ assert.equal(x.stress_scenarios[1].two_leg_thresholds_after_cost_sol,"-0.001793000");
  assert.equal(x.stress_scenarios.length,3);
  assert.equal(x.roundtrip_difference_sol,"-0.000500000");
  assert.equal(x.estimated_after_extra_cost_sol,"-0.000610000");

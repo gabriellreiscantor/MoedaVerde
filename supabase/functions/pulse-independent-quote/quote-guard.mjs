@@ -38,11 +38,16 @@ export function evaluatePair({mint,stakeSol,buy,sell,sellMinBuy,buyAt,sellAt,sel
  // Hypothetical buy at its quoted minimum-output threshold, then a NEW sell quote.
  // Not a guarantee, not a confirmed buy, and not an executable sell after a fill.
  const floorRequote=BigInt(c.out)-stake;
+ const bothSlippageThresholds=BigInt(c.min)-stake;
+ // c.min is the second SELL quote's indicated threshold, not an enforceable
+ // end-to-end guaranteed return. This is another stress assumption only.
  const sol=v=>(Number(v)/1e9).toFixed(9);
  const stressScenarios=COST_STRESS_CASES.map(extra=>({
   additional_cost_sol:sol(extra),
   normal_after_cost_sol:sol(estimated-extra),
   minimum_buy_after_cost_sol:sol(floorRequote-extra),
+  two_leg_thresholds_after_cost_sol:sol(bothSlippageThresholds-extra),
+  both_thresholds_still_positive:bothSlippageThresholds>extra,
   normal_still_positive:estimated>extra,
   minimum_buy_still_positive:floorRequote>extra
  }));
@@ -54,6 +59,7 @@ export function evaluatePair({mint,stakeSol,buy,sell,sellMinBuy,buyAt,sellAt,sel
   minimum_buy_requoted_sell_sol:sol(BigInt(c.out)),
   minimum_buy_requoted_sell_min_sol:sol(BigInt(c.min)),
   minimum_buy_requoted_difference_sol:sol(floorRequote),
+  two_leg_slippage_thresholds_difference_sol:sol(bothSlippageThresholds),
   minimum_buy_requoted_after_extra_cost_sol:sol(floorRequote-COST_STRESS_LAMPORTS),
   stress_scenarios:stressScenarios,
   estimate_is_not_executable_fill:true,

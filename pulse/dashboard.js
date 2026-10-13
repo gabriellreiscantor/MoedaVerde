@@ -838,7 +838,7 @@ function renderIndependentRoute(){
  button.textContent=state.independentRouteBusy?"CONSULTANDO TRÊS ROTAS…":"COTAR COMPRA + 2 VENDAS";
  const r=state.independentRoute;
  if(!r||r.status!=="THREE_SEQUENTIAL_INDICATIVE_QUOTES"){
-  body.innerHTML="<tr><td colspan='4' class='empty'>Sem três cotações comparáveis. Nenhuma operação realizada.</td></tr>";
+  body.innerHTML="<tr><td colspan='5' class='empty'>Sem três cotações comparáveis. Nenhuma operação realizada.</td></tr>";
   if(state.independentRouteBusy){
    p.textContent="Consultando SOL → token, venda do token esperado e venda da quantidade mínima. Somente leitura.";
   }else if(!r){
@@ -864,8 +864,9 @@ function renderIndependentRoute(){
   const fmt=v=>Number.isFinite(Number(v))?esc(String(v))+" SOL":"—";
   return "<tr><td>"+fmt(x.additional_cost_sol)+"</td><td class='"+cls(normal)+"'>"+
    fmt(x.normal_after_cost_sol)+"</td><td class='"+cls(minimum)+"'>"+
-   fmt(x.minimum_buy_after_cost_sol)+"</td><td>HIPÓTESE</td></tr>";
- }).join("")||"<tr><td colspan='4' class='empty'>Dados de stress indisponíveis.</td></tr>";
+   fmt(x.minimum_buy_after_cost_sol)+"</td><td class='"+cls(Number(x.two_leg_thresholds_after_cost_sol))+"'>"+
+   fmt(x.two_leg_thresholds_after_cost_sol)+"</td><td>HIPÓTESE</td></tr>";
+ }).join("")||"<tr><td colspan='5' class='empty'>Dados de stress indisponíveis.</td></tr>";
 }
 function populateIndependentMints(){
  const select=el("independentRouteMint");if(!select)return;
