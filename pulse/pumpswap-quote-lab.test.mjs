@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {buildPumpSwapQuoteLab,modelPumpSwapObservedPool} from "./pumpswap-quote-lab.mjs";
 const data={source:"pumpswap",pool:"POOL_A",baseMint:"MINT_A",
  quoteMint:"So11111111111111111111111111111111111111112",
@@ -63,9 +64,8 @@ test("pool samples are deduped latest-first, no fabricated trades or profit",()=
  assert.equal(buildPumpSwapQuoteLab(null).status,"DATA_UNAVAILABLE");
 });
 test("dashboard has authenticated read-only PumpSwap model and never sends transactions",()=>{
- const fs=await import("node:fs");
- const js=fs.readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
- const html=fs.readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ const js=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
  assert.match(js,/buildPumpSwapQuoteLab/);
  assert.match(js,/raw_metadata->>source/);
  assert.match(html,/id="pumpSwapQuoteRows"/);
