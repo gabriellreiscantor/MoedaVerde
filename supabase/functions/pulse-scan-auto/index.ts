@@ -6,6 +6,8 @@ import { createTradeEventDeduper } from "./trade-event-dedupe.mjs";
 import { createSourceTimeAudit } from "./source-time-diagnostics.mjs";
 import { createSubscriptionCoverageAudit } from "./subscription-coverage.mjs";
 import { assessScanWindow } from "./scan-window-quality.mjs";
+import { createScanTape } from "./scanner-tape.mjs";
+import { persistCapturedEvents } from "./event-persistence.mjs";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -136,6 +138,7 @@ Deno.serve(async (req: Request) => {
   };
 
   const tradeDeduper=createTradeEventDeduper();
+  const scannerTape=createScanTape();
   const sourceTimeAudit=createSourceTimeAudit();
   const subscriptionAudit=createSubscriptionCoverageAudit();
   const candidates = new Map<string, Candidate>();
@@ -229,6 +232,7 @@ Deno.serve(async (req: Request) => {
             return;
           }
 
+          scannerTape.receive(raw,now);
           const solAmount=txType==="buy"?observedSolBuy(raw):null;
           if(txType==="buy"&&solAmount===null)stats.unverified_sol_buy_quotes++;
 
@@ -294,6 +298,11 @@ Deno.serve(async (req: Request) => {
     const discoveryCoverage = rotation.snapshot(Date.now());
     try { ws?.close(1000, "scan-complete"); } catch {}
 
+    const tape=scannerTape.snapshot();
+    const storedTape=await persistCapturedEvents({userId,url,key:service,events:tape.events});
+    if(storedTape.missing_event_count!==0||
+       storedTape.verified_event_count!==storedTape.unique_event_count)
+      throw new Error("SCANNER_TAPE_PERSISTENCE_UNVERIFIED");
     const ranked = [...candidates.values()]
       .filter((c) => c.buyCount > 0 && c.maxBuySol >= 0.10)
       .map((c) => {
@@ -341,6 +350,8 @@ Deno.serve(async (req: Request) => {
       metadata: {
         ...stats,
         scan_quality:scanQuality,
+        scanner_sample_scope:tape.report,
+        scanner_tape_persistence:storedTape,
         timestamp_diagnostics:sourceTimeAudit.snapshot(),
         subscription_coverage:subscriptionCoverage,
         dedupe_scope:"SINGLE_SCAN_RAW_EVENT_RETRANSMISSIONS",
@@ -395,6 +406,8 @@ Deno.serve(async (req: Request) => {
         activity_score: c.activity_score,
         category_suggestion: c.category_suggestion,
       })),
+      scanner_sample_scope:tape.report,
+      scanner_tape_persistence:storedTape,
       provider: {
         connected: stats.connected,
         control_errors: stats.control_errors,
