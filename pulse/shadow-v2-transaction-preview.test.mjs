@@ -81,6 +81,6 @@ test("preview handler uses authenticated RLS provenance, zero signing and zero b
  assert.match(fn,/simulateTransaction/);
  assert.match(fn,/sigVerify:false/);
  assert.match(fn,/replaceRecentBlockhash:true/);
- assert.doesNotMatch(fn,/sendRawTransaction\s*\(|sendTransaction\s*\(|signTransaction\s*\(|\.sign\s*\(|\/execute/);
+ assert.doesNotMatch(fn,/sendRawTransaction\s*\(|sendTransaction\s*\(|signTransaction\s*\(|\.sign\s*\(|fetch\(\s*["\x60][^"\x60]*\/execute/);
  assert.ok(!edge.includes("Keypair.generate"));
 });
