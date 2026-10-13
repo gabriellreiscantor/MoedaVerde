@@ -68,12 +68,12 @@ export function buildV2CostResearch(quote,{mintProfile=null,rentLamports=null}={
       base_network_fee:{status:"DOCUMENTED_DEFAULT_NOT_TRANSACTION_VERIFIED",lamports_per_signature:"5000",assumed_signatures_per_leg:1},
       priority_fee:{status:"MISSING"},jito_tip:{status:"MISSING"},
       ata_creation_rent:{
-        status:rentLamports!=null&&/^\\d+$/.test(String(rentLamports))&&
+        status:rentLamports!=null&&/^[0-9]+$/.test(String(rentLamports))&&
           mintProfile?.token_program==="SPL_TOKEN"?
           "NETWORK_RENT_REQUIREMENT_KNOWN_ACCOUNT_EXISTENCE_UNKNOWN":
           "MISSING_RECOVERABLE_VS_SPENT_UNKNOWN",
         legacy_token_account_165b_rent_lamports:
-          rentLamports!=null&&/^\\d+$/.test(String(rentLamports))&&
+          rentLamports!=null&&/^[0-9]+$/.test(String(rentLamports))&&
           mintProfile?.token_program==="SPL_TOKEN"?String(rentLamports):null,
         warning:"Rent is conditional and potentially recoverable, not an automatic nonrecoverable swap fee."
       },

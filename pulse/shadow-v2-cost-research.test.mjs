@@ -39,8 +39,9 @@ test("missing or inconsistent prices fail closed",()=>{
 });
 test("integration remains JWT-scoped quote-only without signing",()=>{
  const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
- assert.match(edge,/import \{buildV2CostResearch\}/);
- assert.match(edge,/cost_study:buildV2CostResearch\(roundtrip\)/);
+ assert.match(edge,/import \{buildV2CostResearch,auditV2ExecutionReadiness\}/);
+ assert.match(edge,/cost_study:study/);
+ assert.match(edge,/const study=buildV2CostResearch\(roundtrip/);
  assert.match(edge,/auth\/v1\/user/);
  assert.doesNotMatch(edge,/sendRawTransaction\s*\(|signTransaction\s*\(/);
 });

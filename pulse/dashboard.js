@@ -1016,6 +1016,55 @@ async function loadObservedExitQuote(){
 // Read-only Pump.fun/PumpSwap on-chain state: NOT a swap or a fill.
 // Jupiter V2 Meta-Aggregator is the preferred route. Two quote-only
 // requests: hypothetical BUY then hypothetical SELL, no taker or signature.
+function renderJupiterV2CostStudy(r){
+ const out=el("jupiterV2CostResult");if(!out)return;
+ if(state.jupiterV2Busy){out.textContent="Consultando cotação V2 e metadados on-chain. SHADOW apenas.";return;}
+ if(!r){out.textContent="Aguardando três cotações indicativas e identificação do token.";return;}
+ const c=r.cost_study,ready=r.execution_readiness,mint=r.mint_profile;
+ if(r.status!=="V2_TWO_INDICATIVE_QUOTES"||!c||c.status!=="PARTIAL"){
+  out.textContent="BLOCKED · Não há dados suficientes para custo por rota: "+
+   String(r.status||"INDEFINIDO")+
+   (r.phase?" · fase "+r.phase:"")+
+   (r.http_status?" · HTTP "+r.http_status:"")+
+   ". Sem simular custo ou capacidade de venda inexistentes.";
+  return;
+ }
+ const profile=mint?.decimals_verified?
+  (String(mint.decimals)+" decimais verificados · "+String(mint.token_program)):
+  "decimais não verificados";
+ const minCondition=c.min_buy_sell_status==="THIRD_INDICATIVE_EXIT_VALIDATED"||
+   c.min_buy_sell_status==="SAME_AMOUNT_AS_EXPECTED"?
+  "KNOWN (cotação indicativa da venda mínima)":"MISSING/BLOCKED";
+ const amount=c.min_buy_sell_sol?c.min_buy_sell_sol+" SOL":"—";
+ const scenarios=(c.scenarios||[]).map(s=>
+  s.name+": "+s.quote_out_minus_stake_after_hypothesis_sol+" SOL (hipótese)").join(" | ");
+ const rent=c.external_costs?.ata_creation_rent;
+ const rentText=rent?.legacy_token_account_165b_rent_lamports?
+  rent.legacy_token_account_165b_rent_lamports+
+  " lamports de reserva condicional; conta do usuário não verificada":"MISSING";
+ out.textContent="KNOWN/INDICATIVE · Compra: "+r.buy_router+
+  "; venda: "+r.sell_router+
+  "; plataforma Jupiter (bps, não taxa total da pool): compra "+
+  String(r.buy_platform_fee_bps??"MISSING")+", venda "+
+  String(r.sell_platform_fee_bps??"MISSING")+".\n"+
+  "Mint on-chain: "+profile+". Quantidade esperada: "+
+  String(r.hypothetical_buy_tokens??r.buy_tokens_raw)+
+  "; mínima: "+String(r.hypothetical_min_buy_tokens??r.buy_min_tokens_raw)+".\n"+
+  "Venda da compra mínima: "+minCondition+" · retorno "+amount+
+  ". Menor saída indicada NÃO garante fill.\n"+
+  "Diferença roundtrip cotada (sem despesas externas): "+
+  c.indicative_quote_roundtrip_difference_sol+" SOL.\n"+
+  "ESTIMATED/HYPOTHETICAL · "+scenarios+".\n"+
+  "ATA/rent: "+rentText+". PRIORIDADE / JITO / TRANSFER FEES / falhas / MEV: "+
+  "MISSING, não foram deduzidos como despesas verificadas.\n"+
+  "EXPLÍCITO: "+String(ready?.status||"FILL_NOT_VERIFIED")+
+  " · cobertura "+String(ready?.study_coverage||"PARTIAL")+
+  " · idade da quote de venda "+String(ready?.quote_age_on_response_ms??"—")+
+  " ms; limite de pesquisa 5000ms · blockers: "+
+  (Array.isArray(ready?.blockers)?ready.blockers.join(", "):"sem prova de execução")+
+  ". Nenhuma ordem ou venda real.";
+}
+
 function renderJupiterV2Quote(){
  const out=el("jupiterV2RouteResult"),btn=el("jupiterV2RouteBtn"),
   pick=el("observedWalletBuySelect");
@@ -1025,6 +1074,7 @@ function renderJupiterV2Quote(){
  btn.textContent=state.jupiterV2Busy?
   "COTANDO JUPITER V2…":"COTAR COMPRA + VENDA NA JUPITER V2";
  const r=state.jupiterV2Quote;
+ renderJupiterV2CostStudy(r);
  if(state.jupiterV2Busy){out.textContent="Buscando rotas pela Jupiter V2. Nenhuma transação será montada ou enviada.";return;}
  if(!r){out.textContent="Selecione uma compra observada acima para consultar agora. "+
    "A rota é cotação de pesquisa, não execução real.";return;}
