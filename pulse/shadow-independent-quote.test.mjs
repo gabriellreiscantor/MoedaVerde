@@ -112,7 +112,7 @@ test("probe is read-only, authenticated and disconnected from a trading instruct
 
 test("provider health logs sanitized outcomes without secrets or route payload",()=>{
  const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
- const fn=edge.slice(edge.indexOf("function logControlProbe("),edge.indexOf("async function quote("));
+ const fn=edge.slice(edge.indexOf("function logControlProbe("),edge.indexOf("async function readAccounts("));
  assert.match(fn,/PULSE_JUPITER_CONTROL_PROBE/);
  assert.match(fn,/safeStatus/);
  assert.match(edge,/logControlProbe\("KEY_NOT_CONFIGURED"\)/);
