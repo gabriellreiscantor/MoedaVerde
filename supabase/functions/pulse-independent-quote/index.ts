@@ -4,6 +4,7 @@ import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readine
 import {PublicKey} from "npm:@solana/web3.js@1.98.4";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
 import {makeV2QuoteUrl,validateV2Price,evaluateV2Roundtrip} from "./jupiter-v2-research.mjs";
+import {buildV2CostResearch} from "./v2-cost-research.mjs";
 // Authenticated READ-ONLY legacy Metis V1 research quotes.
 // Swap V1 is deprecated in favor of Swap V2; NEVER a live execution adapter.
 // No secret keys, no swap, no signing or order broadcasting.
@@ -369,6 +370,7 @@ Deno.serve(async(req:Request)=>{
    reason:roundtrip.status==="V2_TWO_INDICATIVE_QUOTES"?null:roundtrip.status,
    buy_router:b.summary.router,sell_router:s.summary.router,executed:false}));
   return reply({ok:true,...roundtrip,
+   cost_study:buildV2CostResearch(roundtrip),
    wallet_category:verifiedRegistryCategory,mode:"SHADOW_READ_ONLY",
    source_fresh:readiness.source_fresh,approvedForTrading:false,
    actionable_signal:false,trade_executed:false,
