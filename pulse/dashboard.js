@@ -280,7 +280,10 @@ async function boot(){
       var nextUser=session?.user?.id||null;
       state.session=session;
       if(session){
-        showApp();ensurePolling();refresh();
+        showApp();ensurePolling();refresh().then(function(){
+          // Logged-in state and registry must be loaded before wallet BUY picks.
+          if(priorUser!==nextUser)loadObservedWalletBuys();
+        });
         if(priorUser!==nextUser){
           state.opPilot=null;state.opPilotError=null;state.opDiscovery=null;state.opDiscoveryError=null;state.walletRanking={status:"NOT_LOADED"};walletRankingLastFetch=0;state.opDataReady=false;
           state.wallets=[];state.events=[];state.signals=[];state.shadowTrades=[];
@@ -304,9 +307,6 @@ async function boot(){
           renderIndependentRoute();
           renderPumpSwapQuoteLab();
           loadPumpSwapQuoteLab();
-          // refresh() fetches the wallet registry; await it before selecting
-          // user-owned observed BUY events from the research tape.
-          refresh().then(loadObservedWalletBuys);
         }
       }else{
         state.shadowReport=null;state.shadowReportError=null;
@@ -858,7 +858,7 @@ function renderObservedWalletBuys(){
    " · "+(Number.isFinite(age)?new Date(age).toLocaleDateString("pt-BR"):"sem data");
   return "<option value='"+i+"'>"+esc(label)+"</option>";
  }).join(""):"<option value=''>Nenhuma compra autenticada de carteira habilitada</option>";
- if(rows.length&&/^\\d+$/.test(prev)&&Number(prev)<rows.length)select.value=prev;
+ if(rows.length&&/^\d+$/.test(prev)&&Number(prev)<rows.length)select.value=prev;
  status.textContent=state.observedWalletBuysBusy?
   "Consultando compras observadas com autorização do usuário…":
   rows.length?rows.length+" compra(s) observada(s) de carteiras habilitadas. "+
