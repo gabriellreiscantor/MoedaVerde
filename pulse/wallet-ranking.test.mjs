@@ -130,7 +130,11 @@ test("missing provenance, fake fills and invalid marks never count as independen
  spoof.provider_status.prospective_tape.followups[0].followups[0].execution_proven=true;
  spoof.provider_status.prospective_tape.followups[0].followups[1].markout_pct=null;
  const res=buildWalletResearchRanking({tapes:[invalid,spoof]});
- assert.equal(res.rows.find(x=>x.address===WALLET_A),undefined);
+ const rejected=res.rows.find(x=>x.address===WALLET_A);
+ assert.equal(rejected.signalCount,0);
+ assert.equal(rejected.copyability.sampledSignals,0);
+ assert.equal(rejected.copyability.excludedSignals,1);
+ assert.equal(rejected.approvedForTrading,false);
  const row=res.rows.find(x=>x.address===WALLET_B);
  assert.equal(row.marks5,0);
  assert.equal(row.marks15,0);
