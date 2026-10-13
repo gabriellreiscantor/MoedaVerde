@@ -3,6 +3,7 @@ import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair,evaluateBuyO
 import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readiness.mjs";
 import {PublicKey} from "npm:@solana/web3.js@1.98.4";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
+import {makeV2QuoteUrl,validateV2Price,evaluateV2Roundtrip} from "./jupiter-v2-research.mjs";
 // Authenticated READ-ONLY legacy Metis V1 research quotes.
 // Swap V1 is deprecated in favor of Swap V2; NEVER a live execution adapter.
 // No secret keys, no swap, no signing or order broadcasting.
@@ -101,6 +102,23 @@ async function discoverPumpSwapPools(mint:string){
   return {ok:true,addresses,slot:result.result.context.slot};
  }catch{return {ok:false,status:"PUMPSWAP_DISCOVERY_RPC_NETWORK_FAILURE"};}
 }
+async function quoteV2(key:string,inputMint:string,outputMint:string,amount:string){
+ const url=makeV2QuoteUrl(inputMint,outputMint,amount);
+ if(!url)return {ok:false,status:"V2_INVALID_QUOTE_PAIR"};
+ try{
+  // Jupiter /swap/v2/order without taker is quote-only: no transaction.
+  const response=await fetch(url,{method:"GET",headers:{"x-api-key":key},
+   signal:AbortSignal.timeout(8000)});
+  if(!response.ok)return {ok:false,status:"V2_HTTP_FAILURE",
+   http_status:response.status};
+  const raw=await response.json();
+  const verified=validateV2Price(raw,{inputMint,outputMint,amount});
+  if(verified.status!=="V2_QUOTE_INDICATIVE")
+   return {ok:false,status:verified.status};
+  // Keep only price fields, never return or persist order IDs/transaction.
+  return {ok:true,price:raw,summary:verified,at:new Date().toISOString()};
+ }catch{return {ok:false,status:"V2_NETWORK_OR_RESPONSE_FAILURE"};}
+}
 async function quote(key:string,inputMint:string,outputMint:string,amount:string){
  const u=new URL("https://api.jup.ag/swap/v1/quote");
  u.search=new URLSearchParams({inputMint,outputMint,amount,slippageBps:String(SLIPPAGE_BPS),instructionVersion:"V2"}).toString();
@@ -126,7 +144,8 @@ Deno.serve(async(req:Request)=>{
  const buyOnly=body?.action==="quote_buy";
  const sellResearch=body?.action==="quote_exit";
  const venueProbe=body?.action==="probe_venue";
- const needsWalletProof=buyOnly||sellResearch||venueProbe;
+ const quoteV2Research=body?.action==="quote_jupiter_v2";
+ const needsWalletProof=buyOnly||sellResearch||venueProbe||quoteV2Research;
  const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
  if(!statusOnly&&!providerProbe&&!needsWalletProof&&body?.action!=null)
   return reply({ok:false,status:"INVALID_QUOTE_ACTION"},400);
@@ -321,6 +340,42 @@ Deno.serve(async(req:Request)=>{
   return reply({ok:true,status:admission,...readiness,
    phase:"BEFORE_UPSTREAM_QUOTE",approvedForTrading:false,
    note:"Untrusted timestamps or missing provider config block any quote request."});
+ if(quoteV2Research){
+  // Jupiter is the sole price/route aggregator for the MoedaVerde trial.
+  // Never add a taker, sign, request transaction, execute, or broadcast.
+  const amount=String(Math.round(stakeSol*1e9));
+  const b=await quoteV2(key,WSOL,mint,amount);
+  if(!b.ok){
+   console.info("PULSE_JUPITER_V2_RESEARCH",JSON.stringify({
+    status:"BUY_NOT_QUOTABLE",code:b.status,http_status:b.http_status??null,
+    executed:false}));
+   return reply({ok:true,status:b.status,phase:"BUY",
+    http_status:b.http_status??null,approvedForTrading:false});
+  }
+  const s=await quoteV2(key,mint,WSOL,b.summary.out_raw);
+  if(!s.ok){
+   console.info("PULSE_JUPITER_V2_RESEARCH",JSON.stringify({
+    status:"SELL_NOT_QUOTABLE",code:s.status,http_status:s.http_status??null,
+    executed:false}));
+   return reply({ok:true,status:s.status,phase:"SELL",
+    http_status:s.http_status??null,approvedForTrading:false});
+  }
+  const roundtrip=evaluateV2Roundtrip({mint,stakeSol,
+   buy:b.price,sell:s.price,buyAt:b.at,sellAt:s.at,
+   sourceBuyReceivedAt:observed[0]?.received_ts});
+  console.info("PULSE_JUPITER_V2_RESEARCH",JSON.stringify({
+   status:roundtrip.status==="V2_TWO_INDICATIVE_QUOTES"?
+    "BUY_AND_SELL_INDICATIVE":"QUOTE_PAIR_REJECTED",
+   reason:roundtrip.status==="V2_TWO_INDICATIVE_QUOTES"?null:roundtrip.status,
+   buy_router:b.summary.router,sell_router:s.summary.router,executed:false}));
+  return reply({ok:true,...roundtrip,
+   wallet_category:verifiedRegistryCategory,mode:"SHADOW_READ_ONLY",
+   source_fresh:readiness.source_fresh,approvedForTrading:false,
+   actionable_signal:false,trade_executed:false,
+   // This user-scoped token was bought historically by this monitored wallet,
+   // but no historical purchase gets converted into a current trade signal.
+   research_admission:admission});
+ }
  // A *live* Jupiter quote of an *old observed mint* is RESEARCH ONLY.
  // No historical market signal is treated as actionable after this point.
  const input=String(Math.round(stakeSol*1e9));
