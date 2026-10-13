@@ -144,6 +144,17 @@ function renderWalletRanking(){
    " · "+c.unverifiedAckSignalCount+" sinais sem ACK explícito":"";
   const excluded=c?.excludedSignals?
    " · "+c.excludedSignals+" sinais excluídos (janela/baseline sem prova completa)":"";
+  const lag=c?.sampledSignals?["ms5","ms15","ms30"].map(function(t){
+   const v=c.targets[t].medianMarkOvershootMs;
+   return v==null?"—":Math.round(v)+"ms";
+  }).join(" · "):"—";
+  const stress30=c?.sampledSignals?
+   "30s, desconto ilustrativo de 2/5 p.p.: "+
+   c.targets.ms30.illustrativeFriction.haircut2pp.positiveObserved+"/"+
+   c.sampledSignals+" · "+
+   c.targets.ms30.illustrativeFriction.haircut5pp.positiveObserved+"/"+
+   c.sampledSignals+" marcas acima do desconto (não é ganho líquido)":
+   "Estresse de 30s: sem sinais elegíveis";
   const shadow=w.shadowCount?String(w.shadowCount)+" simulações"+
    (w.costIncomplete?" · custo parcial":" · custos declarados"):"Sem simulação";
   return "<tr><td><strong>"+(i+1)+"</strong> · triagem</td>"+
@@ -154,6 +165,8 @@ function renderWalletRanking(){
    "<small class='ref-rank-sub'>Marcas ↑ "+w.positiveMarks+" / ↓ "+w.negativeMarks+"</small>"+
    "<small class='ref-rank-sub'>Cobertura 5/15/30s: "+esc(coverage)+" · "+(c?.sampledUtcDays||0)+" dia(s) UTC</small>"+
    "<small class='ref-rank-sub'>Variação mediana observada 5/15/30s: "+esc(markout)+" (não é P/L)</small>"+
+   "<small class='ref-rank-sub'>Desvio mediano das marcas 5/15/30s: "+esc(lag)+" (não é latência de execução)</small>"+
+   "<small class='ref-rank-sub'>"+esc(stress30)+"</small>"+
    "<small class='ref-rank-sub'>"+esc((c?.missingTargets||0)+" alvos censurados"+excluded+ack+" · custos e latência de transação desconhecidos · preços não executáveis")+"</small></td>"+
    "<td>"+esc(shadow)+"</td>"+
    "<td><span class='ref-ranking-unproven'>NÃO PROVADO</span><small class='ref-rank-sub'>"+

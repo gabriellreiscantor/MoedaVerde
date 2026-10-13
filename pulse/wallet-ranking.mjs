@@ -25,7 +25,9 @@ export function buildWalletResearchRanking({
     lastSeenAt:null,qualified:"ONE_SCAN_ONLY",
     signalIds:new Set(),markIds:new Set(),marks5:0,marks15:0,marks30:0,
     sampledSignals:new Set(),excludedSignals:new Set(),sampledDays:new Set(),unverifiedAckSignals:new Set(),
-    observedMarkouts:{5000:[],15000:[],30000:[]},observedLatenessMs:[],
+    observedMarkouts:{5000:[],15000:[],30000:[]},
+    observedLatenessByTarget:{5000:[],15000:[],30000:[]},
+    observedLatenessMs:[],
     positiveMarks:0,negativeMarks:0,worstMarkoutPct:null,
     shadowCount:0,costIncomplete:0
    });
@@ -95,7 +97,8 @@ export function buildWalletResearchRanking({
     if(r.markIds.has(k))continue;
     r.markIds.add(k);
     r.observedMarkouts[delay].push(pct);
-    r.observedLatenessMs.push(Math.max(0,observedDelay-delay));
+    r.observedLatenessByTarget[delay].push(observedDelay-delay);
+    r.observedLatenessMs.push(observedDelay-delay);
     if(delay===5000)r.marks5++;
     if(delay===15000)r.marks15++;
     if(delay===30000)r.marks30++;
@@ -134,10 +137,32 @@ export function buildWalletResearchRanking({
   const sampled=r.sampledSignals.size;
   const excludedSignals=[...r.excludedSignals]
    .filter(signature=>!r.sampledSignals.has(signature)).length;
+  // Illustrative mathematical haircuts, NOT estimates of network fees,
+  // slippage, fill price or trading P/L. Censored targets stay UNKNOWN.
+  const stress=(ms,haircutPctPoints)=>{
+   const values=r.observedMarkouts[ms];
+   const m=median(values);
+   return {
+    hypotheticalHaircutPctPoints:haircutPctPoints,
+    positiveObserved:values.filter(v=>v>haircutPctPoints).length,
+    nonPositiveObserved:values.filter(v=>v<=haircutPctPoints).length,
+    censored:Math.max(0,sampled-values.length),
+    medianObservedAfterHaircutPct:m==null?null:m-haircutPctPoints,
+    executable:false,costEstimate:false
+   };
+  };
   const target=(ms,count)=>({
    observed:count,censored:Math.max(0,sampled-count),
    coveragePct:sampled?100*count/sampled:null,
-   medianObservedMarkoutPct:median(r.observedMarkouts[ms])
+   medianObservedMarkoutPct:median(r.observedMarkouts[ms]),
+   // This is elapsed time after a requested mark, NOT order confirmation latency.
+   medianMarkOvershootMs:median(r.observedLatenessByTarget[ms]),
+   maxMarkOvershootMs:r.observedLatenessByTarget[ms].length?
+    Math.max(...r.observedLatenessByTarget[ms]):null,
+   illustrativeFriction:{
+    haircut2pp:stress(ms,2),
+    haircut5pp:stress(ms,5)
+   }
   });
   const copyability={
    status:"NOT_PROVEN",sampledSignals:sampled,excludedSignals,
@@ -147,6 +172,8 @@ export function buildWalletResearchRanking({
    medianObservedLatenessMs:median(r.observedLatenessMs),
    unverifiedAckSignalCount:r.unverifiedAckSignals.size,
    executionLatencyStatus:"UNMEASURED",sourceTimestampStatus:"NOT_VALIDATED",
+   frictionSensitivityStatus:"ILLUSTRATIVE_ONLY",
+   observedDaysSufficientForEdge:false,
    executableFillsProven:0,costsComplete:false
   };
   return {
@@ -164,6 +191,8 @@ export function buildWalletResearchRanking({
       ...(r.scanCount<2?["RECORRENCIA_INSUFICIENTE"]:[]),
       ...(evidence<3?["SINAIS_PROSPECTIVOS_INSUFICIENTES"]:[]),
       ...(r.marks30<3?["MARCA_30S_INSUFICIENTE"]:[]),
+      ...(sampled>0&&r.sampledDays.size<3?["DIAS_PROSPECTIVOS_INSUFICIENTES"]:[]),
+      ...(r.unverifiedAckSignals.size?["SUBSCRIPTION_ACK_NAO_VERIFICADO"]:[]),
       ...(r.shadowCount&&r.costIncomplete?["CUSTOS_SHADOW_INCOMPLETOS"]:[]),
       "SEM_PRECO_EXECUTAVEL_INDEPENDENTE","SEM_EDGE_LIQUIDO_DEMONSTRADO"
     ]
@@ -180,6 +209,6 @@ export function buildWalletResearchRanking({
     withShadowSamples:rows.filter(r=>r.shadowCount>0).length,
     approvedForTrading:0
   },
-  sourceDisclosure:"Cobertura 5/15/30s = marcas válidas / sinais elegíveis em janelas integralmente verificadas; ausências nessas janelas são censuradas. Janelas incompletas/sem persistência são EXCLUÍDAS e mostradas à parte, podendo gerar viés de seleção. Marcas precisam ocorrer entre 0 e 10s após cada alvo. Variações medianas vêm de trades de terceiros, NÃO são lucro copiável. ACK de subscription, tempo on-chain, preço executável e custos completos não foram provados."
+  sourceDisclosure:"Cobertura 5/15/30s = marcas válidas / sinais elegíveis em janelas integralmente verificadas; ausências nessas janelas são censuradas. Janelas incompletas/sem persistência são EXCLUÍDAS e podem gerar viés de seleção. Desvio da marca após alvo NÃO é latência de transação. Descontos ilustrativos de 2 ou 5 pontos percentuais sobre movimentos observados NÃO são taxas medidas, preços executáveis, retornos líquidos, nem previsão de sucesso. Marcas são trades de terceiros. ACK da assinatura, delay on-chain, preço de chegada, custos completos e repetição suficiente em dias distintos não estão comprovados."
  };
 }

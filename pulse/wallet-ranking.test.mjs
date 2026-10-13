@@ -64,6 +64,16 @@ test("ranking is observational and never approves wallets, even with simulated P
  assert.equal(res.rows[0].copyability.targets.ms15.medianObservedMarkoutPct,-31);
  assert.equal(res.rows[0].copyability.targets.ms30.medianObservedMarkoutPct,-55);
  assert.equal(res.rows[0].copyability.targets.ms30.coveragePct,100);
+ assert.equal(res.rows[0].copyability.targets.ms5.medianMarkOvershootMs,50);
+ assert.equal(res.rows[0].copyability.targets.ms15.medianMarkOvershootMs,100);
+ assert.equal(res.rows[0].copyability.targets.ms30.maxMarkOvershootMs,300);
+ assert.equal(res.rows[0].copyability.targets.ms5.illustrativeFriction.haircut2pp.positiveObserved,1);
+ assert.equal(res.rows[0].copyability.targets.ms5.illustrativeFriction.haircut5pp.medianObservedAfterHaircutPct,11);
+ assert.equal(res.rows[0].copyability.targets.ms30.illustrativeFriction.haircut5pp.positiveObserved,0);
+ assert.equal(res.rows[0].copyability.targets.ms30.illustrativeFriction.haircut5pp.nonPositiveObserved,1);
+ assert.equal(res.rows[0].copyability.targets.ms30.illustrativeFriction.haircut5pp.costEstimate,false);
+ assert.equal(res.rows[0].copyability.observedDaysSufficientForEdge,false);
+ assert.ok(res.rows[0].blockers.includes("DIAS_PROSPECTIVOS_INSUFICIENTES"));
  assert.equal(res.rows[0].copyability.executableFillsProven,0);
  assert.equal(res.rows[0].edgeStatus,"NOT_PROVEN");
  assert.equal(res.rows[0].approvedForTrading,false);
@@ -86,6 +96,9 @@ test("censored targets stay in the denominator and duplicate windows cannot fabr
  assert.equal(c.targets.ms5.censored,1);
  assert.equal(c.targets.ms5.coveragePct,50);
  assert.equal(c.targets.ms30.coveragePct,50);
+ assert.equal(c.targets.ms30.illustrativeFriction.haircut2pp.positiveObserved,0);
+ assert.equal(c.targets.ms30.illustrativeFriction.haircut2pp.nonPositiveObserved,1);
+ assert.equal(c.targets.ms30.illustrativeFriction.haircut2pp.censored,1);
  assert.equal(c.unverifiedAckSignalCount,2);
  assert.equal(c.status,"NOT_PROVEN");
  assert.equal(c.executableFillsProven,0);
@@ -112,6 +125,8 @@ test("late price marks beyond ten second window are rejected, while censored tar
  assert.equal(r.marks5,0);
  assert.equal(r.copyability.targets.ms5.censored,1);
  assert.equal(r.marks15,1);
+ assert.equal(r.copyability.targets.ms5.medianMarkOvershootMs,null);
+ assert.equal(r.copyability.targets.ms5.illustrativeFriction.haircut5pp.medianObservedAfterHaircutPct,null);
  assert.equal(r.approvedForTrading,false);
 });
 test("missing subscription request and absent missing-event count cannot be called verified",()=>{
@@ -189,6 +204,8 @@ test("Home and Big Players render the same authenticated, read-only research ran
  assert.match(js,/Cobertura 5\/15\/30s/);
  assert.match(js,/alvos censurados/);
  assert.match(js,/sinais excluídos/);
+ assert.match(js,/Desvio mediano das marcas/);
+ assert.match(js,/desconto ilustrativo de 2\/5 p\.p\./);
  assert.match(css,/\.ref-ranking-panel/);
  assert.doesNotMatch(js,/function renderWalletRanking\([\s\S]*?function renderOperationalHome\(\)\{[\s\S]*?sendTransaction/);
 });
