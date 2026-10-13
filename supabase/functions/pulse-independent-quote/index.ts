@@ -1,0 +1,56 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import {WSOL,STAKES,validMint,verifyRoute,evaluatePair} from "./quote-guard.mjs";
+// Authenticated read-only two-legged quote. No secret keys, no swap, no signing.
+const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS"};
+const reply=(data:unknown,code=200)=>new Response(JSON.stringify(data),{status:code,headers:{...cors,"Content-Type":"application/json"}});
+async function quote(key:string,inputMint:string,outputMint:string,amount:string){
+ const u=new URL("https://api.jup.ag/swap/v1/quote");
+ u.search=new URLSearchParams({inputMint,outputMint,amount,slippageBps:"100",instructionVersion:"V2"}).toString();
+ try{
+  const r=await fetch(u,{method:"GET",headers:{"x-api-key":key},signal:AbortSignal.timeout(7000)});
+  if(!r.ok)return {ok:false,status:"UPSTREAM_HTTP_FAILURE",http_status:r.status};
+  const x=await r.json();
+  if(!x||typeof x!=="object"||x.error)return {ok:false,status:"UPSTREAM_ROUTE_UNAVAILABLE"};
+  return {ok:true,value:x,at:new Date().toISOString()};
+ }catch{return {ok:false,status:"UPSTREAM_NETWORK_FAILURE"};}
+}
+Deno.serve(async(req:Request)=>{
+ if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
+ if(req.method!=="POST")return reply({ok:false,status:"METHOD_NOT_ALLOWED"},405);
+ const auth=req.headers.get("authorization")||"";
+ if(!/^Bearer\s+\S+$/i.test(auth))return reply({ok:false,status:"AUTH_REQUIRED"},401);
+ const root=Deno.env.get("SUPABASE_URL"),anon=Deno.env.get("SUPABASE_ANON_KEY");
+ if(!root||!anon)return reply({ok:false,status:"SERVER_ENV_MISSING"},503);
+ let body:any={};
+ try{body=await req.json();}catch{return reply({ok:false,status:"INVALID_JSON"},400);}
+ const mint=body?.mint,stakeSol=body?.stake_sol;
+ if(!validMint(mint)||!STAKES.includes(stakeSol))
+  return reply({ok:false,status:"INVALID_MINT_OR_STAKE"},400);
+ const headers={apikey:anon,Authorization:auth};
+ const check=await fetch(root+"/auth/v1/user",{headers}).catch(()=>null);
+ if(!check?.ok)return reply({ok:false,status:"SESSION_INVALID"},401);
+ const user=await check.json().catch(()=>null);
+ if(typeof user?.id!=="string")return reply({ok:false,status:"SESSION_INVALID"},401);
+ const query=new URLSearchParams({select:"mint,received_ts",user_id:"eq."+user.id,
+  mint:"eq."+mint,provider:"eq.pumpdev",order:"received_ts.desc",limit:"1"});
+ const source=await fetch(root+"/rest/v1/pulse_events?"+query,{headers}).catch(()=>null);
+ if(!source?.ok)return reply({ok:true,status:"EVENT_SOURCE_UNAVAILABLE",approvedForTrading:false});
+ const observed=await source.json().catch(()=>null);
+ if(!Array.isArray(observed)||observed.length===0)return reply({
+  ok:true,status:"TOKEN_NOT_IN_AUTHENTICATED_EVENTS",approvedForTrading:false});
+ const key=Deno.env.get("JUPITER_API_KEY")?.trim();
+ if(!key)return reply({ok:true,status:"QUOTE_PROVIDER_NOT_CONFIGURED",approvedForTrading:false});
+ const input=String(Math.round(stakeSol*1e9));
+ const buy=await quote(key,WSOL,mint,input);
+ if(!buy.ok)return reply({ok:true,status:buy.status,phase:"BUY",
+  http_status:buy.http_status||null,approvedForTrading:false});
+ const validatedBuy=verifyRoute(buy.value,WSOL,mint,input);
+ if(!validatedBuy)return reply({ok:true,status:"BUY_QUOTE_INVALID",approvedForTrading:false});
+ const sell=await quote(key,mint,WSOL,validatedBuy.out);
+ if(!sell.ok)return reply({ok:true,status:sell.status,phase:"SELL",
+  http_status:sell.http_status||null,approvedForTrading:false});
+ const pair=evaluatePair({mint,stakeSol,buy:buy.value,sell:sell.value,buyAt:buy.at,sellAt:sell.at});
+ return reply({ok:true,...pair,mode:"SHADOW_READ_ONLY",provider:"JUPITER_METIS_V1",
+  source_event_at:observed[0]?.received_ts||null,
+  warning:"Sequential quotes, not simultaneous; selling expected bought quantity, not executed tokens. Network and priority hypothetical. No guarantee, no PnL proof."});
+});

@@ -8,6 +8,7 @@ on:
       - "supabase/functions/pulse-benchmark-feeds/**"
       - "supabase/functions/pulse-exit-window/**"
       - "supabase/functions/pulse-shadow-report/**"
+      - "supabase/functions/pulse-independent-quote/**"
       - ".github/workflows/pulse-shadow-tests.yml"
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - "supabase/functions/pulse-benchmark-feeds/**"
       - "supabase/functions/pulse-exit-window/**"
       - "supabase/functions/pulse-shadow-report/**"
+      - "supabase/functions/pulse-independent-quote/**"
 
 permissions:
   contents: read
