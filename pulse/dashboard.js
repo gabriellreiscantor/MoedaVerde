@@ -11,7 +11,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 let walletRankingLastFetch=0,walletRankingBusy=false;
 const WALLET_RANKING_REFRESH_MS=60000;
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
@@ -25,7 +25,7 @@ function fmtTiny(v){var n=Number(v);return Number.isFinite(n)?n.toExponential(4)
 function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
 function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
-function showAuth(){ state.pumpSwapQuoteLab=null; state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
+function showAuth(){ state.independentRoute=null;renderIndependentRoute(); state.pumpSwapQuoteLab=null; state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
 // Page routing is UI-only. All pre-existing research sections keep their IDs
@@ -295,6 +295,8 @@ async function boot(){
           loadShadowReport();
           // Re-query the authenticated, read-only pool tape on a fresh login.
           state.pumpSwapQuoteLab=null;
+          state.independentRoute=null;
+          renderIndependentRoute();
           renderPumpSwapQuoteLab();
           loadPumpSwapQuoteLab();
         }
@@ -339,6 +341,7 @@ function bind(){
   el("exitWindowBtn").onclick=runExitWindow;
   el("shadowLatencyBtn").onclick=loadShadowReport;
   el("pumpSwapQuoteBtn").onclick=loadPumpSwapQuoteLab;
+  el("independentRouteBtn").onclick=loadIndependentRoute;
   el("campaignStartBtn").onclick=startShadowCampaign;
   el("campaignViewEvidenceBtn").onclick=function(){
     var target=el("phaseTwoEvidenceCard");
@@ -827,6 +830,61 @@ function renderTargetedSeries(){
  }
 }
 
+function renderIndependentRoute(){
+ const p=el("independentRouteStatus"),button=el("independentRouteBtn"),
+  mint=el("independentRouteMint");
+ if(!p||!button||!mint)return;
+ button.disabled=!!state.independentRouteBusy||!mint.value;
+ button.textContent=state.independentRouteBusy?"CONSULTANDO…":"CONSULTAR COMPRA E VENDA";
+ if(state.independentRouteBusy){
+  p.textContent="Consultando duas rotas sequencialmente. Nenhuma transação será construída ou enviada.";return;
+ }
+ const r=state.independentRoute;
+ if(!r){p.textContent="Selecione um token observado para consultar. Nenhuma cotação de execução foi comprovada.";return;}
+ if(r.status==="QUOTE_PROVIDER_NOT_CONFIGURED"){
+  p.textContent="BLOQUEIO DE PROVEDOR: chave gratuita JUPITER_API_KEY ainda não configurada como segredo no Supabase. Nenhum preço foi inventado.";return;
+ }
+ if(r.status!=="SEQUENTIAL_INDICATIVE_QUOTES"){
+  p.textContent="Sem par válido de cotações independentes: "+String(r.status||"FALHA")+
+   (r.phase?" ("+String(r.phase)+")":"")+". Não permite concluir lucro ou operar.";return;
+ }
+ p.textContent="Entrada "+r.stake_sol+" SOL → "+r.buy_tokens_raw+
+  " unidades mínimas de token (cotação); venda posterior INDICATIVA: "+
+  r.sell_sol+" SOL, mínimo da rota com slippage "+r.sell_min_sol+
+  " SOL. Diferença de ida e volta: "+r.roundtrip_difference_sol+
+  " SOL. Após custo adicional HIPOTÉTICO de "+r.additional_cost_stress_sol+
+  " SOL: "+r.estimated_after_extra_cost_sol+" SOL. Slots "+
+  r.buy_slot+"/"+r.sell_slot+", intervalo "+r.quote_gap_ms+
+  " ms. Não é P/L, operação executada ou promessa de preenchimento.";
+}
+function populateIndependentMints(){
+ const select=el("independentRouteMint");if(!select)return;
+ const prev=select.value,seen=new Set();
+ const rows=(state.pumpSwapQuoteLab?.samples||[])
+  .filter(x=>x?.status==="OBSERVED_POOL_MODEL_ONLY"&&typeof x.mint==="string"&&
+    /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x.mint))
+  .filter(x=>{if(seen.has(x.mint))return false;seen.add(x.mint);return true;});
+ select.innerHTML=rows.length?rows.map(x=>"<option value='"+esc(x.mint)+"'>"+
+   esc(short(x.mint,7))+" · "+esc(short(x.pool,5))+"</option>").join(""):
+  "<option value=''>Atualize as reservas para selecionar um token</option>";
+ if(seen.has(prev))select.value=prev;
+ renderIndependentRoute();
+}
+async function loadIndependentRoute(){
+ if(!state.session?.user?.id||state.independentRouteBusy)return;
+ const owner=state.session.user.id;
+ const mint=el("independentRouteMint")?.value,stake=Number(el("independentRouteStake")?.value);
+ if(!mint||![0.01,0.05,0.1].includes(stake))return;
+ state.independentRoute=null;state.independentRouteBusy=true;renderIndependentRoute();
+ try{
+  const r=await sb.functions.invoke("pulse-independent-quote",{body:{mint,stake_sol:stake}});
+  if(state.session?.user?.id!==owner)return;
+  state.independentRoute=r.error?{status:"QUOTE_SERVICE_UNAVAILABLE"}:
+   (r.data?.ok===true?r.data:{status:r.data?.status||"QUOTE_SERVICE_UNAVAILABLE"});
+ }catch(e){
+  if(state.session?.user?.id===owner)state.independentRoute={status:"QUOTE_SERVICE_UNAVAILABLE"};
+ }finally{state.independentRouteBusy=false;renderIndependentRoute();}
+}
 function renderPumpSwapQuoteLab(){
  const summary=el("pumpSwapQuoteSummary"),rows=el("pumpSwapQuoteRows"),
   note=el("pumpSwapQuoteNote"),button=el("pumpSwapQuoteBtn");
@@ -881,7 +939,7 @@ async function loadPumpSwapQuoteLab(){
    state.pumpSwapQuoteLab={status:"DATA_UNAVAILABLE"};
    console.error("Pulse PumpSwap quote research",e);
   }
- }finally{state.pumpSwapQuoteBusy=false;renderPumpSwapQuoteLab();}
+ }finally{state.pumpSwapQuoteBusy=false;renderPumpSwapQuoteLab();populateIndependentMints();}
 }
 
 function renderShadowEdgeBudget(){
