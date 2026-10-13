@@ -298,3 +298,68 @@ test("PumpSwap does not inherit flat curve fee; missing fee accounts never appro
  assert.equal(model.executable,false);
  assert.equal(model.approvedForTrading,false);
 });
+
+test("Jupiter V2 quote-only Meta-Aggregator refuses taker, transaction and invalid prices",async()=>{
+ const {makeV2QuoteUrl,validateV2Price,evaluateV2Roundtrip}=await import(
+  "../supabase/functions/pulse-independent-quote/jupiter-v2-research.mjs");
+ const mint="BMHrH25cgc7tcKyHLBBXAyCeLkU66REXwmAKbmjspump";
+ const u=new URL(makeV2QuoteUrl(WSOL,mint,"10000000"));
+ assert.equal(u.pathname,"/swap/v2/order");
+ assert.equal(u.searchParams.get("inputMint"),WSOL);
+ assert.equal(u.searchParams.get("outputMint"),mint);
+ for(const forbidden of ["taker","payer","receiver","requestId","transaction"])
+  assert.equal(u.searchParams.has(forbidden),false);
+ assert.equal(makeV2QuoteUrl(WSOL,WSOL,"10000000"),null);
+ assert.equal(makeV2QuoteUrl(WSOL,mint,"0"),null);
+ const mk=(i,o,n,qty,router="metis")=>({
+  inputMint:i,outputMint:o,inAmount:n,outAmount:qty,
+  otherAmountThreshold:String(BigInt(qty)*99n/100n),
+  slippageBps:100,swapMode:"ExactIn",feeBps:10,
+  feeMint:o,router,transaction:null});
+ const b=mk(WSOL,mint,"10000000","200000000","okx");
+ const a=validateV2Price(b,{inputMint:WSOL,outputMint:mint,amount:"10000000"});
+ assert.equal(a.status,"V2_QUOTE_INDICATIVE");
+ assert.equal(a.router,"okx");
+ assert.equal(a.executable,false);
+ assert.equal(validateV2Price({...b,transaction:"base64bytes"},
+  {inputMint:WSOL,outputMint:mint,amount:"10000000"}).status,
+  "V2_QUOTE_ONLY_CONTRACT_VIOLATION");
+ assert.equal(validateV2Price({...b,router:"unknown"},
+  {inputMint:WSOL,outputMint:mint,amount:"10000000"}).status,
+  "V2_QUOTE_UNVERIFIED");
+ assert.equal(validateV2Price({...b,slippageBps:1000},
+  {inputMint:WSOL,outputMint:mint,amount:"10000000"}).status,
+  "V2_SLIPPAGE_ABOVE_RESEARCH_LIMIT");
+ const now=Date.now(),t0=new Date(now-400).toISOString(),t1=new Date(now-100).toISOString();
+ const sell=mk(mint,WSOL,"200000000","9500000","dflow");
+ const result=evaluateV2Roundtrip({mint,stakeSol:0.01,buy:b,sell,
+  buyAt:t0,sellAt:t1,sourceBuyReceivedAt:new Date(now-3600000).toISOString()});
+ assert.equal(result.status,"V2_TWO_INDICATIVE_QUOTES");
+ assert.equal(result.roundtrip_diff_lamports,"-500000");
+ assert.equal(result.buy_router,"okx");
+ assert.equal(result.sell_router,"dflow");
+ assert.equal(result.fillVerified,false);
+ assert.equal(result.costsComplete,false);
+ assert.equal(result.approvedForTrading,false);
+ assert.equal(result.transaction_exists,false);
+ assert.equal(evaluateV2Roundtrip({mint,stakeSol:0.01,buy:b,
+  sell:{...sell,inAmount:"100"},buyAt:t0,sellAt:t1,
+  sourceBuyReceivedAt:new Date(now-1000).toISOString()}).status,
+  "V2_QUOTE_UNVERIFIED");
+});
+test("Jupiter V2 experimental route is authenticated, monitored-BUY scoped and has no execution method",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ assert.match(edge,/quoteV2Research=body\?\.action==="quote_jupiter_v2"/);
+ assert.match(edge,/needsWalletProof=buyOnly\|\|sellResearch\|\|venueProbe\|\|quoteV2Research/);
+ assert.ok(edge.indexOf('verifiedRegistryCategory=registry[0].category')<
+  edge.indexOf('if(quoteV2Research)'));
+ assert.match(edge,/async function quoteV2\(/);
+ assert.match(edge,/makeV2QuoteUrl\(/);
+ assert.match(edge,/evaluateV2Roundtrip\(/);
+ assert.match(edge,/PULSE_JUPITER_V2_RESEARCH/);
+ assert.match(ui,/action:"quote_jupiter_v2"/);
+ assert.match(html,/id="jupiterV2RouteBtn"/);
+ assert.doesNotMatch(edge,/sendTransaction\(|signTransaction\(|sendRawTransaction\(|\/swap\/v2\/execute/);
+});
