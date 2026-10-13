@@ -235,7 +235,7 @@ test("missing observed pool resolves mint-bound curve and discovers PumpSwap wit
  const e=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
  assert.match(e,/select:"pool"/);
  assert.match(e,/curvePda\]=PublicKey.findProgramAddressSync/);
- assert.match(e,/new Set\(\[\.\.\.saved,curvePda\.toBase58\(\)\]\)/);
+ assert.match(e,/new Set\(\[\.\.\.saved\.slice\(0,8\),curvePda\.toBase58\(\)\]\)/);
  assert.match(e,/discoverPumpSwapPools\(mint\)/);
  assert.match(e,/getProgramAccounts/);
  assert.match(e,/memcmp:\{offset:43,bytes:mint\}/);
@@ -244,4 +244,16 @@ test("missing observed pool resolves mint-bound curve and discovers PumpSwap wit
  assert.match(e,/MULTIPLE_VERIFIED_POOLS_AMBIGUOUS/);
  assert.match(e,/source_pool_missing: saved.length===0/);
  assert.doesNotMatch(e,/OBSERVED_EVENT_POOL_UNKNOWN/);
+});
+
+test("pump venue fallback checks transaction signature only from scoped BUY, then mint-filtered discovery",()=>{
+ const e=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ assert.match(e,/select:"pool,signature"/);
+ assert.match(e,/method:"getTransaction"/);
+ assert.match(e,/maxSupportedTransactionVersion:0/);
+ assert.match(e,/poolsFromSourceTransaction\(sig\)/);
+ assert.match(e,/programId===SWAP/);
+ assert.match(e,/source==="SOURCE_TRANSACTION"/);
+ assert.match(e,/PUMPSWAP_DISCOVERY_RPC_UNSUPPORTED/);
+ assert.doesNotMatch(e,/mint:"eq.BUY"/);
 });
