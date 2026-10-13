@@ -173,7 +173,7 @@ test("wallet-specific sell research demands a historical BUY and enabled registr
  assert.ok(edge.indexOf('const sell=await quote(key,mint,WSOL,validatedBuy.out)')<edge.indexOf('const sellMinBuy=await quote(key,mint,WSOL,validatedBuy.min)'));
  assert.match(edge,/status:verified\?"VALID_INDICATIVE_EXIT_QUOTES":pair.status/);
  assert.match(edge,/PULSE_OBSERVED_EXIT_QUOTE/);
- assert.match(edge,/action:"quote_exit"/); // action appears in backend
+ assert.match(edge,/sellResearch=body\?\.action==="quote_exit"/); // action dispatch in backend
  assert.match(ui,/action:"quote_exit"/);
  assert.match(ui,/renderObservedExitQuote/);
  assert.match(html,/id="observedExitQuoteBtn"/);

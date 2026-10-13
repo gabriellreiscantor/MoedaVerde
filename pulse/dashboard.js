@@ -355,6 +355,14 @@ function bind(){
   el("observedWalletBuysBtn").onclick=loadObservedWalletBuys;
   el("buyOnlyQuoteBtn").onclick=loadBuyOnlyQuote;
   el("observedExitQuoteBtn").onclick=loadObservedExitQuote;
+  el("observedWalletBuySelect").onchange=function(){
+    state.buyOnlyQuote=null;state.observedExitQuote=null;
+    renderBuyOnlyQuote();renderObservedExitQuote();
+  };
+  el("observedWalletBuyStake").onchange=function(){
+    state.buyOnlyQuote=null;state.observedExitQuote=null;
+    renderBuyOnlyQuote();renderObservedExitQuote();
+  };
   el("independentRouteStatusBtn").onclick=function(){loadIndependentRouteReadiness({probe:true});};
   el("campaignStartBtn").onclick=startShadowCampaign;
   el("campaignViewEvidenceBtn").onclick=function(){
@@ -871,7 +879,9 @@ function renderObservedWalletBuys(){
 async function loadObservedWalletBuys(){
  if(!state.session?.user?.id||state.observedWalletBuysBusy)return;
  const owner=state.session.user.id;
- state.observedWalletBuysBusy=true;renderObservedWalletBuys();
+ state.observedWalletBuysBusy=true;
+ state.buyOnlyQuote=null;state.observedExitQuote=null;
+ renderObservedWalletBuys();
  try{
   const wallets=(state.wallets||[]).filter(x=>x.enabled===true&&
    ["A","B","C"].includes(x.category)&&
