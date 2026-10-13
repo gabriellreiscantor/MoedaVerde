@@ -192,3 +192,41 @@ test("sell-route proof rejects invalid floor, zero liquidity, noncomparable rout
  assert.equal(pair.sell_min_sol,"0.009405000");
  assert.equal(pair.minimum_buy_requoted_sell_min_sol,"0.009207000");
 });
+
+test("Pump.fun and PumpSwap gross state checks are read-only and fail closed",async()=>{
+ const v=await import("../supabase/functions/pulse-independent-quote/venue-observation.mjs");
+ const c=new Uint8Array(49);c.set([23,183,248,55,96,216,172,96]);
+ const d=new DataView(c.buffer);d.setBigUint64(8,1073000000000000n,true);
+ d.setBigUint64(16,30000000000n,true);d.setBigUint64(24,793100000000000n,true);
+ d.setBigUint64(32,1000000000n,true);
+ assert.equal(v.classify(v.PUMP,c),"CURVE_SOL");
+ const x=v.gross({venue:"CURVE_SOL",stake:10000000n,curveState:v.curve(c)});
+ assert.equal(x.status,"ONCHAIN_GROSS_MODEL_ONLY");
+ assert.equal(x.executable,false);assert.equal(x.fees_verified,false);
+ c[48]=1;assert.equal(v.curve(c).status,"CURVE_COMPLETE_NO_DIRECT_ROUTE");
+ const p=new Uint8Array(261);p.set([241,154,109,4,17,177,109,188]);
+ const raw=BigInt.asUintN(128,-1000000000n),pd=new DataView(p.buffer);
+ pd.setBigUint64(245,BigInt.asUintN(64,raw),true);pd.setBigUint64(253,raw>>64n,true);
+ const pool=v.pool(p);assert.equal(pool.virtualQuote,-1000000000n);
+ const y=v.gross({venue:"PUMPSWAP_SOL",stake:10000000n,poolState:pool,
+  baseVault:{status:"VALID_VAULT",amount:3000000000n},
+  quoteVault:{status:"VALID_VAULT",amount:3000000000n}});
+ assert.equal(y.effective_quote_reserves_raw,"2000000000");
+ assert.equal(y.fees_verified,false);
+ assert.equal(v.gross({venue:"PUMPSWAP_SOL",stake:10000000n,poolState:pool,
+  baseVault:{status:"VALID_VAULT",amount:3000000000n},
+  quoteVault:{status:"VALID_VAULT",amount:500000000n}}).status,"EFFECTIVE_RESERVES_INVALID");
+});
+test("RPC venue verifies source wallet event and never trades",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ assert.match(edge,/venueProbe=body\?\.action==="probe_venue"/);
+ assert.match(edge,/needsWalletProof=buyOnly\|\|sellResearch\|\|venueProbe/);
+ assert.match(edge,/getMultipleAccounts/);
+ assert.match(edge,/PublicKey.findProgramAddressSync/);
+ assert.match(edge,/PULSE_VENUE_READONLY_PROBE/);
+ assert.match(ui,/action:"probe_venue"/);
+ assert.match(html,/observedVenueBtn/);
+ assert.doesNotMatch(edge,/signTransaction\(|sendTransaction\(|sendRawTransaction\(/);
+});
