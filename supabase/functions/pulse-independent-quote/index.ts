@@ -1,11 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import {WSOL,STAKES,validMint,verifyRoute,evaluatePair} from "./quote-guard.mjs";
+import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair} from "./quote-guard.mjs";
 // Authenticated read-only two-legged quote. No secret keys, no swap, no signing.
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const reply=(data:unknown,code=200)=>new Response(JSON.stringify(data),{status:code,headers:{...cors,"Content-Type":"application/json"}});
 async function quote(key:string,inputMint:string,outputMint:string,amount:string){
  const u=new URL("https://api.jup.ag/swap/v1/quote");
- u.search=new URLSearchParams({inputMint,outputMint,amount,slippageBps:"100",instructionVersion:"V2"}).toString();
+ u.search=new URLSearchParams({inputMint,outputMint,amount,slippageBps:String(SLIPPAGE_BPS),instructionVersion:"V2"}).toString();
  try{
   const r=await fetch(u,{method:"GET",headers:{"x-api-key":key},signal:AbortSignal.timeout(7000)});
   if(!r.ok)return {ok:false,status:"UPSTREAM_HTTP_FAILURE",http_status:r.status};
@@ -49,8 +49,13 @@ Deno.serve(async(req:Request)=>{
  const sell=await quote(key,mint,WSOL,validatedBuy.out);
  if(!sell.ok)return reply({ok:true,status:sell.status,phase:"SELL",
   http_status:sell.http_status||null,approvedForTrading:false});
- const pair=evaluatePair({mint,stakeSol,buy:buy.value,sell:sell.value,buyAt:buy.at,sellAt:sell.at});
+ const sellMinBuy=await quote(key,mint,WSOL,validatedBuy.min);
+ if(!sellMinBuy.ok)return reply({ok:true,status:sellMinBuy.status,phase:"SELL_MINIMUM_BUY",
+  http_status:sellMinBuy.http_status||null,approvedForTrading:false});
+ const pair=evaluatePair({mint,stakeSol,buy:buy.value,sell:sell.value,
+  sellMinBuy:sellMinBuy.value,buyAt:buy.at,sellAt:sell.at,
+  sellMinBuyAt:sellMinBuy.at});
  return reply({ok:true,...pair,mode:"SHADOW_READ_ONLY",provider:"JUPITER_METIS_V1",
   source_event_at:observed[0]?.received_ts||null,
-  warning:"Sequential quotes, not simultaneous; selling expected bought quantity, not executed tokens. Network and priority hypothetical. No guarantee, no PnL proof."});
+  warning:"THREE sequential quotes, not simultaneous. The minimum-buy re-quote is a stress scenario, NOT a fill, guaranteed min sell, executable PnL, or trading permission. Network fees and priority are hypothetical."});
 });

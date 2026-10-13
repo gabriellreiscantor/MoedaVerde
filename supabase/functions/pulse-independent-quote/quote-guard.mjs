@@ -2,11 +2,13 @@
 export const WSOL="So11111111111111111111111111111111111111112";
 export const STAKES=Object.freeze([0.01,0.05,0.1]);
 export const COST_STRESS_LAMPORTS=110000n; // 0.00011 SOL hypothetical extra, not measured
+export const SLIPPAGE_BPS=100; // strict quote response setting
+export const COST_STRESS_CASES=Object.freeze([110000n,1000000n,2000000n]);
 export const validMint=m=>typeof m==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)&&m!==WSOL;
 const amount=x=>typeof x==="string"&&/^[1-9][0-9]*$/.test(x)?BigInt(x):null;
 export function verifyRoute(x,inputMint,outputMint,expectedIn){
  if(!x||x.inputMint!==inputMint||x.outputMint!==outputMint||
-  x.swapMode!=="ExactIn"||x.inAmount!==expectedIn)return null;
+  x.swapMode!=="ExactIn"||x.inAmount!==expectedIn||x.slippageBps!==SLIPPAGE_BPS)return null;
  const out=amount(x.outAmount),min=amount(x.otherAmountThreshold);
  const slot=x.contextSlot;
  if(out===null||min===null||min>out||
@@ -16,27 +18,49 @@ export function verifyRoute(x,inputMint,outputMint,expectedIn){
   return null;
  return {out:String(out),min:String(min),slot,legs:x.routePlan.length};
 }
-export function evaluatePair({mint,stakeSol,buy,sell,buyAt,sellAt}={}){
+export function evaluatePair({mint,stakeSol,buy,sell,sellMinBuy,buyAt,sellAt,sellMinBuyAt}={}){
  const fail=status=>({status,approvedForTrading:false,fillVerified:false});
  if(!validMint(mint)||!STAKES.includes(stakeSol))return fail("INVALID_REQUEST");
  const stake=BigInt(Math.round(stakeSol*1e9));
  const a=verifyRoute(buy,WSOL,mint,String(stake));
  if(!a)return fail("BUY_QUOTE_INVALID");
+ if(a.min===a.out)return fail("BUY_THRESHOLD_UNINFORMATIVE");
  const b=verifyRoute(sell,mint,WSOL,a.out);
  if(!b)return fail("SELL_QUOTE_INVALID");
- const t0=Date.parse(buyAt||""),t1=Date.parse(sellAt||"");
- if(!Number.isFinite(t0)||!Number.isFinite(t1)||t1<t0||
-    t1-t0>10000||Math.abs(a.slot-b.slot)>50)return fail("QUOTE_PAIR_NOT_COMPARABLE");
+ const c=verifyRoute(sellMinBuy,mint,WSOL,a.min);
+ if(!c)return fail("SELL_MIN_BUY_QUOTE_INVALID");
+ const t0=Date.parse(buyAt||""),t1=Date.parse(sellAt||""),t2=Date.parse(sellMinBuyAt||"");
+ if(!Number.isFinite(t0)||!Number.isFinite(t1)||!Number.isFinite(t2)||
+    t1<t0||t2<t1||t2-t0>5000||
+    Math.max(a.slot,b.slot,c.slot)-Math.min(a.slot,b.slot,c.slot)>20)
+   return fail("QUOTE_TRIPLE_NOT_COMPARABLE");
  const estimated=BigInt(b.out)-stake,stressed=estimated-COST_STRESS_LAMPORTS;
+ // Hypothetical buy at its quoted minimum-output threshold, then a NEW sell quote.
+ // Not a guarantee, not a confirmed buy, and not an executable sell after a fill.
+ const floorRequote=BigInt(c.out)-stake;
+ const stressScenarios=COST_STRESS_CASES.map(extra=>({
+  additional_cost_sol:sol(extra),
+  normal_after_cost_sol:sol(estimated-extra),
+  minimum_buy_after_cost_sol:sol(floorRequote-extra),
+  normal_still_positive:estimated>extra,
+  minimum_buy_still_positive:floorRequote>extra
+ }));
  const sol=v=>(Number(v)/1e9).toFixed(9);
- return {status:"SEQUENTIAL_INDICATIVE_QUOTES",approvedForTrading:false,
+ return {status:"THREE_SEQUENTIAL_INDICATIVE_QUOTES",approvedForTrading:false,
   fillVerified:false,costsComplete:false,sellAfterRealBuy:false,
   mint,stake_sol:stakeSol,buy_tokens_raw:a.out,buy_min_tokens_raw:a.min,
   sell_sol:sol(BigInt(b.out)),sell_min_sol:sol(BigInt(b.min)),
   roundtrip_difference_sol:sol(estimated),
+  minimum_buy_requoted_sell_sol:sol(BigInt(c.out)),
+  minimum_buy_requoted_sell_min_sol:sol(BigInt(c.min)),
+  minimum_buy_requoted_difference_sol:sol(floorRequote),
+  minimum_buy_requoted_after_extra_cost_sol:sol(floorRequote-COST_STRESS_LAMPORTS),
+  stress_scenarios:stressScenarios,
+  estimate_is_not_executable_fill:true,
   estimated_after_extra_cost_sol:sol(stressed),
   additional_cost_stress_sol:sol(COST_STRESS_LAMPORTS),
-  buy_slot:a.slot,sell_slot:b.slot,quote_gap_ms:t1-t0,
-  buy_route_legs:a.legs,sell_route_legs:b.legs,
-  buy_at:new Date(t0).toISOString(),sell_at:new Date(t1).toISOString()};
+  buy_slot:a.slot,sell_slot:b.slot,sell_min_buy_slot:c.slot,quote_gap_ms:t2-t0,
+  buy_route_legs:a.legs,sell_route_legs:b.legs,sell_min_buy_route_legs:c.legs,
+  buy_at:new Date(t0).toISOString(),sell_at:new Date(t1).toISOString(),
+  sell_min_buy_at:new Date(t2).toISOString()};
 }
