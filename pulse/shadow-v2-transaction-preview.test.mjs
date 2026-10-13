@@ -84,3 +84,15 @@ test("preview handler uses authenticated RLS provenance, zero signing and zero b
  assert.doesNotMatch(fn,/sendRawTransaction\s*\(|sendTransaction\s*\(|signTransaction\s*\(|\.sign\s*\(|fetch\(\s*["\x60][^"\x60]*\/execute/);
  assert.ok(!edge.includes("Keypair.generate"));
 });
+
+test("new preview is backend-only; existing Jupiter quote remains taker-free",()=>{
+ const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ const dashboard=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ const ordinary=readFileSync(new URL("../supabase/functions/pulse-independent-quote/jupiter-v2-research.mjs",import.meta.url),"utf8");
+ assert.doesNotMatch(html,/preview_jupiter_v2_transaction/);
+ assert.doesNotMatch(dashboard,/preview_jupiter_v2_transaction/);
+ const oldUrl=ordinary.slice(ordinary.indexOf("export function makeV2QuoteUrl("),
+  ordinary.indexOf("export function validateV2Price("));
+ assert.ok(oldUrl.includes('new URLSearchParams({inputMint,outputMint,amount})'));
+ assert.ok(!oldUrl.includes('taker:'));
+});
