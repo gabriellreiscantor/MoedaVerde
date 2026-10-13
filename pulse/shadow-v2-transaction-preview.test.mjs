@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch}
+import {makeV2TxPreviewUrl,classifyV2PreparedOrder,classifyV2OrderBuildError,evaluateV2TransactionResearch}
  from "../supabase/functions/pulse-independent-quote/v2-tx-preview.mjs";
 const mint="BMHrH25cgc7tcKyHLBBXAyCeLkU66REXwmAKbmjspump";
 const monitored="6AxW1qxTdgqMuBV9nksLZYbLZZNv4YRogrvZjPPDNt9v";
@@ -117,4 +117,46 @@ test("preview UI never asks for seed/private key and does not approve live swaps
  assert.match(fn,/sb\.functions\.invoke/);
  assert.match(fn,/research_only:true/);
  assert.doesNotMatch(fn,/sendTransaction\s*\(|signTransaction\s*\(|connect\s*\(/);
+});
+
+test("official Jupiter Swap V2 /order errorCode is scoped by router",()=>{
+ const matrix=[
+  ["metis",1,"ORDER_INSUFFICIENT_INPUT_FUNDS"],
+  ["dflow",1,"ORDER_INSUFFICIENT_INPUT_FUNDS"],
+  ["okx",2,"ORDER_INSUFFICIENT_SOL_FOR_GAS"],
+  ["metis",3,"ORDER_BELOW_GASLESS_MINIMUM"],
+  ["jupiterz",1,"ORDER_JUPITERZ_INSUFFICIENT_FUNDS"],
+  ["jupiterz",2,"ORDER_JUPITERZ_TOKEN_ACCOUNT_MISSING"],
+  ["jupiterz",3,"ORDER_JUPITERZ_TRANSACTION_BUILD_FAILED"],
+ ];
+ for(const [router,errorCode,status] of matrix){
+  assert.equal(classifyV2OrderBuildError(router,errorCode),status);
+  const x=classifyV2PreparedOrder({...order,router,
+   errorCode,transaction:"",errorMessage:"UPSTREAM TEXT MUST NOT ESCAPE",
+   requestId:"DO_NOT_LEAK"}, {mint,amount});
+  assert.equal(x.status,status);
+  assert.equal(x.assembled,false);
+  assert.equal(x.trade_executed,false);
+  assert.equal(x.approvedForTrading,false);
+  assert.equal(x.upstream_error_code,errorCode);
+  assert.equal(JSON.stringify(x).includes("UPSTREAM TEXT"),false);
+  assert.equal(JSON.stringify(x).includes("DO_NOT_LEAK"),false);
+ }
+ assert.equal(classifyV2OrderBuildError("jupiterz",77),"ORDER_ERROR_UNCLASSIFIED");
+ assert.equal(classifyV2OrderBuildError("metis",77),"ORDER_ERROR_UNCLASSIFIED");
+});
+test("error codes with transaction bytes or unknown router never invent a cause",()=>{
+ const x=classifyV2PreparedOrder({...order,errorCode:1,transaction:"A".repeat(180)},{mint,amount});
+ assert.equal(x.status,"ORDER_NOT_ASSEMBLED");
+ const y=classifyV2PreparedOrder({...order,router:"unknown",errorCode:1,transaction:""},{mint,amount});
+ assert.equal(y.status,"ORDER_NOT_ASSEMBLED");
+});
+test("source safely logs only Jupiter preview build diagnostic; UI displays documented causes",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ assert.match(edge,/PULSE_V2_TX_PREVIEW_BUILD/);
+ assert.match(edge,/upstream_error_code:classified\.upstream_error_code/);
+ assert.match(ui,/ORDER_INSUFFICIENT_INPUT_FUNDS/);
+ assert.match(ui,/ORDER_JUPITERZ_TOKEN_ACCOUNT_MISSING/);
+ assert.match(ui,/Não deposite dinheiro para este teste/);
 });

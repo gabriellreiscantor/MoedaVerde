@@ -17,11 +17,33 @@ export function makeV2TxPreviewUrl({mint,amount,researchTaker,observedWallet}={}
 }
 const denied=reason=>({status:reason,assembled:false,
   executable:false,approvedForTrading:false,trade_executed:false});
+// Official Jupiter /order errorCode meaning depends on the router.
+// Only classify documented numeric codes. Never parse user-facing errorMessage.
+export function classifyV2OrderBuildError(router,errorCode){
+ if(!routers.has(router)||!Number.isSafeInteger(errorCode))return "ORDER_ERROR_UNCLASSIFIED";
+ if(router==="jupiterz"){
+  return {1:"ORDER_JUPITERZ_INSUFFICIENT_FUNDS",
+   2:"ORDER_JUPITERZ_TOKEN_ACCOUNT_MISSING",
+   3:"ORDER_JUPITERZ_TRANSACTION_BUILD_FAILED"}[errorCode]||
+   "ORDER_ERROR_UNCLASSIFIED";
+ }
+ return {1:"ORDER_INSUFFICIENT_INPUT_FUNDS",
+  2:"ORDER_INSUFFICIENT_SOL_FOR_GAS",
+  3:"ORDER_BELOW_GASLESS_MINIMUM"}[errorCode]||
+  "ORDER_ERROR_UNCLASSIFIED";
+}
 export function classifyV2PreparedOrder(order,{mint,amount}={}){
- if(!order||typeof order!=="object"||order.error||order.errorCode!=null){
-  return {...denied("ORDER_NOT_ASSEMBLED"),router:
-   routers.has(order?.router)?order.router:null,
-   upstream_error_code:Number.isSafeInteger(order?.errorCode)?order.errorCode:null};
+ if(!order||typeof order!=="object"){
+  return denied("ORDER_NOT_ASSEMBLED");
+ }
+ const router=routers.has(order.router)?order.router:null;
+ if(order.error||order.errorCode!=null){
+  const code=Number.isSafeInteger(order.errorCode)?order.errorCode:null;
+  const status=order.transaction===""&&code!==null&&router?
+   classifyV2OrderBuildError(router,code):"ORDER_NOT_ASSEMBLED";
+  return {...denied(status),router,upstream_error_code:code,
+   // No raw upstream error text, transaction, requestId or wallet addresses.
+   upstream_message_disclosed:false};
  }
  if(order.inputMint!==WSOL||order.outputMint!==mint||
     order.inAmount!==amount||!intString(order.outAmount)||

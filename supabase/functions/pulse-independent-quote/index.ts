@@ -423,8 +423,15 @@ Deno.serve(async(req:Request)=>{
    order=await upstream.json();
   }catch{return reply({ok:true,status:"V2_ORDER_NETWORK_FAILURE",approvedForTrading:false});}
   const classified=classifyV2PreparedOrder(order,{mint,amount:txAmount});
-  if(!classified.assembled)return reply({ok:true,...classified,
-   mode:"SHADOW_READ_ONLY",request_id_disclosed:false});
+  if(!classified.assembled){
+   // Safe diagnostics ONLY: code/router/status, no address or raw order.
+   console.info("PULSE_V2_TX_PREVIEW_BUILD",JSON.stringify({
+    status:classified.status,router:classified.router??null,
+    upstream_error_code:classified.upstream_error_code??null,
+    broadcast:false,read_only:true}));
+   return reply({ok:true,...classified,
+    mode:"SHADOW_READ_ONLY",request_id_disclosed:false});
+  }
   let message:any,tx:any,serialized:string;
   try{
    const bytes=Uint8Array.from(atob(order.transaction),c=>c.charCodeAt(0));
