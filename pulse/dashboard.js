@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
 import {buildRecurrenceRadar,RADAR_SCAN_LIMIT,RADAR_CANDIDATE_ROWS_LIMIT} from "./recurrence-radar.mjs";
 import {buildWalletResearchRanking,WALLET_RANKING_ROLLUP_LIMIT,WALLET_RANKING_TAPE_LIMIT,WALLET_RANKING_SHADOW_LIMIT} from "./wallet-ranking.mjs";
-import {buildReaReadinessAudit} from "./rea-readiness.mjs";
+import {buildShadowEdgeBudget,SHADOW_EDGE_BUDGET_LIMIT} from "./shadow-edge-budget.mjs";
 import { CONFIG } from "../web/config.js";
 import {operationalHomeModel,pulseViewFromHash,pulseNavGroup,pulseObservedActivity} from "./home-dashboard.mjs";
 import { summarizeShadowCampaign, shouldContinueShadowCampaign, SHADOW_CAMPAIGN_MAX_WINDOWS } from "./shadow-campaign-policy.mjs";
@@ -89,14 +89,10 @@ async function loadWalletRanking(){
    rollups:rollups.data||[],wallets:state.wallets,
    tapes:tapes.data||[],shadowTrades:shadow.data||[]
   });
-  state.reaAudit=buildReaReadinessAudit({
-   ranking:state.walletRanking,tapes:tapes.data||[],shadowTrades:shadow.data||[]
-  });
   renderWalletRanking();
  }catch(error){
   if(state.session?.user?.id===owner){
    state.walletRanking={status:"DATA_UNAVAILABLE",reason:"RESEARCH_QUERY_FAILED",rows:[],totals:null};
-   state.reaAudit=null;
    renderWalletRanking();
   }
   console.error("Pulse wallet research ranking",error);
@@ -105,22 +101,6 @@ async function loadWalletRanking(){
 function renderWalletRanking(){
  const r=state.walletRanking,home=el("opRankingRows"),detail=el("walletRankingRows");
  if(!home||!detail)return;
- const rea=state.reaAudit,reaSummary=el("walletReaAuditSummary"),reaRows=el("walletReaAuditRows");
- if(reaSummary&&reaRows){
-  if(rea?.status==="RESEARCH_ONLY"){
-   const m=rea.metrics;
-   reaSummary.textContent="Auditoria REA · "+rea.satisfied+"/10 critérios comprovados · "+rea.partial+
-    " parciais · "+m.verifiedWindows+"/"+m.prospectiveWindows+
-    " janelas verificadas · "+m.eligibleUtcDays+" dia(s) UTC · 0 autorizações";
-   reaRows.innerHTML=rea.gates.map(function(g,i){
-    return "<tr><td>"+(i+1)+"</td><td>"+esc(g.label)+"</td><td>"+
-     esc(g.status==="PARCIAL"?"PARCIAL":"NÃO COMPROVADO")+"</td><td>"+esc(g.detail)+"</td></tr>";
-   }).join("");
-  }else{
-   reaSummary.textContent="Auditoria REA · fontes incompletas; sem autorização.";
-   reaRows.innerHTML="<tr><td colspan='4'>Evidência indisponível. Nenhuma autorização.</td></tr>";
-  }
- }
  if(r?.status!=="RESEARCH_ONLY"){
   const message=r?.status==="DATA_UNAVAILABLE"?
    "Dados incompletos ou consulta indisponível. Ranking suspenso para evitar conclusões falsas.":
@@ -838,8 +818,37 @@ function renderTargetedSeries(){
  }
 }
 
+function renderShadowEdgeBudget(){
+ const summary=el("shadowEdgeBudgetSummary"),rows=el("shadowEdgeBudgetRows"),
+  caveat=el("shadowEdgeBudgetNote");
+ if(!summary||!rows||!caveat)return;
+ const budget=buildShadowEdgeBudget({
+  trades:state.shadowTrades||[],
+  complete:Array.isArray(state.shadowTrades)
+ });
+ if(budget.status!=="MODELED_ONLY"){
+  summary.textContent="Dados insuficientes/incompletos: cenário econômico suspenso.";
+  rows.innerHTML="<tr><td colspan='7' class='empty'>Sem amostra SHADOW íntegra para cálculo.</td></tr>";
+  caveat.textContent="Nenhuma conclusão de rentabilidade sem histórico validado.";
+  return;
+ }
+ const total=budget.groups[0];
+ summary.textContent=total.trades+" trades SHADOW · "+total.wins+" positivos / "+total.losses+
+  " negativos · "+total.entryUtcDays+" dias UTC · "+total.uniqueWallets+" wallet(s) · custos completos não verificados";
+ rows.innerHTML=budget.groups.map(function(g){
+  const maybe=g.breakEvenExtraCostPerTradeSol==null?
+   "Sem margem positiva":fmtSol(g.breakEvenExtraCostPerTradeSol,6);
+  const stress=extra=>g.stress.find(x=>x.extraCostSol===extra);
+  return "<tr><td>"+esc(g.label)+"</td><td>"+g.trades+"</td><td>"+
+   g.wins+" / "+g.losses+"</td><td>"+fmtSol(g.modeledNetSol,6)+"</td><td>"+
+   esc(maybe)+"</td><td>"+fmtSol(stress(0.001).modeledNetAfterExtraSol,6)+
+   "</td><td>"+fmtSol(stress(0.002).modeledNetAfterExtraSol,6)+"</td></tr>";
+ }).join("");
+ caveat.textContent=budget.caveat;
+}
 function renderShadow(){
   var rows=state.shadowTrades||[];
+  renderShadowEdgeBudget();
   var open=rows.filter(function(x){return x.status==="OPEN";});
   var closed=rows.filter(function(x){return x.status==="CLOSED";});
   var net=closed.map(function(x){return Number(x.net_pnl_sol);}).filter(Number.isFinite);

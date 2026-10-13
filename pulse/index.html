@@ -395,13 +395,6 @@
         <p class="ref-ranking-disclaimer">Ranking observacional por recorrência, tokens distintos e marcações de preço por trades de terceiros. Não comprova retorno líquido ou preço executável. Nenhuma carteira é promovida ou autorizada para operar por este ranking.</p>
         <div id="walletRankingSummary" class="ref-ranking-highlights">Aguardando dados autenticados…</div>
         <p id="walletRankingNotice" class="shadow-analysis-note">Sem aprovação para execução real.</p>
-        <details class="shadow-analysis-note" id="walletReaAudit">
-          <summary id="walletReaAuditSummary">Auditoria REA · aguardando dados · nenhuma autorização</summary>
-          <div class="table-wrap"><table>
-            <thead><tr><th>#</th><th>Critério REA</th><th>Estado</th><th>Prova pendente</th></tr></thead>
-            <tbody id="walletReaAuditRows"><tr><td colspan="4">Consultando a pesquisa…</td></tr></tbody>
-          </table></div>
-        </details>
         <div class="table-wrap"><table><thead><tr><th>Prioridade</th><th>Carteira</th><th>Recorrência</th><th>Preço observado</th><th>SHADOW</th><th>Evidência</th></tr></thead>
           <tbody id="walletRankingRows"><tr><td colspan="6" class="empty">Consultando ranking de pesquisa…</td></tr></tbody>
         </table></div>
@@ -435,6 +428,15 @@
     </section>
 
     <section id="shadow" class="section" hidden>
+      <article class="card shadow-analysis" id="shadowEdgeBudgetCard" aria-label="Limite de custos e lucro modelado SHADOW">
+        <div class="card-head"><div><span class="kicker">PESQUISA ECONÔMICA · SHADOW</span><h2>Até quanto custo extra a estratégia suporta?</h2></div><span class="scanner-note">SEM LUCRO REAL COMPROVADO</span></div>
+        <p id="shadowEdgeBudgetSummary" class="shadow-analysis-note">Consultando trades SHADOW autenticados…</p>
+        <div class="table-wrap"><table><thead><tr>
+         <th>Motor</th><th>Trades</th><th>Positivos / negativos</th><th>Saldo SHADOW</th>
+         <th>Custo extra máximo/trade*</th><th>+0,001 SOL/trade</th><th>+0,002 SOL/trade</th>
+        </tr></thead><tbody id="shadowEdgeBudgetRows"><tr><td colspan="7" class="empty">Aguardando histórico.</td></tr></tbody></table></div>
+        <p id="shadowEdgeBudgetNote" class="shadow-analysis-note">* Limite de custo adicional médio antes de zerar o saldo agregado modelado. Custos reais e fills ainda não medidos. Não soma novamente as taxas já descontadas.</p>
+      </article>
       <div class="op-disclaimer"><b>Resultados SHADOW:</b> os cenários e operações simuladas abaixo não são ganhos reais, nem comprovam lucratividade depois de todos os custos. Execução LIVE continua bloqueada.</div>
       <div class="section-head">
         <div>

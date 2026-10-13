@@ -32,4 +32,4 @@ jobs:
       - name: Install pinned Pulse websocket dependency
         run: npm install --prefix pulse --ignore-scripts --no-audit --no-fund
       - name: Run independent SHADOW laboratory tests
-        run: node --test pulse/shadow-*.test.mjs pulse/wallet-ranking.test.mjs pulse/rea-readiness.test.mjs
+        run: node --test pulse/shadow-*.test.mjs pulse/wallet-ranking.test.mjs pulse/shadow-edge-budget.test.mjs
