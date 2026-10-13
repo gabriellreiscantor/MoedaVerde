@@ -257,3 +257,44 @@ test("pump venue fallback checks transaction signature only from scoped BUY, the
  assert.match(e,/PUMPSWAP_DISCOVERY_RPC_UNSUPPORTED/);
  assert.doesNotMatch(e,/mint:"eq.BUY"/);
 });
+
+test("documented Pump.fun curve fees make the same-reserves roundtrip negative (no fake breakeven)",async()=>{
+ const venue=await import("../supabase/functions/pulse-independent-quote/venue-observation.mjs");
+ const data=new Uint8Array(49),dv=new DataView(data.buffer);
+ data.set([23,183,248,55,96,216,172,96]);
+ dv.setBigUint64(8,1073000000000000n,true);
+ dv.setBigUint64(16,30000000000n,true);
+ dv.setBigUint64(24,793100000000000n,true);
+ dv.setBigUint64(32,1000000000n,true);
+ const state=venue.curve(data),stake=10000000n;
+ const model=venue.gross({venue:"CURVE_SOL",stake,curveState:state});
+ assert.equal(model.status,"ONCHAIN_GROSS_MODEL_ONLY");
+ assert.equal(model.fee_quote_status,"DOCUMENTED_FEE_STRESS_ONLY_NOT_SDK_VERIFIED");
+ assert.equal(model.fees_verified,false);
+ assert.equal(model.gross_sell_lamports,"9999999");
+ const stress=model.fee_stress;
+ assert.equal(stress.status,"DOCUMENTED_CURVE_FEE_STRESS_ONLY");
+ assert.equal(stress.fee_bps_documented,125);
+ assert.ok(BigInt(stress.assumed_buy_fee_lamports)>0n);
+ assert.ok(BigInt(stress.assumed_sell_fee_lamports)>0n);
+ assert.ok(BigInt(stress.assumed_buy_curve_input_lamports)+
+  BigInt(stress.assumed_buy_fee_lamports)<=stake);
+ assert.ok(BigInt(stress.assumed_sell_net_lamports)<stake);
+ assert.ok(BigInt(stress.assumed_roundtrip_difference_lamports)<0n);
+ assert.equal(stress.executable,false);
+ assert.equal(stress.fee_account_checked,false);
+ assert.equal(stress.sdk_rounding_verified,false);
+});
+test("PumpSwap does not inherit flat curve fee; missing fee accounts never approve trading",async()=>{
+ const venue=await import("../supabase/functions/pulse-independent-quote/venue-observation.mjs");
+ const bytes=new Uint8Array(245);bytes.set([241,154,109,4,17,177,109,188]);
+ const pool=venue.pool(bytes),stake=10000000n;
+ const model=venue.gross({venue:"PUMPSWAP_SOL",stake,poolState:pool,
+  baseVault:{status:"VALID_VAULT",amount:3000000000n},
+  quoteVault:{status:"VALID_VAULT",amount:3000000000n}});
+ assert.equal(model.status,"ONCHAIN_GROSS_MODEL_ONLY");
+ assert.equal(model.fee_stress,null);
+ assert.equal(model.fee_quote_status,"PUMPSWAP_DYNAMIC_FEE_CONFIG_NOT_VERIFIED");
+ assert.equal(model.executable,false);
+ assert.equal(model.approvedForTrading,false);
+});
