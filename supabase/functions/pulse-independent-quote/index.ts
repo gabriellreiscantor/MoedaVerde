@@ -1,6 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair,evaluateBuyOnly} from "./quote-guard.mjs";
 import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readiness.mjs";
+import {PublicKey} from "npm:@solana/web3.js@1.98.4";
+import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
 // Authenticated READ-ONLY legacy Metis V1 research quotes.
 // Swap V1 is deprecated in favor of Swap V2; NEVER a live execution adapter.
 // No secret keys, no swap, no signing or order broadcasting.
@@ -19,6 +21,29 @@ function logControlProbe(status:string,httpStatus:number|null=null){
    http_status:Number.isSafeInteger(httpStatus)&&httpStatus>=100&&httpStatus<=599?httpStatus:null,
    provider:"JUPITER_METIS_V1_LEGACY",read_only:true,trade_executed:false
  }));
+}
+// The RPC URL is server-controlled, not a user input. Public mainnet fallback
+// can rate-limit; a private SOLANA_RPC_URL secret is preferred for reliability.
+async function readAccounts(keys:string[]){
+ const rpc=Deno.env.get("SOLANA_RPC_URL")?.trim()||"https://api.mainnet-beta.solana.com";
+ if(!rpc.startsWith("https://"))return {ok:false,status:"RPC_URL_INVALID"};
+ try{
+  const r=await fetch(rpc,{method:"POST",headers:{"Content-Type":"application/json"},
+   signal:AbortSignal.timeout(9000),
+   body:JSON.stringify({jsonrpc:"2.0",id:1,method:"getMultipleAccounts",
+    params:[keys,{commitment:"confirmed",encoding:"base64"}]})});
+  if(!r.ok)return {ok:false,status:"RPC_HTTP_FAILURE",http_status:r.status};
+  const j=await r.json();
+  if(j?.error||!Number.isSafeInteger(j?.result?.context?.slot)||
+     !Array.isArray(j.result.value)||j.result.value.length!==keys.length)
+   return {ok:false,status:"RPC_RESPONSE_INVALID"};
+  const accounts=j.result.value.map((v:any)=>{
+   if(!v||!Array.isArray(v.data)||v.data[1]!=="base64")return null;
+   try{return {owner:v.owner,bytes:Uint8Array.from(atob(v.data[0]),c=>c.charCodeAt(0))};}
+   catch{return null;}
+  });
+  return {ok:true,slot:j.result.context.slot,accounts};
+ }catch{return {ok:false,status:"RPC_NETWORK_FAILURE"};}
 }
 async function quote(key:string,inputMint:string,outputMint:string,amount:string){
  const u=new URL("https://api.jup.ag/swap/v1/quote");
@@ -44,7 +69,8 @@ Deno.serve(async(req:Request)=>{
  const providerProbe=body?.action==="probe_provider";
  const buyOnly=body?.action==="quote_buy";
  const sellResearch=body?.action==="quote_exit";
- const needsWalletProof=buyOnly||sellResearch;
+ const venueProbe=body?.action==="probe_venue";
+ const needsWalletProof=buyOnly||sellResearch||venueProbe;
  const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
  if(!statusOnly&&!providerProbe&&!needsWalletProof&&body?.action!=null)
   return reply({ok:false,status:"INVALID_QUOTE_ACTION"},400);
@@ -114,6 +140,71 @@ Deno.serve(async(req:Request)=>{
    return reply({ok:true,status:"WALLET_NOT_ELIGIBLE_FOR_OBSERVED_RESEARCH",
     approvedForTrading:false});
   verifiedRegistryCategory=registry[0].category;
+ }
+ if(venueProbe){
+  // A wallet BUY is RLS-scoped and registry-enabled before any account read.
+  // Pool address is fetched from the historical event, not supplied by client.
+  const eq=new URLSearchParams({select:"pool",user_id:"eq."+user.id,
+   wallet:"eq."+wallet,mint:"eq."+mint,side:"eq.BUY",provider:"eq.pumpdev",
+   order:"received_ts.desc",limit:"1"});
+  const er=await fetch(root+"/rest/v1/pulse_events?"+eq,{headers}).catch(()=>null);
+  const historical=er?.ok?await er.json().catch(()=>null):null;
+  const poolAddress=Array.isArray(historical)?historical[0]?.pool:null;
+  if(typeof poolAddress!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(poolAddress))
+   return reply({ok:true,status:"OBSERVED_EVENT_POOL_UNKNOWN",approvedForTrading:false});
+  let mintPk:PublicKey,poolPk:PublicKey;
+  try{mintPk=new PublicKey(mint);poolPk=new PublicKey(poolAddress);}
+  catch{return reply({ok:true,status:"OBSERVED_EVENT_POOL_INVALID",approvedForTrading:false});}
+  const first=await readAccounts([poolAddress]);
+  let answer:any={status:first.ok?"POOL_ACCOUNT_MISSING":first.status,
+    http_status:first.http_status??null,approvedForTrading:false};
+  if(first.ok&&first.accounts[0]){
+   const a=first.accounts[0],venue=classify(a.owner,a.bytes);
+   const lamports=BigInt(Math.round(stakeSol*1e9));
+   if(venue==="CURVE_SOL"){
+    const [pda]=PublicKey.findProgramAddressSync(
+     [new TextEncoder().encode("bonding-curve"),mintPk.toBytes()],new PublicKey(PUMP));
+    answer=pda.equals(poolPk)?gross({venue,stake:lamports,curveState:curve(a.bytes)}):
+     {status:"CURVE_MINT_PDA_MISMATCH",approvedForTrading:false};
+   }else if(venue==="PUMPSWAP_SOL"){
+    const s=pool(a.bytes);
+    if(s.status!=="VALID_POOL_STATE")answer=s;
+    else{
+     const bits=new Uint8Array([s.index&255,s.index>>8]);
+     const [pda]=PublicKey.findProgramAddressSync(
+      [new TextEncoder().encode("pool"),bits,s.creator,s.baseMint,s.quoteMint],
+      new PublicKey(SWAP));
+     if(!pda.equals(poolPk))answer={status:"PUMPSWAP_POOL_PDA_MISMATCH"};
+     else if(!(new PublicKey(s.baseMint)).equals(mintPk)||
+       !(new PublicKey(s.quoteMint)).equals(new PublicKey(SOL)))
+      answer={status:"PUMPSWAP_NON_SOL_OR_MINT_MISMATCH"};
+     else{
+      const v=await readAccounts([
+       new PublicKey(s.baseVault).toBase58(),new PublicKey(s.quoteVault).toBase58()]);
+      if(!v.ok)answer={status:v.status,http_status:v.http_status??null};
+      else if(Math.abs(v.slot-first.slot)>20)
+       answer={status:"RPC_SLOTS_NOT_COMPARABLE"};
+      else if(v.accounts.some((x:any)=>!x||!TOKEN_PROGRAMS.includes(x.owner)))
+       answer={status:"TOKEN_VAULT_ACCOUNT_INVALID"};
+      else answer=gross({venue,stake:lamports,poolState:s,
+       baseVault:vault(v.accounts[0].bytes,s.baseMint,poolPk.toBytes()),
+       quoteVault:vault(v.accounts[1].bytes,s.quoteMint,poolPk.toBytes())});
+      answer.vault_slot=v.slot??null;
+     }
+    }
+   }else answer={status:"VENUE_NOT_PUMP_PROGRAM"};
+   answer.pool_slot=first.slot;
+  }
+  const success=answer.status==="ONCHAIN_GROSS_MODEL_ONLY";
+  // No amounts, addresses, signatures, secret URL or quote payload in logs.
+  console.info("PULSE_VENUE_READONLY_PROBE",JSON.stringify({
+   result:success?"GROSS_MODEL_FROM_CHAIN":"UNVERIFIED",
+   reason:success?null:String(answer.status).slice(0,65),trade_executed:false}));
+  return reply({ok:true,...answer,mode:"SHADOW_READ_ONLY",
+   action:"probe_venue",wallet_category:verifiedRegistryCategory,
+   validated_executable_route:false,actionable_signal:false,
+   executable:false,approvedForTrading:false,
+   note:"Verified account state is not a fee-inclusive executable buy/sell quote. No swaps, signatures or transactions."});
  }
  const admission=assessResearchQuoteAdmission(readiness);
  if(!["FRESH_SOURCE_RESEARCH_QUOTE_ALLOWED","HISTORICAL_SOURCE_RESEARCH_QUOTE_ALLOWED"].includes(admission))
