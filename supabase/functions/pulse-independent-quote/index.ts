@@ -3,7 +3,7 @@ import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair,evaluateBuyO
 import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readiness.mjs";
 import {PublicKey} from "npm:@solana/web3.js@1.98.4";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
-import {makeV2QuoteUrl,validateV2Price,evaluateV2Roundtrip} from "./jupiter-v2-research.mjs";
+import {makeV2QuoteUrl,validateV2Price,evaluateV2Roundtrip,classifyV2HttpFailure} from "./jupiter-v2-research.mjs";
 import {buildV2CostResearch,auditV2ExecutionReadiness} from "./v2-cost-research.mjs";
 import {parseMintAccount,displayRawToken} from "./v2-mint-research.mjs";
 // Authenticated READ-ONLY legacy Metis V1 research quotes.
@@ -131,19 +131,25 @@ async function readV2MintProfile(mint:string){
 async function quoteV2(key:string,inputMint:string,outputMint:string,amount:string){
  const url=makeV2QuoteUrl(inputMint,outputMint,amount);
  if(!url)return {ok:false,status:"V2_INVALID_QUOTE_PAIR"};
+ const start=performance.now();
  try{
   // Jupiter /swap/v2/order without taker is quote-only: no transaction.
   const response=await fetch(url,{method:"GET",headers:{"x-api-key":key},
    signal:AbortSignal.timeout(8000)});
-  if(!response.ok)return {ok:false,status:"V2_HTTP_FAILURE",
-   http_status:response.status};
+  const latency_ms=Math.round((performance.now()-start)*100)/100;
+  if(!response.ok)return {ok:false,status:classifyV2HttpFailure(response.status),
+   http_status:response.status,latency_ms};
   const raw=await response.json();
   const verified=validateV2Price(raw,{inputMint,outputMint,amount});
   if(verified.status!=="V2_QUOTE_INDICATIVE")
-   return {ok:false,status:verified.status};
+   return {ok:false,status:verified.status,latency_ms};
   // Keep only price fields, never return or persist order IDs/transaction.
-  return {ok:true,price:raw,summary:verified,at:new Date().toISOString()};
- }catch{return {ok:false,status:"V2_NETWORK_OR_RESPONSE_FAILURE"};}
+  return {ok:true,price:raw,summary:verified,at:new Date().toISOString(),latency_ms};
+ }catch(err){
+  return {ok:false,status:err?.name==="TimeoutError"||err?.name==="AbortError"?
+   "V2_PROVIDER_TIMEOUT":"V2_NETWORK_OR_RESPONSE_FAILURE",
+   latency_ms:Math.round((performance.now()-start)*100)/100};
+ }
 }
 async function quote(key:string,inputMint:string,outputMint:string,amount:string){
  const u=new URL("https://api.jup.ag/swap/v1/quote");
@@ -400,6 +406,8 @@ Deno.serve(async(req:Request)=>{
    sourceBuyReceivedAt:observed[0]?.received_ts});
   if(minimumSame&&roundtrip.status==="V2_TWO_INDICATIVE_QUOTES")
    roundtrip.min_buy_sell_status="SAME_AMOUNT_AS_EXPECTED";
+  else if(!minSell.ok&&roundtrip.status==="V2_TWO_INDICATIVE_QUOTES")
+   roundtrip.min_buy_sell_status=minSell.status;
   const quoteAge=Date.now()-Date.parse(s.at);
   const study=buildV2CostResearch(roundtrip,{mintProfile,
    rentLamports:mintObs?.rent_lamports??null});
@@ -412,6 +420,8 @@ Deno.serve(async(req:Request)=>{
   return reply({ok:true,...roundtrip,
    cost_study:study,
    execution_readiness:executionReadiness,
+   quote_latency_ms:{buy:b.latency_ms,sell:s.latency_ms,
+    sell_at_min_buy:minSell.latency_ms??null},
    mint_profile:mintProfile,
    hypothetical_buy_tokens:mintProfile.decimals_verified?
     displayRawToken(roundtrip.buy_tokens_raw,mintProfile.decimals):null,

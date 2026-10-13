@@ -3,6 +3,13 @@
 // Never use returned requestId, tx, RFQ fields or order in a trade executor.
 import {WSOL,validMint,STAKES} from "./quote-guard.mjs";
 const routers=new Set(["metis","jupiterz","dflow","okx"]);
+export function classifyV2HttpFailure(status){
+ if(status===401||status===403)return "V2_PROVIDER_AUTH_DENIED";
+ if(status===429)return "V2_PROVIDER_RATE_LIMITED";
+ if(status===400||status===404||status===422)return "V2_ROUTE_OR_INPUT_REJECTED";
+ if(Number.isInteger(status)&&status>=500&&status<=599)return "V2_PROVIDER_SERVER_ERROR";
+ return "V2_HTTP_FAILURE";
+}
 const uint=x=>typeof x==="string"&&/^[1-9][0-9]*$/.test(x)?BigInt(x):null;
 export function makeV2QuoteUrl(inputMint,outputMint,amount){
  if((inputMint!==WSOL&&!validMint(inputMint))||

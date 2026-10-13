@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {WSOL} from "../supabase/functions/pulse-independent-quote/quote-guard.mjs";
 import {parseMintAccount,displayRawToken,SPL_TOKEN_PROGRAM,TOKEN_2022_PROGRAM}
  from "../supabase/functions/pulse-independent-quote/v2-mint-research.mjs";
-import {evaluateV2Roundtrip,validateV2Price,makeV2QuoteUrl}
+import {evaluateV2Roundtrip,validateV2Price,makeV2QuoteUrl,classifyV2HttpFailure}
  from "../supabase/functions/pulse-independent-quote/jupiter-v2-research.mjs";
 import {buildV2CostResearch,auditV2ExecutionReadiness}
  from "../supabase/functions/pulse-independent-quote/v2-cost-research.mjs";
@@ -80,4 +80,17 @@ test("UI and backend remain read-only JWT-scoped and display missing cost gates"
  assert.match(html,/id="jupiterV2CostResult"/);
  assert.match(ui,/function renderJupiterV2CostStudy/);
  assert.doesNotMatch(edge,/sendRawTransaction\s*\(|signTransaction\s*\(|sendTransaction\s*\(/);
+});
+
+test("Jupiter upstream failures preserve distinct safe reason codes",()=>{
+ assert.equal(classifyV2HttpFailure(401),"V2_PROVIDER_AUTH_DENIED");
+ assert.equal(classifyV2HttpFailure(403),"V2_PROVIDER_AUTH_DENIED");
+ assert.equal(classifyV2HttpFailure(429),"V2_PROVIDER_RATE_LIMITED");
+ assert.equal(classifyV2HttpFailure(404),"V2_ROUTE_OR_INPUT_REJECTED");
+ assert.equal(classifyV2HttpFailure(500),"V2_PROVIDER_SERVER_ERROR");
+ assert.equal(classifyV2HttpFailure(418),"V2_HTTP_FAILURE");
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ assert.match(edge,/V2_PROVIDER_TIMEOUT/);
+ assert.match(edge,/quote_latency_ms:/);
+ assert.match(edge,/min_buy_sell_status=minSell.status/);
 });
