@@ -233,7 +233,7 @@ test("RPC venue verifies source wallet event and never trades",()=>{
 
 test("missing observed pool resolves mint-bound curve and discovers PumpSwap with strict filters",()=>{
  const e=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
- assert.match(e,/select:"pool"/);
+ assert.match(e,/select:"pool,signature"/);
  assert.match(e,/curvePda\]=PublicKey.findProgramAddressSync/);
  assert.match(e,/new Set\(\[\.\.\.saved\.slice\(0,8\),curvePda\.toBase58\(\)\]\)/);
  assert.match(e,/discoverPumpSwapPools\(mint\)/);
