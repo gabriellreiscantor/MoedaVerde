@@ -47,6 +47,34 @@ async function readAccounts(keys:string[]){
 }
 // Filter by the PumpSwap Pool struct's documented base_mint (offset 43)
  // and quote_mint (offset 75). No global unbounded program scan.
+// Only signatures read from authenticated wallet BUY events may be used to
+// recover PumpSwap accounts. getTransaction is read-only; no client parameters.
+async function poolsFromSourceTransaction(signature:string){
+ if(!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature))
+  return {ok:false,status:"SOURCE_SIGNATURE_INVALID"};
+ const rpc=Deno.env.get("SOLANA_RPC_URL")?.trim()||"https://api.mainnet-beta.solana.com";
+ if(!rpc.startsWith("https://"))return {ok:false,status:"RPC_URL_INVALID"};
+ try{
+  const response=await fetch(rpc,{method:"POST",headers:{"Content-Type":"application/json"},
+   signal:AbortSignal.timeout(9000),body:JSON.stringify({jsonrpc:"2.0",id:1,
+    method:"getTransaction",params:[signature,{encoding:"jsonParsed",commitment:"confirmed",
+     maxSupportedTransactionVersion:0}]})});
+  if(!response.ok)return {ok:false,status:"SOURCE_TRANSACTION_HTTP_FAILURE",
+   http_status:response.status};
+  const x=await response.json(),tx=x?.result;
+  if(x?.error||!tx?.transaction?.message||tx?.meta?.err)
+   return {ok:false,status:"SOURCE_TRANSACTION_UNAVAILABLE"};
+  const all=[...(tx.transaction.message.instructions||[]),
+   ...(tx.meta?.innerInstructions||[]).flatMap((g:any)=>g.instructions||[])];
+  const swapAccounts=all.filter((ix:any)=>ix?.programId===SWAP)
+   .flatMap((ix:any)=>ix.accounts||[]).map((key:any)=>
+     typeof key==="string"?key:key?.pubkey);
+  const candidates=[...new Set(swapAccounts.filter((key:any)=>
+   typeof key==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(key)))];
+  if(candidates.length>48)return {ok:false,status:"SOURCE_TRANSACTION_TOO_MANY_ACCOUNTS"};
+  return {ok:true,addresses:candidates};
+ }catch{return {ok:false,status:"SOURCE_TRANSACTION_RPC_NETWORK_FAILURE"};}
+}
 async function discoverPumpSwapPools(mint:string){
  const rpc=Deno.env.get("SOLANA_RPC_URL")?.trim()||"https://api.mainnet-beta.solana.com";
  if(!rpc.startsWith("https://"))return {ok:false,status:"RPC_URL_INVALID"};
@@ -172,11 +200,9 @@ Deno.serve(async(req:Request)=>{
  if(venueProbe){
   // A wallet BUY is RLS-scoped and registry-enabled before any account read.
   // Pool address is fetched from the historical event, not supplied by client.
-  const eq=new URLSearchParams({select:"pool",user_id:"eq."+user.id,
-   wallet:"eq."+wallet,mint:"eq.BUY",side:"eq.BUY",provider:"eq.pumpdev",
+  const eq=new URLSearchParams({select:"pool,signature",user_id:"eq."+user.id,
+   wallet:"eq."+wallet,mint:"eq."+mint,side:"eq.BUY",provider:"eq.pumpdev",
    order:"received_ts.desc",limit:"16"});
-  // Bind the actual mint; no browser-supplied pool is accepted.
-  eq.set("mint","eq."+mint);
   const er=await fetch(root+"/rest/v1/pulse_events?"+eq,{headers}).catch(()=>null);
   if(!er?.ok)return reply({ok:true,status:"OBSERVED_SOURCE_UNAVAILABLE",
    approvedForTrading:false});
@@ -194,10 +220,9 @@ Deno.serve(async(req:Request)=>{
   // Each candidate must pass program ownership, account layout and PDA checks.
   const saved=historical.map((r:any)=>r?.pool).filter((v:any)=>
    typeof v==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v));
-  const known=[...new Set([...saved,curvePda.toBase58()])];
+  const known=[...new Set([...saved.slice(0,8),curvePda.toBase58()])];
   const tried=new Set<string>();
   let answer:any={status:"NO_VERIFIED_PUMP_VENUE",approvedForTrading:false};
-  let sourceKind="NONE";
   let curveComplete=false;
   const stake=BigInt(Math.round(stakeSol*1e9));
   // Use one confirmed-slot account read for each small batch of source-backed
@@ -240,7 +265,8 @@ Deno.serve(async(req:Request)=>{
      const q=vault(vaults.accounts[1].bytes,state.quoteMint,key.toBytes());
      const v=gross({venue,stake,poolState:state,baseVault:b,quoteVault:q});
      if(v.status==="ONCHAIN_GROSS_MODEL_ONLY")
-      verified.push({...v,source_kind:source==="OBSERVED"?"OBSERVED_PUMPSWAP":"DISCOVERED_PUMPSWAP",
+      verified.push({...v,source_kind:source==="OBSERVED"?"OBSERVED_PUMPSWAP":
+       source==="SOURCE_TRANSACTION"?"SOURCE_TRANSACTION_PUMPSWAP":"DISCOVERED_PUMPSWAP",
        vault_slot:vaults.slot});
     }
    }
@@ -253,14 +279,27 @@ Deno.serve(async(req:Request)=>{
   if(primary?.status==="ONCHAIN_GROSS_MODEL_ONLY")answer=primary;
   else if(primary?.status==="MULTIPLE_VERIFIED_POOLS_AMBIGUOUS")answer=primary;
   else{
-   const discovered=await discoverPumpSwapPools(mint);
-   if(!discovered.ok)answer={status:discovered.status,
-    http_status:discovered.http_status??null,approvedForTrading:false};
-   else if(discovered.addresses.length){
-    const secondary=await checkCandidates(discovered.addresses,"DISCOVERY");
-    answer=secondary||{status:"PUMPSWAP_DISCOVERED_POOLS_FAILED_VALIDATION"};
-   }else answer={status:curveComplete?
-    "CURVE_COMPLETE_NO_VERIFIED_PUMPSWAP_POOL":"NO_ACTIVE_PUMP_CURVE_OR_PUMPSWAP_POOL"};
+   // A historical PumpSwap BUY may contain its pool account in the signed
+   // transaction even when the ingestion feed did not populate event.pool.
+   const sig=historical.find((r:any)=>typeof r?.signature==="string")?.signature;
+   const tx=sig?await poolsFromSourceTransaction(sig):
+    {ok:false,status:"SOURCE_SIGNATURE_MISSING"};
+   const fromTx=tx.ok&&tx.addresses.length?
+    await checkCandidates(tx.addresses,"SOURCE_TRANSACTION"):null;
+   if(fromTx?.status==="ONCHAIN_GROSS_MODEL_ONLY"||
+      fromTx?.status==="MULTIPLE_VERIFIED_POOLS_AMBIGUOUS")answer=fromTx;
+   else{
+    const discovered=await discoverPumpSwapPools(mint);
+    if(!discovered.ok)answer={status:discovered.status,
+     http_status:discovered.http_status??null,
+     transaction_lookup_status:tx.ok?"NO_VERIFIED_TRANSACTION_POOL":tx.status,
+     approvedForTrading:false};
+    else if(discovered.addresses.length){
+     const secondary=await checkCandidates(discovered.addresses,"DISCOVERY");
+     answer=secondary||{status:"PUMPSWAP_DISCOVERED_POOLS_FAILED_VALIDATION"};
+    }else answer={status:curveComplete?
+     "CURVE_COMPLETE_NO_VERIFIED_PUMPSWAP_POOL":"NO_ACTIVE_PUMP_CURVE_OR_PUMPSWAP_POOL"};
+   }
   }
   // A logged historical buy can be old. Current pool state cannot promote the
   // historical signal to fresh/copyable, even if the gross model is viable.
