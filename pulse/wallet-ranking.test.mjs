@@ -13,6 +13,7 @@ const sample=(wallet=WALLET_A)=>({
    feed_event_persistence:{status:"VERIFIED_EVENT_ROWS",missing_event_count:0},
    followups:[{wallet,signal_signature:"sample-source-signature",baseline_valid:true,
      executable_fill:false,signal_received_ts:"2026-10-11T10:00:00.000Z",
+     signal_eligible_for_followup:true,token_subscription_requested:true,
      followups:[
       {target_delay_ms:5000,markout_pct:16,execution_proven:false,
        status:"OBSERVED_OTHER_WALLET_TRADE",observed_signature:"later-5",
@@ -56,6 +57,7 @@ test("ranking is observational and never approves wallets, even with simulated P
  assert.equal(res.rows[0].shadowCount,2);
  assert.equal(res.rows[0].costIncomplete,1);
  assert.equal(res.rows[0].copyability.sampledSignals,1);
+ assert.equal(res.rows[0].copyability.excludedSignals,0);
  assert.equal(res.rows[0].copyability.sampledUtcDays,1);
  assert.equal(res.rows[0].copyability.missingTargets,0);
  assert.equal(res.rows[0].copyability.targets.ms5.medianObservedMarkoutPct,16);
@@ -87,6 +89,39 @@ test("censored targets stay in the denominator and duplicate windows cannot fabr
  assert.equal(c.unverifiedAckSignalCount,2);
  assert.equal(c.status,"NOT_PROVEN");
  assert.equal(c.executableFillsProven,0);
+});
+test("incomplete windows are excluded, rather than counted as observed or hidden censoring",()=>{
+ const incomplete=sample();
+ incomplete.provider_status.prospective_tape.status="INCOMPLETE_PROSPECTIVE_COLLECTION";
+ incomplete.provider_status.prospective_tape.followups[0].signal_signature="another-signal";
+ const r=buildWalletResearchRanking({tapes:[sample(),incomplete]}).rows.find(x=>x.address===WALLET_A);
+ assert.equal(r.signalCount,1);
+ assert.equal(r.copyability.sampledSignals,1);
+ assert.equal(r.copyability.excludedSignals,1);
+ assert.equal(r.copyability.targets.ms30.observed,1);
+ assert.equal(r.copyability.targets.ms30.coveragePct,100);
+ assert.equal(r.approvedForTrading,false);
+});
+test("late price marks beyond ten second window are rejected, while censored target remains",()=>{
+ const a=sample();
+ const m=a.provider_status.prospective_tape.followups[0].followups[0];
+ m.observed_delay_ms=15001;
+ m.observed_ts="2026-10-11T10:00:15.001Z";
+ const r=buildWalletResearchRanking({tapes:[a]}).rows.find(x=>x.address===WALLET_A);
+ assert.equal(r.copyability.sampledSignals,1);
+ assert.equal(r.marks5,0);
+ assert.equal(r.copyability.targets.ms5.censored,1);
+ assert.equal(r.marks15,1);
+ assert.equal(r.approvedForTrading,false);
+});
+test("missing subscription request and absent missing-event count cannot be called verified",()=>{
+ const a=sample(); a.provider_status.prospective_tape.followups[0].token_subscription_requested=false;
+ const b=sample(); b.provider_status.prospective_tape.followups[0].signal_signature="other-sig";
+ delete b.provider_status.prospective_tape.feed_event_persistence.missing_event_count;
+ const r=buildWalletResearchRanking({tapes:[a,b]}).rows.find(x=>x.address===WALLET_A);
+ assert.equal(r.copyability.sampledSignals,0);
+ assert.equal(r.copyability.excludedSignals,2);
+ assert.equal(r.signalCount,0);
 });
 test("missing provenance, fake fills and invalid marks never count as independent price evidence",()=>{
  const invalid=sample();
@@ -149,6 +184,7 @@ test("Home and Big Players render the same authenticated, read-only research ran
  assert.match(js,/NÃO PROVADO/);
  assert.match(js,/Cobertura 5\/15\/30s/);
  assert.match(js,/alvos censurados/);
+ assert.match(js,/sinais excluídos/);
  assert.match(css,/\.ref-ranking-panel/);
  assert.doesNotMatch(js,/function renderWalletRanking\([\s\S]*?function renderOperationalHome\(\)\{[\s\S]*?sendTransaction/);
 });

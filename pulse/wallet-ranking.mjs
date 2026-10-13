@@ -24,7 +24,7 @@ export function buildWalletResearchRanking({
     scanCount:0,distinctMints:0,scannerBuys:0,scannerVolumeSol:0,
     lastSeenAt:null,qualified:"ONE_SCAN_ONLY",
     signalIds:new Set(),markIds:new Set(),marks5:0,marks15:0,marks30:0,
-    sampledSignals:new Set(),sampledDays:new Set(),unverifiedAckSignals:new Set(),
+    sampledSignals:new Set(),excludedSignals:new Set(),sampledDays:new Set(),unverifiedAckSignals:new Set(),
     observedMarkouts:{5000:[],15000:[],30000:[]},observedLatenessMs:[],
     positiveMarks:0,negativeMarks:0,worstMarkoutPct:null,
     shadowCount:0,costIncomplete:0
@@ -46,27 +46,31 @@ export function buildWalletResearchRanking({
   r.lastSeenAt=w.last_seen_at||null;
   r.qualified=String(w.qualification||"ONE_SCAN_ONLY");
  }
- // Count a prospective signal ONLY when at least one market mark passes
- // timestamp, observed-wallet, measured-delay and event-persistence checks.
- // Third-party marks are NOT our fills; an absent mark is censored evidence.
+ // Only authenticated, persistence-verified prospective windows contribute to
+ // observed markout rates. An incomplete window remains visible as an EXCLUSION,
+ // not a zero-return or an eligible observed signal.
  for(const record of tapes){
   if(record?.provider_status?.probe_mode!=="PROSPECTIVE_OTHER_WALLET_TAPE")continue;
   const tape=record.provider_status.prospective_tape;
-  const persistence=tape?.feed_event_persistence;
-  if(tape?.status!=="PROSPECTIVE_SPARSE_TAPE_VERIFIED"||
-     persistence?.status!=="VERIFIED_EVENT_ROWS"||
-     nonnegative(persistence.missing_event_count)!==0||
-     tape.provider_connected!==true||!Array.isArray(tape.followups))continue;
+  if(!Array.isArray(tape?.followups))continue;
+  const persistence=tape.feed_event_persistence;
+  const verifiedWindow=tape.status==="PROSPECTIVE_SPARSE_TAPE_VERIFIED"&&
+   tape.provider_connected===true&&
+   persistence?.status==="VERIFIED_EVENT_ROWS"&&
+   persistence.missing_event_count!=null&&Number(persistence.missing_event_count)===0;
   for(const sample of tape.followups){
    const r=acquire(sample?.wallet);
-   if(!r||sample?.baseline_valid!==true||
-      typeof sample.signal_signature!=="string"||
-      !sample.signal_signature||sample.executable_fill!==false||
-      sample.signal_eligible_for_followup===false)continue;
+   if(!r||typeof sample.signal_signature!=="string"||!sample.signal_signature)continue;
    const signalTs=Date.parse(sample.signal_received_ts||"");
    if(!Number.isFinite(signalTs))continue;
-   // Denominator includes verified eligible baselines with censored/missing marks.
-   // A signal with no later price must NOT disappear from coverage statistics.
+   if(!verifiedWindow||sample.baseline_valid!==true||
+      sample.executable_fill!==false||
+      sample.signal_eligible_for_followup!==true||
+      sample.token_subscription_requested!==true){
+    r.excludedSignals.add(sample.signal_signature);
+    continue;
+   }
+   // Verified eligible baselines remain denominators even if every target is censored.
    r.sampledSignals.add(sample.signal_signature);
    r.sampledDays.add(new Date(signalTs).toISOString().slice(0,10));
    if(tape.subscription_ack_not_verified===true)
@@ -84,7 +88,7 @@ export function buildWalletResearchRanking({
     const markTs=Date.parse(mark.observed_ts||"");
     const observedDelay=Number(mark.observed_delay_ms);
     if(!Number.isFinite(markTs)||!Number.isFinite(observedDelay)||
-       observedDelay<delay||observedDelay<0||
+       observedDelay<delay||observedDelay>delay+10000||
        Math.abs(markTs-signalTs-observedDelay)>50)continue;
     r.signalIds.add(sample.signal_signature);
     const k=sample.signal_signature+":"+delay;
@@ -128,17 +132,21 @@ export function buildWalletResearchRanking({
   const stage=recurring?(evidence?"RECORRENTE_COM_MARCAS":"RECORRENTE"):
     evidence?"PRECO_OBSERVADO":"AMOSTRA_INICIAL";
   const sampled=r.sampledSignals.size;
+  const excludedSignals=[...r.excludedSignals]
+   .filter(signature=>!r.sampledSignals.has(signature)).length;
   const target=(ms,count)=>({
    observed:count,censored:Math.max(0,sampled-count),
    coveragePct:sampled?100*count/sampled:null,
    medianObservedMarkoutPct:median(r.observedMarkouts[ms])
   });
   const copyability={
-   status:"NOT_PROVEN",sampledSignals:sampled,signalsWithObservedMark:evidence,
+   status:"NOT_PROVEN",sampledSignals:sampled,excludedSignals,
+   signalsWithObservedMark:evidence,
    sampledUtcDays:r.sampledDays.size,missingTargets:Math.max(0,3*sampled-(r.marks5+r.marks15+r.marks30)),
    targets:{ms5:target(5000,r.marks5),ms15:target(15000,r.marks15),ms30:target(30000,r.marks30)},
    medianObservedLatenessMs:median(r.observedLatenessMs),
    unverifiedAckSignalCount:r.unverifiedAckSignals.size,
+   executionLatencyStatus:"UNMEASURED",sourceTimestampStatus:"NOT_VALIDATED",
    executableFillsProven:0,costsComplete:false
   };
   return {
@@ -172,6 +180,6 @@ export function buildWalletResearchRanking({
     withShadowSamples:rows.filter(r=>r.shadowCount>0).length,
     approvedForTrading:0
   },
-  sourceDisclosure:"Cobertura 5/15/30s = marcas válidas / sinais elegíveis amostrados, incluindo alvos censurados no denominador. Variações medianas vêm de trades de terceiros, NÃO são lucro copiável. ACK de subscription, preço executável, custos completos, atraso de transação e trajetória de saída NÃO foram provados. Ranking ordena prioridade de pesquisa, nunca retorno esperado."
+  sourceDisclosure:"Cobertura 5/15/30s = marcas válidas / sinais elegíveis em janelas integralmente verificadas; ausências nessas janelas são censuradas. Janelas incompletas/sem persistência são EXCLUÍDAS e mostradas à parte, podendo gerar viés de seleção. Marcas precisam ocorrer entre 0 e 10s após cada alvo. Variações medianas vêm de trades de terceiros, NÃO são lucro copiável. ACK de subscription, tempo on-chain, preço executável e custos completos não foram provados."
  };
 }
