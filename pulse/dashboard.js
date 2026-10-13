@@ -1027,13 +1027,34 @@ function renderVenue(){
    (r.http_status?" · HTTP "+r.http_status:"")+
    ". Nenhuma ordem enviada.";return;
  }
+ const f=r.fee_stress;
+ const formatLamports=v=>{
+  try{
+   const n=BigInt(String(v));
+   const sign=n<0n?"-":"",abs=n<0n?-n:n;
+   return sign+(abs/1000000000n)+"."+
+    String(abs%1000000000n).padStart(9,"0")+" SOL";
+  }catch{return "sem dado";}
+ };
+ const feeText=r.venue==="CURVE_SOL"&&
+  f?.status==="DOCUMENTED_CURVE_FEE_STRESS_ONLY"?
+  " CENÁRIO COM TAXA DOCUMENTADA 1,25% EM CADA PONTA: "+
+  "compra estimada "+f.assumed_buy_tokens_raw+" unidades atômicas; "+
+  "venda líquida hipotética "+formatLamports(f.assumed_sell_net_lamports)+
+  "; diferença contra entrada "+formatLamports(f.assumed_roundtrip_difference_lamports)+
+  ". CUSTOS REAIS, TAXAS DA CONTA E ARREDONDAMENTO DO SDK NÃO VERIFICADOS.":
+  r.venue==="PUMPSWAP_SOL"?
+  " TAXA DINÂMICA PUMPSWAP AINDA NÃO VERIFICADA ON-CHAIN; "+
+  "não aplicar a taxa fixa da curva a esse pool.":
+  " TAXA E SAÍDA AINDA SEM VALIDAÇÃO.";
  out.textContent="RESERVAS ON-CHAIN IDENTIFICADAS: "+r.venue+" · slot "+r.pool_slot+
-  ". Entrada hipotética "+r.stake_lamports+" lamports; compra BRUTA "+
-  r.gross_buy_token_raw+" unidades atômicas; venda BRUTA "+
-  r.gross_sell_lamports+" lamports. Reserva de cotação efetiva: "+
-  r.effective_quote_reserves_raw+
-  ". FALTAM TAXAS, ARREDONDAMENTO OFICIAL E PROVA DE EXECUÇÃO. "+
-  "Isto não é preço executável nem lucro.";
+  ". Entrada hipotética "+formatLamports(r.stake_lamports)+
+  "; compra BRUTA SEM TAXAS "+r.gross_buy_token_raw+
+  " unidades atômicas; venda BRUTA SEM TAXAS "+
+  formatLamports(r.gross_sell_lamports)+
+  ". Reserva de cotação efetiva (raw): "+r.effective_quote_reserves_raw+
+  ". "+feeText+
+  " NÃO É COTAÇÃO EXECUTÁVEL, FILL OU LUCRO COMPROVADO. LIVE BLOQUEADO.";
 }
 async function loadObservedVenue(){
  if(!state.session?.user?.id||state.venueBusy)return;
