@@ -471,6 +471,15 @@
           <h4 style="margin:0 0 8px">Ponto 5/5 · Custos, slippage e condições de executabilidade</h4>
           <p id="jupiterV2CostResult" style="margin:0;white-space:pre-line">Aguardando cotação. Custos e executabilidade ainda não comprovados.</p>
         </div>
+        <div style="margin-top:12px" aria-label="Teste de taxas em transação não assinada da Jupiter V2">
+          <p class="shadow-analysis-note">Pesquisa 5/5 · Teste de transação não assinada com carteira pública de laboratório. Não conecta a MetaMask, não assina e não envia compras ou vendas.</p>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px">
+            <label for="jupiterV2TxTaker">Endereço público Solana de laboratório</label>
+            <input id="jupiterV2TxTaker" class="op-button" type="text" inputmode="text" autocomplete="off" spellcheck="false" style="width:min(100%,390px)" placeholder="Cole apenas o endereço público">
+            <button id="jupiterV2TxPreviewBtn" class="scanner-btn" type="button">SIMULAR TAXAS SEM OPERAR</button>
+          </div>
+          <p id="jupiterV2TxResult" class="shadow-analysis-note" style="white-space:pre-line">Aguardando endereço público e compra observada. Nenhuma transação foi enviada.</p>
+        </div>
        </section>
        <section aria-label="Ponto 4: pesquisa on-chain Pump.fun PumpSwap">
         <h3>Laboratório complementar · Pump.fun / PumpSwap</h3>

@@ -85,14 +85,36 @@ test("preview handler uses authenticated RLS provenance, zero signing and zero b
  assert.ok(!edge.includes("Keypair.generate"));
 });
 
-test("new preview is backend-only; existing Jupiter quote remains taker-free",()=>{
+test("manual preview UI uses separate public taker; old quote remains taker-free",()=>{
  const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
  const dashboard=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
  const ordinary=readFileSync(new URL("../supabase/functions/pulse-independent-quote/jupiter-v2-research.mjs",import.meta.url),"utf8");
- assert.doesNotMatch(html,/preview_jupiter_v2_transaction/);
- assert.doesNotMatch(dashboard,/preview_jupiter_v2_transaction/);
+ assert.match(html,/id="jupiterV2TxTaker"/);
+ assert.match(html,/id="jupiterV2TxPreviewBtn"/);
+ assert.match(html,/id="jupiterV2TxResult"/);
+ assert.match(dashboard,/action:"preview_jupiter_v2_transaction"/);
+ assert.match(dashboard,/research_taker:publicTaker,research_only:true/);
+ assert.match(dashboard,/function renderJupiterV2TxPreview/);
+ assert.match(dashboard,/async function loadJupiterV2TxPreview/);
+ assert.match(dashboard,/\.onclick=loadJupiterV2TxPreview/);
+ assert.match(dashboard,/String\(sim\.status/);
  const oldUrl=ordinary.slice(ordinary.indexOf("export function makeV2QuoteUrl("),
   ordinary.indexOf("export function validateV2Price("));
  assert.ok(oldUrl.includes('new URLSearchParams({inputMint,outputMint,amount})'));
  assert.ok(!oldUrl.includes('taker:'));
+});
+
+test("preview UI never asks for seed/private key and does not approve live swaps",()=>{
+ const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ const js=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ const block=html.slice(html.indexOf('id="jupiterV2TxTaker"'),
+  html.indexOf('id="jupiterV2TxResult"'));
+ assert.ok(block.includes('type="text"'));
+ assert.ok(!block.includes('type="password"'));
+ const fn=js.slice(js.indexOf("async function loadJupiterV2TxPreview()"),
+  js.indexOf("function renderVenue()"));
+ assert.match(fn,/state\.session\?\.user\?\.id/);
+ assert.match(fn,/sb\.functions\.invoke/);
+ assert.match(fn,/research_only:true/);
+ assert.doesNotMatch(fn,/sendTransaction\s*\(|signTransaction\s*\(|connect\s*\(/);
 });

@@ -11,7 +11,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,observedWalletBuys:[],observedWalletBuysBusy:false,buyOnlyQuote:null,buyOnlyBusy:false,observedExitQuote:null,observedExitBusy:false,venueResult:null,venueBusy:false,jupiterV2Quote:null,jupiterV2Busy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,observedWalletBuys:[],observedWalletBuysBusy:false,buyOnlyQuote:null,buyOnlyBusy:false,observedExitQuote:null,observedExitBusy:false,venueResult:null,venueBusy:false,jupiterV2Quote:null,jupiterV2Busy:false,jupiterV2TxPreview:null,jupiterV2TxBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 let walletRankingLastFetch=0,walletRankingBusy=false;
 const WALLET_RANKING_REFRESH_MS=60000;
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
@@ -357,17 +357,18 @@ function bind(){
   el("observedExitQuoteBtn").onclick=loadObservedExitQuote;
   el("observedVenueBtn").onclick=loadObservedVenue;
   el("jupiterV2RouteBtn").onclick=loadJupiterV2Quote;
+  el("jupiterV2TxPreviewBtn").onclick=loadJupiterV2TxPreview;
   for(const id of ["observedWalletBuySelect","observedWalletBuyStake"]){
     el(id).addEventListener("change",function(){
-      state.venueResult=null;state.jupiterV2Quote=null;renderVenue();renderJupiterV2Quote();
+      state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;renderVenue();renderJupiterV2Quote();
     });
   }
   el("observedWalletBuySelect").onchange=function(){
-    state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;
+    state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;
     renderBuyOnlyQuote();renderObservedExitQuote();renderJupiterV2Quote();
   };
   el("observedWalletBuyStake").onchange=function(){
-    state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;
+    state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;
     renderBuyOnlyQuote();renderObservedExitQuote();renderJupiterV2Quote();
   };
   el("independentRouteStatusBtn").onclick=function(){loadIndependentRouteReadiness({probe:true});};
@@ -887,7 +888,7 @@ async function loadObservedWalletBuys(){
  if(!state.session?.user?.id||state.observedWalletBuysBusy)return;
  const owner=state.session.user.id;
  state.observedWalletBuysBusy=true;
- state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;
+ state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;
  renderObservedWalletBuys();
  try{
   const wallets=(state.wallets||[]).filter(x=>x.enabled===true&&
@@ -1079,6 +1080,7 @@ function renderJupiterV2Quote(){
   "COTANDO JUPITER V2…":"COTAR COMPRA + VENDA NA JUPITER V2";
  const r=state.jupiterV2Quote;
  renderJupiterV2CostStudy(r);
+ renderJupiterV2TxPreview();
  if(state.jupiterV2Busy){out.textContent="Buscando rotas pela Jupiter V2. Nenhuma transação será montada ou enviada.";return;}
  if(!r){out.textContent="Selecione uma compra observada acima para consultar agora. "+
    "A rota é cotação de pesquisa, não execução real.";return;}
@@ -1129,6 +1131,85 @@ async function loadJupiterV2Quote(){
    state.jupiterV2Quote={status:"V2_SERVICE_UNAVAILABLE"};
  }finally{state.jupiterV2Busy=false;renderJupiterV2Quote();}
 }
+function renderJupiterV2TxPreview(){
+ const out=el("jupiterV2TxResult"),btn=el("jupiterV2TxPreviewBtn"),
+  picker=el("observedWalletBuySelect");
+ if(!out||!btn||!picker)return;
+ const selected=state.observedWalletBuys?.[Number(picker.value)];
+ btn.disabled=state.jupiterV2TxBusy||!selected;
+ btn.textContent=state.jupiterV2TxBusy?
+  "CONSULTANDO TAXAS SEM OPERAR…":"SIMULAR TAXAS SEM OPERAR";
+ if(state.jupiterV2TxBusy){
+  out.textContent="Pedindo à Jupiter uma transação NÃO assinada e consultando RPC. Nenhuma operação será enviada.";
+  return;
+ }
+ const r=state.jupiterV2TxPreview;
+ if(!r){out.textContent="Aguardando teste. Será usado apenas o endereço público informado, sem conectar ou assinar pela MetaMask.";return;}
+ if(r.status!=="UNSIGNED_TRANSACTION_RESEARCH_ONLY"){
+  const reason=String(r.status||"RESPOSTA_INDISPONIVEL");
+  const friendly={
+   RESEARCH_TAKER_NOT_ON_CURVE:"O endereço público informado não pertence à curva Ed25519.",
+   RESEARCH_TAKER_INVALID:"Confira o endereço público Solana.",
+   RESEARCH_PUBLIC_TAKER_REQUIRED:"A carteira de pesquisa precisa ser separada da carteira monitorada.",
+   ORDER_NOT_ASSEMBLED:"A Jupiter não conseguiu montar a transação para a carteira informada.",
+   NO_TRANSACTION_WITH_TAKER:"A Jupiter devolveu uma cotação, mas nenhuma transação montada.",
+   QUOTE_WITHOUT_BUILDABLE_TRANSACTION:"A Jupiter não devolveu uma transação montável para esta carteira.",
+   TRANSACTION_PREVIEW_NOT_VALIDATED:"A estrutura da transação não passou na auditoria.",
+   V2_PROVIDER_RATE_LIMITED:"A Jupiter limitou a consulta. Nenhuma operação ocorreu."
+  }[reason];
+  out.textContent="NÃO VALIDADO · "+(friendly||reason)+
+   ". A pesquisa permanece SHADOW ONLY; nenhuma transação enviada.";
+  return;
+ }
+ const tx=r.transaction_meta||{},fee=r.rpc_fee_for_message||{},sim=r.rpc_simulation||{};
+ out.textContent="PRÉVIA SEM ASSINATURA · Rota Jupiter: "+
+  String(r.order_router||"NÃO VERIFICADA")+
+  " · instruções compiladas: "+String(tx.compiled_instructions??"—")+
+  " · assinaturas exigidas: "+String(tx.required_signatures??"—")+
+  " · tabelas de endereços: "+String(tx.address_lookup_tables??"—")+
+  " · tamanho da mensagem: "+String(tx.message_bytes??"—")+" bytes.\n"+
+  "Taxa estimada pelo RPC: "+(fee.lamports!=null?fee.lamports+" lamports":"NÃO DISPONÍVEL")+
+  " · simulação: "+String(sim.status||"NÃO DISPONÍVEL")+
+  " · unidades computacionais: "+String(sim.compute_units_consumed??"NÃO VERIFICADAS")+
+  ".\nSem assinatura, sem envio, sem saldo/fill comprovado. Isso NÃO fecha 5/5 sozinho.";
+}
+async function loadJupiterV2TxPreview(){
+ if(!state.session?.user?.id||state.jupiterV2TxBusy)return;
+ const publicTaker=String(el("jupiterV2TxTaker")?.value||"").trim();
+ const chosen=state.observedWalletBuys?.[Number(el("observedWalletBuySelect")?.value)];
+ const amount=Number(el("observedWalletBuyStake")?.value);
+ if(!chosen||![0.01,0.05,0.1].includes(amount)){
+  state.jupiterV2TxPreview={status:"SELECIONE_COMPRA_OBSERVADA"};
+  renderJupiterV2TxPreview();return;
+ }
+ if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(publicTaker)||
+  publicTaker===chosen.wallet||publicTaker===chosen.mint){
+  state.jupiterV2TxPreview={status:"RESEARCH_TAKER_INVALID"};
+  renderJupiterV2TxPreview();return;
+ }
+ const userId=state.session.user.id;
+ state.jupiterV2TxBusy=true;state.jupiterV2TxPreview=null;
+ renderJupiterV2TxPreview();
+ try{
+  const {data,error}=await sb.functions.invoke("pulse-independent-quote",{
+   body:{action:"preview_jupiter_v2_transaction",
+    wallet:chosen.wallet,mint:chosen.mint,stake_sol:amount,
+    research_taker:publicTaker,research_only:true}
+  });
+  if(state.session?.user?.id!==userId)return;
+  const now=state.observedWalletBuys?.[Number(el("observedWalletBuySelect")?.value)];
+  if(now?.mint!==chosen.mint||now?.wallet!==chosen.wallet||
+    Number(el("observedWalletBuyStake")?.value)!==amount||
+    String(el("jupiterV2TxTaker")?.value||"").trim()!==publicTaker)return;
+  state.jupiterV2TxPreview=error?{status:"V2_PREVIEW_SERVICE_UNAVAILABLE"}:
+   data?.ok===true?data:{status:data?.status||"V2_PREVIEW_SERVICE_UNAVAILABLE"};
+ }catch{
+  if(state.session?.user?.id===userId)
+   state.jupiterV2TxPreview={status:"V2_PREVIEW_SERVICE_UNAVAILABLE"};
+ }finally{
+  state.jupiterV2TxBusy=false;renderJupiterV2TxPreview();
+ }
+}
 function renderVenue(){
  const out=el("observedVenueStatus"),button=el("observedVenueBtn"),
   sel=el("observedWalletBuySelect");if(!out||!button||!sel)return;
@@ -1178,7 +1259,7 @@ async function loadObservedVenue(){
  const t=state.observedWalletBuys?.[Number(el("observedWalletBuySelect")?.value)];
  const stake=Number(el("observedWalletBuyStake")?.value);
  if(!t||![0.01,0.05,0.1].includes(stake))return;
- state.venueBusy=true;state.venueResult=null;state.jupiterV2Quote=null;renderVenue();renderJupiterV2Quote();
+ state.venueBusy=true;state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;renderVenue();renderJupiterV2Quote();
  try{
   const x=await sb.functions.invoke("pulse-independent-quote",{
    body:{action:"probe_venue",mint:t.mint,wallet:t.wallet,stake_sol:stake}});

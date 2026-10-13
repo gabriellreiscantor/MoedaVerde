@@ -20,3 +20,8 @@
 - Need explicitly user-chosen, public **research wallet** (NOT an observed whale wallet); no private key or funds requested. No need to use /execute. Real request with a funded research wallet can be made only with user's permission; no permission to trade follows.
 - Need a valid assembled buy tx + recent Solana RPC fee and simulation, plus optional sell preflight only when account states permit, plus independent on-chain reconciliation. The quote-only result and network fee guesses cannot close 5/5.
 - All five broader project phases remain sequentially open. Redesign postponed until those phases are completed.
+
+## Frontend manual tester
+- The existing Results → Ponto 5/5 section now contains ONE optional research-only input and button; no redesign or broader UI work.
+- Uses user's existing Supabase authenticated session and RLS observed wallet BUY; taker comes from public input. It is never hardcoded into the repository.
+- Handles success, insufficient balance / no assembly, simulation errors, RPC unavailable, without claiming fill/profit or 5/5 completion.
