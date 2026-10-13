@@ -293,6 +293,10 @@ async function boot(){
           state.campaign.status="Consultando histórico SHADOW e meta de coleta…";
           renderShadowCampaign();
           loadShadowReport();
+          // Re-query the authenticated, read-only pool tape on a fresh login.
+          state.pumpSwapQuoteLab=null;
+          renderPumpSwapQuoteLab();
+          loadPumpSwapQuoteLab();
         }
       }else{
         state.shadowReport=null;state.shadowReportError=null;
