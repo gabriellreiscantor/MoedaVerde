@@ -75,7 +75,7 @@ test("UI and backend remain read-only JWT-scoped and display missing cost gates"
  const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
  const ui=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
  assert.match(edge,/auth\/v1\/user/);
- assert.match(edge,/minSell=minimumSame\?s:await quoteV2/);
+ assert.match(edge,/V2_MINIMUM_BUY_THRESHOLD_UNINFORMATIVE/);
  assert.match(edge,/readV2MintProfile\(mint\)/);
  assert.match(html,/id="jupiterV2CostResult"/);
  assert.match(ui,/function renderJupiterV2CostStudy/);
@@ -93,4 +93,36 @@ test("Jupiter upstream failures preserve distinct safe reason codes",()=>{
  assert.match(edge,/V2_PROVIDER_TIMEOUT/);
  assert.match(edge,/quote_latency_ms:/);
  assert.match(edge,/min_buy_sell_status=minSell.status/);
+});
+
+test("Jupiter minimum identical to expected output is not a third route",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ assert.match(edge,/const minSell=minimumSame\?/);
+ assert.match(edge,/ok:false,status:"V2_MINIMUM_BUY_THRESHOLD_UNINFORMATIVE"/);
+ assert.match(edge,/mint_rent_status:/);
+ const q={status:"V2_TWO_INDICATIVE_QUOTES",min_buy_sell_status:"V2_MINIMUM_BUY_THRESHOLD_UNINFORMATIVE"};
+ const gate=auditV2ExecutionReadiness(q,{token_program:"SPL_TOKEN",decimals_verified:true},1);
+ assert.equal(gate.study_coverage,"PARTIAL");
+ assert.ok(gate.blockers.includes("BUY_SLIPPAGE_THRESHOLD_UNINFORMATIVE"));
+ assert.ok(gate.blockers.includes("MINIMUM_BUY_EXIT_NOT_QUOTED"));
+ assert.equal(gate.executable,false);
+});
+test("official Token-2022 program id matches trusted venue code",()=>{
+ const venue=readFileSync(new URL("../supabase/functions/pulse-independent-quote/venue-observation.mjs",import.meta.url),"utf8");
+ assert.equal(TOKEN_2022_PROGRAM,"TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+ assert.ok(venue.includes(TOKEN_2022_PROGRAM));
+ const parsed=parseMintAccount({owner:TOKEN_2022_PROGRAM,
+  data:{parsed:{type:"mint",info:{decimals:8,extensions:[]}}}});
+ assert.equal(parsed.token_program,"TOKEN_2022");
+ assert.equal(parsed.decimals_verified,true);
+ assert.equal(parsed.transfer_fee_verified,false);
+});
+test("mint RPC failures remain visible as typed diagnostic, not zero fees",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ assert.match(edge,/MINT_RPC_RATE_LIMITED/);
+ assert.match(edge,/MINT_RPC_TIMEOUT/);
+ assert.match(edge,/MINT_RPC_AUTH_DENIED/);
+ assert.match(edge,/MINT_ACCOUNT_NOT_FOUND/);
+ assert.match(ui,/MINT_STATUS_UNAVAILABLE/);
 });

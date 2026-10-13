@@ -106,26 +106,50 @@ async function discoverPumpSwapPools(mint:string){
 }
 // Read-only and bounded chain metadata lookup. Failure is never interpreted as 0 fees.
 async function readV2MintProfile(mint:string){
+ // One mint read is mandatory; rent is an optional second lookup only for
+ // validated legacy SPL tokens. Never guess 6 decimals or 0 fees on RPC error.
  const rpc=Deno.env.get("SOLANA_RPC_URL")?.trim()||"https://api.mainnet-beta.solana.com";
- if(!rpc.startsWith("https://"))return {status:"RPC_URL_INVALID",decimals_verified:false};
- try{
-  const request=(id:number,method:string,params:any[])=>fetch(rpc,{
-   method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(3500),
-   body:JSON.stringify({jsonrpc:"2.0",id,method,params})
-  }).then(async r=>r.ok?await r.json():null).catch(()=>null);
-  const [mintResponse,rentResponse]=await Promise.all([
-   request(1,"getAccountInfo",[mint,{commitment:"confirmed",encoding:"jsonParsed"}]),
-   request(2,"getMinimumBalanceForRentExemption",[165,{commitment:"confirmed"}])
-  ]);
-  const mintAccount=mintResponse?.result?.value||null;
-  const profile=parseMintAccount(mintAccount);
-  const lamports=rentResponse?.result;
-  return {profile,rent_lamports:
-   Number.isSafeInteger(lamports)&&lamports>=0?String(lamports):null};
- }catch{
-  return {profile:{status:"MINT_RPC_UNAVAILABLE",decimals_verified:false},
-   rent_lamports:null};
- }
+ const fail=(status:string,httpStatus:number|null=null)=>({
+  profile:{status,decimals_verified:false,transfer_fee_verified:false},
+  rent_lamports:null,rpc_http_status:httpStatus,rent_status:"NOT_QUERIED"
+ });
+ if(!rpc.startsWith("https://"))return fail("MINT_RPC_URL_INVALID");
+ const request=async(method:string,params:any[],timeoutMs:number)=>{
+  try{
+   const response=await fetch(rpc,{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    signal:AbortSignal.timeout(timeoutMs),
+    body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+   if(!response.ok)return {ok:false,
+    status:response.status===429?"MINT_RPC_RATE_LIMITED":
+      response.status===401||response.status===403?"MINT_RPC_AUTH_DENIED":"MINT_RPC_HTTP_FAILURE",
+    http_status:response.status};
+   const payload=await response.json().catch(()=>null);
+   if(!payload||payload.error||!Object.hasOwn(payload,"result"))
+    return {ok:false,status:"MINT_RPC_INVALID_JSON_RESULT",http_status:null};
+   return {ok:true,result:payload.result};
+  }catch(err){
+   return {ok:false,status:err?.name==="TimeoutError"||err?.name==="AbortError"?
+    "MINT_RPC_TIMEOUT":"MINT_RPC_NETWORK_FAILURE",http_status:null};
+  }
+ };
+ const observed=await request("getAccountInfo",
+  [mint,{commitment:"confirmed",encoding:"jsonParsed"}],3500);
+ if(!observed.ok)return fail(observed.status,observed.http_status??null);
+ if(!observed.result?.value)return fail("MINT_ACCOUNT_NOT_FOUND");
+ const profile=parseMintAccount(observed.result.value);
+ if(profile.decimals_verified!==true)return {profile,
+  rent_lamports:null,rpc_http_status:null,rent_status:"NOT_QUERIED"};
+ if(profile.token_program!=="SPL_TOKEN")return {profile,
+  rent_lamports:null,rpc_http_status:null,rent_status:"TOKEN_2022_RENT_NOT_ESTIMATED"};
+ const rentResponse=await request("getMinimumBalanceForRentExemption",
+  [165,{commitment:"confirmed"}],1800);
+ const lamports=rentResponse.ok?rentResponse.result:null;
+ return {profile,
+  rent_lamports:Number.isSafeInteger(lamports)&&lamports>=0?String(lamports):null,
+  rpc_http_status:rentResponse.http_status??null,
+  rent_status:Number.isSafeInteger(lamports)&&lamports>=0?
+   "RENT_REQUIREMENT_READ_ONLY":rentResponse.status||"RENT_VALUE_INVALID"};
 }
 
 async function quoteV2(key:string,inputMint:string,outputMint:string,amount:string){
@@ -396,7 +420,9 @@ Deno.serve(async(req:Request)=>{
   // A third independent quote measures SELL capability if BUY lands at
   // its indicated minimum, instead of assuming expected tokens were received.
   const minimumSame=b.summary.min_out_raw===b.summary.out_raw;
-  const minSell=minimumSame?s:await quoteV2(key,mint,WSOL,b.summary.min_out_raw);
+  const minSell=minimumSame?
+   {ok:false,status:"V2_MINIMUM_BUY_THRESHOLD_UNINFORMATIVE"}:
+   await quoteV2(key,mint,WSOL,b.summary.min_out_raw);
   const mintObs=await mintProfilePromise;
   const mintProfile=mintObs?.profile||{status:"MINT_RPC_UNAVAILABLE",decimals_verified:false};
   const roundtrip=evaluateV2Roundtrip({mint,stakeSol,
@@ -405,7 +431,7 @@ Deno.serve(async(req:Request)=>{
    buyAt:b.at,sellAt:s.at,sellMinBuyAt:minSell.ok?minSell.at:null,
    sourceBuyReceivedAt:observed[0]?.received_ts});
   if(minimumSame&&roundtrip.status==="V2_TWO_INDICATIVE_QUOTES")
-   roundtrip.min_buy_sell_status="SAME_AMOUNT_AS_EXPECTED";
+   roundtrip.min_buy_sell_status="V2_MINIMUM_BUY_THRESHOLD_UNINFORMATIVE";
   else if(!minSell.ok&&roundtrip.status==="V2_TWO_INDICATIVE_QUOTES")
    roundtrip.min_buy_sell_status=minSell.status;
   const quoteAge=Date.now()-Date.parse(s.at);
@@ -423,6 +449,8 @@ Deno.serve(async(req:Request)=>{
    quote_latency_ms:{buy:b.latency_ms,sell:s.latency_ms,
     sell_at_min_buy:minSell.latency_ms??null},
    mint_profile:mintProfile,
+   mint_rpc_http_status:mintObs?.rpc_http_status??null,
+   mint_rent_status:mintObs?.rent_status??"NOT_VERIFIED",
    hypothetical_buy_tokens:mintProfile.decimals_verified?
     displayRawToken(roundtrip.buy_tokens_raw,mintProfile.decimals):null,
    hypothetical_min_buy_tokens:mintProfile.decimals_verified?

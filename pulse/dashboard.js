@@ -1031,10 +1031,12 @@ function renderJupiterV2CostStudy(r){
  }
  const profile=mint?.decimals_verified?
   (String(mint.decimals)+" decimais verificados · "+String(mint.token_program)):
-  "decimais não verificados";
- const minCondition=c.min_buy_sell_status==="THIRD_INDICATIVE_EXIT_VALIDATED"||
-   c.min_buy_sell_status==="SAME_AMOUNT_AS_EXPECTED"?
-  "KNOWN (cotação indicativa da venda mínima)":"MISSING/BLOCKED";
+  "decimais não verificados ("+String(mint?.status||"MINT_STATUS_UNAVAILABLE")+")";
+ const minCondition=c.min_buy_sell_status==="THIRD_INDICATIVE_EXIT_VALIDATED"?
+  "KNOWN (cotação indicativa independente da venda mínima)":
+  c.min_buy_sell_status==="V2_MINIMUM_BUY_THRESHOLD_UNINFORMATIVE"?
+   "UNINFORMATIVE: Jupiter não forneceu limite menor de compra":
+   "MISSING/BLOCKED";
  const amount=c.min_buy_sell_sol?c.min_buy_sell_sol+" SOL":"—";
  const scenarios=(c.scenarios||[]).map(s=>
   s.name+": "+s.quote_out_minus_stake_after_hypothesis_sol+" SOL (hipótese)").join(" | ");

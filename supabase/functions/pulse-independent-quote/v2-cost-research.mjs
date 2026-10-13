@@ -93,8 +93,10 @@ export function buildV2CostResearch(quote,{mintProfile=null,rentLamports=null}={
 export function auditV2ExecutionReadiness(quote,mintProfile,ageMs){
  const blockers=[];
  if(quote?.status!=="V2_TWO_INDICATIVE_QUOTES")blockers.push("V2_PAIR_INVALID");
- if(quote?.min_buy_sell_status!=="THIRD_INDICATIVE_EXIT_VALIDATED"&&
-    quote?.min_buy_sell_status!=="SAME_AMOUNT_AS_EXPECTED")blockers.push("MINIMUM_BUY_EXIT_NOT_QUOTED");
+ if(quote?.min_buy_sell_status!=="THIRD_INDICATIVE_EXIT_VALIDATED")
+  blockers.push("MINIMUM_BUY_EXIT_NOT_QUOTED");
+ if(quote?.min_buy_sell_status==="V2_MINIMUM_BUY_THRESHOLD_UNINFORMATIVE")
+  blockers.push("BUY_SLIPPAGE_THRESHOLD_UNINFORMATIVE");
  if(mintProfile?.decimals_verified!==true)blockers.push("TOKEN_DECIMALS_UNKNOWN");
  if(mintProfile?.token_program==="TOKEN_2022"&&
     mintProfile?.transfer_fee_verified!==true)blockers.push("TOKEN_2022_TRANSFER_FEE_UNKNOWN");
@@ -103,8 +105,7 @@ export function auditV2ExecutionReadiness(quote,mintProfile,ageMs){
    "NETWORK_PRIORITY_TIP_AND_ACCOUNT_COSTS_UNKNOWN","FILL_NOT_VERIFIED");
  return {status:"NOT_EXECUTABLE_IN_QUOTE_ONLY_MODE",
   study_coverage:quote?.status==="V2_TWO_INDICATIVE_QUOTES"&&
-    (quote?.min_buy_sell_status==="THIRD_INDICATIVE_EXIT_VALIDATED"||
-     quote?.min_buy_sell_status==="SAME_AMOUNT_AS_EXPECTED")&&
+    quote?.min_buy_sell_status==="THIRD_INDICATIVE_EXIT_VALIDATED"&&
     mintProfile?.decimals_verified===true&&Number.isFinite(ageMs)&&ageMs<=5000?
      "THREE_QUOTES_AND_MINT_VERIFIED":"PARTIAL",
   quote_age_on_response_ms:Number.isFinite(ageMs)?ageMs:null,

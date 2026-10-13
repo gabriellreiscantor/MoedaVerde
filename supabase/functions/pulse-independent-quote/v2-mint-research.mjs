@@ -1,6 +1,6 @@
 // Read-only mint provenance. This never approves transfers or swaps.
 export const SPL_TOKEN_PROGRAM="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-export const TOKEN_2022_PROGRAM="TokenzQdBNbLqP5VEhdkAS6EPJQK3JLqTJ1Lv9wf5d7";
+export const TOKEN_2022_PROGRAM="TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 export function parseMintAccount(account){
  const fail=reason=>({status:reason,decimals_verified:false,transfer_fee_verified:false});
  if(!account||typeof account!=="object")return fail("MINT_ACCOUNT_UNAVAILABLE");
