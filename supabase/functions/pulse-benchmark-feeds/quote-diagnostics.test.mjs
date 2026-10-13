@@ -32,3 +32,41 @@ test("reject invalid input and never disclose source raw events in diagnostics",
  assert.equal(r.CURVE_MODEL_REJECTED,1);
  assert.equal(JSON.stringify(r).includes("RANDOM_UNTRUSTED"),false);
 });
+
+test("pool route evidence cannot be mistaken for SOL bonding curve",()=>{
+ const curve={vSolInBondingCurve:30e9,vTokensInBondingCurve:1e12};
+ for(const bad of [
+  {pool:"pumpswap"}, {canonicalPool:"PoolAddress"},
+  {poolEffectiveQuoteReserves:30e9},{virtualQuoteReserves:-200},
+  {source:"raydium"}, {venue:"meteora"},{poolBaseReserves:1000}
+ ]){
+  assert.equal(classifyPumpdevQuote(event({...curve,...bad})),"UNSUPPORTED_POOL_MODEL");
+ }
+ // Current token metadata is not event-time venue: don't reject a historical
+ // curve trade solely because coin later graduated.
+ assert.equal(classifyPumpdevQuote(event({...curve,pump_swap_pool:"latest-token-metadata"})),"VALID_RESERVES");
+});
+test("synthetic migration/V3 and completed curve are never quoted as plain curve",()=>{
+ const curve={vSolInBondingCurve:30e9,vTokensInBondingCurve:1e12};
+ for(const bad of [{ix_name:"buy_v3"},{ixName:"buy_exact_quote_in_v3"},
+  {instruction:"multi_hop_swap"},{eventType:"PostCompleteBuyEvent"},
+  {postCompleteBaseOut:1}]){
+  assert.equal(classifyPumpdevQuote(event({...curve,...bad})),"SYNTHETIC_MIGRATION_UNVERIFIED");
+ }
+ for(const bad of [{complete:true},{curveComplete:true},{realTokenReserves:0}]){
+  assert.equal(classifyPumpdevQuote(event({...curve,...bad})),"POST_COMPLETE_ROUTE_UNVERIFIED");
+ }
+});
+test("explicit non-six-decimal base token is excluded from old curve formula",()=>{
+ const curve={vSolInBondingCurve:30e9,vTokensInBondingCurve:1e12};
+ assert.equal(classifyPumpdevQuote(event({...curve,tokenDecimals:9})),"UNSUPPORTED_TOKEN_DECIMALS");
+ assert.equal(classifyPumpdevQuote(event({...curve,baseTokenDecimals:"invalid"})),"UNSUPPORTED_TOKEN_DECIMALS");
+ assert.equal(classifyPumpdevQuote(event({...curve,baseTokenDecimals:6})),"VALID_RESERVES");
+});
+test("new quote failure reasons remain countable without making synthetic trades",()=>{
+ const pass=[{signature:"a"},{signature:"b"}];
+ const reasons=new Map([["a","SYNTHETIC_MIGRATION_UNVERIFIED"],["b","UNSUPPORTED_TOKEN_DECIMALS"]]);
+ const counted=missingQuoteReasonCounts(pass,new Set(),reasons,new Set(["a","b"]));
+ assert.equal(counted.SYNTHETIC_MIGRATION_UNVERIFIED,1);
+ assert.equal(counted.UNSUPPORTED_TOKEN_DECIMALS,1);
+});

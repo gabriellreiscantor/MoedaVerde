@@ -5,7 +5,9 @@ export const KNOWN_QUOTE_FAILURE_REASONS=Object.freeze([
   "UNSUPPORTED_QUOTE_MINT","UNSUPPORTED_QUOTE_DECIMALS","UNSUPPORTED_POOL_MODEL",
   "MISSING_VSOL","MISSING_VTOKENS","NONFINITE_VSOL","NONFINITE_VTOKENS",
   "NONPOSITIVE_VSOL","NONPOSITIVE_VTOKENS","INCONSISTENT_WSOL_RESERVES",
-  "PUMPDEV_NOT_OBSERVED","CURVE_MODEL_REJECTED"
+  "PUMPDEV_NOT_OBSERVED","CURVE_MODEL_REJECTED",
+  "UNSUPPORTED_TOKEN_DECIMALS","POST_COMPLETE_ROUTE_UNVERIFIED",
+  "SYNTHETIC_MIGRATION_UNVERIFIED"
 ]);
 function field(raw,key,suffix){
  const value=raw?.[key];
@@ -19,11 +21,35 @@ export function getQuoteReserveEvidence(event){
  if(event?.provider!=="pumpdev")return {status:"PUMPDEV_NOT_OBSERVED"};
  const raw=event?.raw;
  if(!raw||typeof raw!=="object"||Array.isArray(raw))return {status:"MISSING_VSOL"};
- // Pool-based liquidity (e.g. PumpSwap) needs its own validated constant-product
- // model, decimals, and route costs. Never interpret pool reserves as curve reserves.
- if(String(raw.source||"").toLowerCase().includes("pumpswap")||
-    raw.poolBaseReserves!==undefined || raw.poolQuoteReserves!==undefined)
-   return {status:"UNSUPPORTED_POOL_MODEL"};
+ // The Pump.fun client may expose a pool/venue field without reserving
+ // poolBaseReserves on every event. Never use SOL-curve pricing for such events.
+ // Use event-time route fields; current coin metadata alone is not trade venue.
+ const eventRoute=[raw.source,raw.venue,raw.market,raw.pool,event?.pool]
+  .filter(v=>v!==undefined&&v!==null&&v!=="").map(v=>String(v).toLowerCase());
+ const hasPoolEvidence=eventRoute.some(v=>/pumpswap|raydium|meteora|\\bamm\\b|swap_pool/.test(v))||
+   raw.canonicalPool!=null||raw.poolBaseReserves!==undefined||
+   raw.poolQuoteReserves!==undefined||raw.poolEffectiveQuoteReserves!==undefined||
+   raw.virtualQuoteReserves!==undefined;
+ if(hasPoolEvidence)return {status:"UNSUPPORTED_POOL_MODEL"};
+ // Completing V3 buys can contain a curve leg AND a synthetic pool leg.
+ // A single constant-product curve quote may be false for the combined buy.
+ const instruction=String(raw.ix_name??raw.ixName??raw.instruction??"").toLowerCase();
+ const eventType=String(raw.eventType??raw.event_type??"").toLowerCase();
+ if(["buy_v3","buy_exact_quote_in_v3","multi_hop_swap"].includes(instruction)||
+    /postcompletebuy|completeevent/.test(eventType)||
+    raw.post_complete_base_out!=null||raw.postCompleteBaseOut!=null)
+   return {status:"SYNTHETIC_MIGRATION_UNVERIFIED"};
+ if(raw.complete===true||raw.curveComplete===true||
+    raw.isBondingCurveComplete===true||raw.realTokenReserves===0||
+    raw.realTokenReserves==="0")
+   return {status:"POST_COMPLETE_ROUTE_UNVERIFIED"};
+ // This model explicitly assumes a 6-decimal coin. Explicit conflicting
+ // evidence is a refusal, never silently normalized to 6 decimals.
+ for(const decimals of [raw.tokenDecimals,raw.baseTokenDecimals]){
+  if(decimals!==undefined&&decimals!==null&&
+     (!Number.isInteger(Number(decimals))||Number(decimals)!==6))
+   return {status:"UNSUPPORTED_TOKEN_DECIMALS"};
+ }
  const quoteMint=raw.quoteMint==null?"":String(raw.quoteMint);
  if(quoteMint && quoteMint!==WSOL)return {status:"UNSUPPORTED_QUOTE_MINT"};
  if(raw.quoteTokenDecimals!==undefined&&raw.quoteTokenDecimals!==null&&
