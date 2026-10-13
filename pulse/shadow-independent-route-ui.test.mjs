@@ -9,5 +9,5 @@ test("independent read-only pair is available in Results and never sends orders"
  assert.match(html,/id="independentRouteBtn"/);
  assert.match(html,/id="independentRouteStake"/);
  assert.match(html,/ETAPA 1\/5/);
- assert.doesNotMatch(js,/JUPITER_API_KEY|sendTransaction\s*\(/);
+ assert.doesNotMatch(js,/Deno\.env\.get\s*\(|["\']x-api-key["\']|sendTransaction\s*\(/);
 });
