@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle
 import {buildRecurrenceRadar,RADAR_SCAN_LIMIT,RADAR_CANDIDATE_ROWS_LIMIT} from "./recurrence-radar.mjs";
 import {buildWalletResearchRanking,WALLET_RANKING_ROLLUP_LIMIT,WALLET_RANKING_TAPE_LIMIT,WALLET_RANKING_SHADOW_LIMIT} from "./wallet-ranking.mjs";
 import {buildShadowEdgeBudget,SHADOW_EDGE_BUDGET_LIMIT} from "./shadow-edge-budget.mjs";
+import {buildPumpSwapQuoteLab,PUMPSWAP_QUOTE_SAMPLE_LIMIT} from "./pumpswap-quote-lab.mjs";
 import { CONFIG } from "../web/config.js";
 import {operationalHomeModel,pulseViewFromHash,pulseNavGroup,pulseObservedActivity} from "./home-dashboard.mjs";
 import { summarizeShadowCampaign, shouldContinueShadowCampaign, SHADOW_CAMPAIGN_MAX_WINDOWS } from "./shadow-campaign-policy.mjs";
@@ -10,7 +11,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 let walletRankingLastFetch=0,walletRankingBusy=false;
 const WALLET_RANKING_REFRESH_MS=60000;
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
@@ -24,7 +25,7 @@ function fmtTiny(v){var n=Number(v);return Number.isFinite(n)?n.toExponential(4)
 function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
 function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
-function showAuth(){ state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
+function showAuth(){ state.pumpSwapQuoteLab=null; state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
 // Page routing is UI-only. All pre-existing research sections keep their IDs
@@ -309,7 +310,7 @@ async function boot(){
   var r=await sb.auth.getSession();
   if(r.error||!r.data||!r.data.session){showAuth();return;}
   state.session=r.data.session;showApp();ensurePolling();
-  await refresh();await loadShadowReport();
+  await refresh();await loadShadowReport();await loadPumpSwapQuoteLab();
 }
 function bind(){
   el("loginForm").addEventListener("submit",async function(e){
@@ -333,6 +334,7 @@ function bind(){
   el("sampleOpenScanner").onclick=function(){navigatePulse("scanner");};
   el("exitWindowBtn").onclick=runExitWindow;
   el("shadowLatencyBtn").onclick=loadShadowReport;
+  el("pumpSwapQuoteBtn").onclick=loadPumpSwapQuoteLab;
   el("campaignStartBtn").onclick=startShadowCampaign;
   el("campaignViewEvidenceBtn").onclick=function(){
     var target=el("phaseTwoEvidenceCard");
@@ -819,6 +821,63 @@ function renderTargetedSeries(){
   button.textContent="TOP 2 DO SCANNER 1 · 3 JANELAS";
   message.textContent=info.status||"Lote supervisionado: 3 janelas de 30s, com pausas de 30s. Mantenha a aba visível. Não executa em segundo plano.";
  }
+}
+
+function renderPumpSwapQuoteLab(){
+ const summary=el("pumpSwapQuoteSummary"),rows=el("pumpSwapQuoteRows"),
+  note=el("pumpSwapQuoteNote"),button=el("pumpSwapQuoteBtn");
+ if(!summary||!rows||!note||!button)return;
+ button.disabled=!!state.pumpSwapQuoteBusy;
+ button.textContent=state.pumpSwapQuoteBusy?"CONSULTANDO…":"ATUALIZAR RESERVAS OBSERVADAS";
+ const x=state.pumpSwapQuoteLab;
+ if(!x||x.status!=="RESEARCH_ONLY"){
+  summary.textContent=state.pumpSwapQuoteBusy?"Consultando eventos autenticados…":
+   x?.status==="DATA_UNAVAILABLE"?"Fonte incompleta ou indisponível. Sem cotação.":"Ainda não consultado.";
+  rows.innerHTML="<tr><td colspan='6' class='empty'>Sem cotação PumpSwap verificada.</td></tr>";
+  note.textContent="Somente observação: nenhum preço para execução de compra ou venda.";
+  return;
+ }
+ summary.textContent=x.total+" eventos na consulta limitada · "+x.distinct_pools+" pools distintos · "+
+  x.supported+" pool(s) com reservas consistentes · "+x.rejected+" recusados. Não é cobertura de todo o mercado.";
+ rows.innerHTML=x.samples.map(function(p){
+  if(p.status!=="OBSERVED_POOL_MODEL_ONLY")
+   return "<tr><td class='mono'>"+esc(short(p.pool||"—",5))+"</td><td colspan='4'>Dados recusados: "+esc(p.reason)+"</td><td>—</td></tr>";
+  const sample=stake=>{
+   const s=p.scenarios.find(z=>z.stake_sol===stake);
+   if(s?.status!=="OBSERVED_POOL_MATH_STRESS_ONLY")return "SEM LIQUIDEZ / DADO";
+   const tokens=Number(s.tokens_ui);
+   return Number.isFinite(tokens)?tokens.toLocaleString("pt-BR",{maximumFractionDigits:2})+" tokens · "+
+    s.entry_cost_vs_spot_pct.toFixed(2)+"% custo/impacto*":"SEM COTAÇÃO";
+  };
+  return "<tr><td class='mono' title='"+esc(p.pool)+"'>"+esc(short(p.pool,5))+"</td><td>"+
+   fmtTime(p.received_ts)+"</td><td>"+esc(p.effective_quote_reserves_sol)+" SOL</td><td>"+
+   esc(sample(0.01))+"</td><td>"+esc(sample(0.05))+"</td><td>"+esc(sample(0.1))+"</td></tr>";
+ }).join("");
+ note.textContent="* Stress de taxa de compra 1,25% (HIPÓTESE), impacto na reserva observada após outro trade; "+
+  "sem taxa efetiva do pool verificada, sem preço atualizado independente, sem cotação de venda, sem fill, "+
+  "sem custo total ou lucro comprovado. Reserves virtuais negativas foram consideradas. "+
+  "Razões de recusa: "+Object.entries(x.reasons).map(([k,v])=>k+"="+v).join(", ")+".";
+}
+async function loadPumpSwapQuoteLab(){
+ if(!state.session?.user?.id||state.pumpSwapQuoteBusy)return;
+ const owner=state.session.user.id;
+ state.pumpSwapQuoteBusy=true;renderPumpSwapQuoteLab();
+ try{
+  const result=await sb.from("pulse_events")
+   .select("mint,pool,received_ts,raw_metadata")
+   .eq("provider","pumpdev")
+   .filter("raw_metadata->>source","eq","pumpswap")
+   .order("received_ts",{ascending:false})
+   .limit(PUMPSWAP_QUOTE_SAMPLE_LIMIT);
+  if(state.session?.user?.id!==owner)return;
+  if(result.error||!Array.isArray(result.data))throw new Error("PUMPSWAP_SOURCE_QUERY_FAILED");
+  state.pumpSwapQuoteLab=buildPumpSwapQuoteLab(result.data);
+ }catch(e){
+  if(state.session?.user?.id===owner){
+   state.pumpSwapQuoteLab={status:"DATA_UNAVAILABLE"};
+   console.error("Pulse PumpSwap quote research",e);
+  }
+ }finally{state.pumpSwapQuoteBusy=false;renderPumpSwapQuoteLab();}
 }
 
 function renderShadowEdgeBudget(){

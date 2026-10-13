@@ -428,6 +428,16 @@
     </section>
 
     <section id="shadow" class="section" hidden>
+      <article class="card shadow-analysis" id="pumpSwapQuoteCard" aria-label="Pesquisa de cotação PumpSwap por reservas observadas">
+       <div class="card-head"><div><span class="kicker">PUMPSWAP · COTAÇÃO OBSERVACIONAL</span><h2>Preço por tamanho e liquidez efetiva</h2></div>
+       <button id="pumpSwapQuoteBtn" class="scanner-btn" type="button">ATUALIZAR RESERVAS OBSERVADAS</button></div>
+       <p id="pumpSwapQuoteSummary" class="shadow-analysis-note">Pesquisando histórico autenticado de pools PumpSwap…</p>
+       <div class="table-wrap"><table><thead><tr>
+         <th>Pool</th><th>Último evento recebido</th><th>Liquidez efetiva WSOL</th>
+         <th>Compra 0,01 SOL*</th><th>Compra 0,05 SOL*</th><th>Compra 0,1 SOL*</th>
+       </tr></thead><tbody id="pumpSwapQuoteRows"><tr><td colspan="6" class="empty">Ainda sem consulta.</td></tr></tbody></table></div>
+       <p id="pumpSwapQuoteNote" class="shadow-analysis-note">* Estimativas na reserva observada após negociação externa, com taxa assumida para stress. Nunca cotação executável, P/L ou indicação de compra.</p>
+      </article>
       <article class="card shadow-analysis" id="shadowEdgeBudgetCard" aria-label="Limite de custos e lucro modelado SHADOW">
         <div class="card-head"><div><span class="kicker">PESQUISA ECONÔMICA · SHADOW</span><h2>Até quanto custo extra a estratégia suporta?</h2></div><span class="scanner-note">SEM LUCRO REAL COMPROVADO</span></div>
         <p id="shadowEdgeBudgetSummary" class="shadow-analysis-note">Consultando trades SHADOW autenticados…</p>
