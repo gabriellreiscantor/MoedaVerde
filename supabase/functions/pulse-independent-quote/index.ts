@@ -451,7 +451,7 @@ Deno.serve(async(req:Request)=>{
    }catch{return null;}
   };
   // Solana simulation is read-only: no signature verification, no broadcast.
-  // Never send the assembled tx to Jupiter /execute or Solana sendTransaction.
+  // No execution endpoint is contacted and no transaction is broadcast.
   const [feeRpc,simulationRpc]=await Promise.all([
    rpcCall("getFeeForMessage",[serialized,{commitment:"confirmed"}]),
    rpcCall("simulateTransaction",[order.transaction,
