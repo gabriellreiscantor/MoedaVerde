@@ -7,6 +7,19 @@ import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readine
 const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const reply=(data:unknown,code=200)=>new Response(JSON.stringify(data),{status:code,headers:{...cors,"Content-Type":"application/json"}});
+// Anonymous, safe operational telemetry only. Never log API keys, JWTs,
+// private account metadata, signed transactions, quote payloads or token IDs.
+// This enables verifying Jupiter HTTP/authentication/route health in server logs.
+function logControlProbe(status:string,httpStatus:number|null=null){
+ const states=["KEY_NOT_CONFIGURED","UPSTREAM_HTTP_FAILURE","UPSTREAM_NETWORK_FAILURE",
+   "UPSTREAM_ROUTE_UNAVAILABLE","CONTROL_ROUTE_VERIFIED","CONTROL_ROUTE_INVALID"];
+ const safeStatus=states.includes(status)?status:"UNKNOWN_PROBE_STATUS";
+ console.info("PULSE_JUPITER_CONTROL_PROBE",JSON.stringify({
+   status:safeStatus,
+   http_status:Number.isSafeInteger(httpStatus)&&httpStatus>=100&&httpStatus<=599?httpStatus:null,
+   provider:"JUPITER_METIS_V1_LEGACY",read_only:true,trade_executed:false
+ }));
+}
 async function quote(key:string,inputMint:string,outputMint:string,amount:string){
  const u=new URL("https://api.jup.ag/swap/v1/quote");
  u.search=new URLSearchParams({inputMint,outputMint,amount,slippageBps:String(SLIPPAGE_BPS),instructionVersion:"V2"}).toString();
@@ -54,17 +67,21 @@ Deno.serve(async(req:Request)=>{
   provider_probe_status:key?"NOT_TESTED":"KEY_NOT_CONFIGURED",
   note:"Secret presence only; provider authentication was NOT tested. Stale feed cannot become a fresh trade signal."});
  if(providerProbe){
-  if(!key)return reply({ok:true,action:"probe_provider",
-   ...readiness,provider_probe_status:"KEY_NOT_CONFIGURED",
-   provider_api:"JUPITER_METIS_V1_LEGACY",approvedForTrading:false});
+  if(!key){
+   logControlProbe("KEY_NOT_CONFIGURED");
+   return reply({ok:true,action:"probe_provider",
+    ...readiness,provider_probe_status:"KEY_NOT_CONFIGURED",
+    provider_api:"JUPITER_METIS_V1_LEGACY",approvedForTrading:false});
+  }
   // A single harmless read-only SOL/USDC control quote confirms whether
   // the key and legacy route API work, independent of old Pulse tokens.
   const probe=await quote(key,WSOL,USDC,"10000000");
   const route=probe.ok?verifyRoute(probe.value,WSOL,USDC,"10000000"):null;
+  const probeStatus=probe.ok?
+    (route?"CONTROL_ROUTE_VERIFIED":"CONTROL_ROUTE_INVALID"):probe.status;
+  logControlProbe(probeStatus,probe.http_status??null);
   return reply({ok:true,action:"probe_provider",...readiness,
-   provider_probe_status:probe.ok?
-    (route?"CONTROL_ROUTE_VERIFIED":"CONTROL_ROUTE_INVALID"):
-    probe.status,provider_http_status:probe.http_status??null,
+   provider_probe_status:probeStatus,provider_http_status:probe.http_status??null,
    provider_api:"JUPITER_METIS_V1_LEGACY",
    provider_quote_received_at:route?probe.at:null,
    provider_quote_context_slot:route?route.slot:null,

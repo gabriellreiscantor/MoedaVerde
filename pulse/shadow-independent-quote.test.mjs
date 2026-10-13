@@ -109,3 +109,15 @@ test("probe is read-only, authenticated and disconnected from a trading instruct
  assert.match(ui,/TESTAR CONEXÃO|probe_provider/);
  assert.doesNotMatch(edge,/sendRawTransaction|signTransaction|sendTransaction/);
 });
+
+test("provider health logs sanitized outcomes without secrets or route payload",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const fn=edge.slice(edge.indexOf("function logControlProbe("),edge.indexOf("async function quote("));
+ assert.match(fn,/PULSE_JUPITER_CONTROL_PROBE/);
+ assert.match(fn,/safeStatus/);
+ assert.match(edge,/logControlProbe\("KEY_NOT_CONFIGURED"\)/);
+ assert.match(edge,/logControlProbe\(probeStatus,probe\.http_status\?\?null\)/);
+ assert.doesNotMatch(fn,/console\.info\([^\n]*\bkey\b/);
+ assert.doesNotMatch(fn,/Authorization|raw_quote|req\.headers|Deno\.env/);
+ assert.match(edge,/approvedForTrading:false/);
+});
