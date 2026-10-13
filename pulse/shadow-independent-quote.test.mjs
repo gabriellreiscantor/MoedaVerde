@@ -230,3 +230,18 @@ test("RPC venue verifies source wallet event and never trades",()=>{
  assert.match(html,/observedVenueBtn/);
  assert.doesNotMatch(edge,/signTransaction\(|sendTransaction\(|sendRawTransaction\(/);
 });
+
+test("missing observed pool resolves mint-bound curve and discovers PumpSwap with strict filters",()=>{
+ const e=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ assert.match(e,/select:"pool"/);
+ assert.match(e,/curvePda=PublicKey.findProgramAddressSync/);
+ assert.match(e,/new Set\(\[\.\.\.saved,curvePda\.toBase58\(\)\]\)/);
+ assert.match(e,/discoverPumpSwapPools\(mint\)/);
+ assert.match(e,/getProgramAccounts/);
+ assert.match(e,/memcmp:\{offset:43,bytes:mint\}/);
+ assert.match(e,/memcmp:\{offset:75,bytes:SOL\}/);
+ assert.match(e,/new PublicKey\(state.baseMint\)\)\.equals\(mintPk\)/);
+ assert.match(e,/MULTIPLE_VERIFIED_POOLS_AMBIGUOUS/);
+ assert.match(e,/source_pool_missing: saved.length===0/);
+ assert.doesNotMatch(e,/OBSERVED_EVENT_POOL_UNKNOWN/);
+});

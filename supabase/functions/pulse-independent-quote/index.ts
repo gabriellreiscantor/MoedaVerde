@@ -45,6 +45,34 @@ async function readAccounts(keys:string[]){
   return {ok:true,slot:j.result.context.slot,accounts};
  }catch{return {ok:false,status:"RPC_NETWORK_FAILURE"};}
 }
+// Filter by the PumpSwap Pool struct's documented base_mint (offset 43)
+ // and quote_mint (offset 75). No global unbounded program scan.
+async function discoverPumpSwapPools(mint:string){
+ const rpc=Deno.env.get("SOLANA_RPC_URL")?.trim()||"https://api.mainnet-beta.solana.com";
+ if(!rpc.startsWith("https://"))return {ok:false,status:"RPC_URL_INVALID"};
+ try{
+  const response=await fetch(rpc,{method:"POST",headers:{"Content-Type":"application/json"},
+   signal:AbortSignal.timeout(9000),
+   body:JSON.stringify({jsonrpc:"2.0",id:1,method:"getProgramAccounts",
+    params:[SWAP,{commitment:"confirmed",withContext:true,encoding:"base64",
+     dataSlice:{offset:0,length:0},
+     filters:[{memcmp:{offset:43,bytes:mint}},
+              {memcmp:{offset:75,bytes:SOL}}]}]})});
+  if(!response.ok)return {ok:false,status:"PUMPSWAP_DISCOVERY_RPC_HTTP_FAILURE",
+   http_status:response.status};
+  const result=await response.json();
+  const rows=result?.result?.value;
+  if(result?.error||!Number.isSafeInteger(result?.result?.context?.slot)||
+    !Array.isArray(rows))return {ok:false,status:"PUMPSWAP_DISCOVERY_RPC_UNSUPPORTED"};
+  if(rows.length>8)return {ok:false,status:"PUMPSWAP_TOO_MANY_POOLS_TO_COMPARE"};
+  const addresses=rows.map((x:any)=>x?.pubkey);
+  if(addresses.some((x:any)=>typeof x!=="string"||
+    !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x))||
+    new Set(addresses).size!==addresses.length)
+   return {ok:false,status:"PUMPSWAP_DISCOVERY_UNTRUSTED_ACCOUNT_LIST"};
+  return {ok:true,addresses,slot:result.result.context.slot};
+ }catch{return {ok:false,status:"PUMPSWAP_DISCOVERY_RPC_NETWORK_FAILURE"};}
+}
 async function quote(key:string,inputMint:string,outputMint:string,amount:string){
  const u=new URL("https://api.jup.ag/swap/v1/quote");
  u.search=new URLSearchParams({inputMint,outputMint,amount,slippageBps:String(SLIPPAGE_BPS),instructionVersion:"V2"}).toString();
@@ -145,56 +173,97 @@ Deno.serve(async(req:Request)=>{
   // A wallet BUY is RLS-scoped and registry-enabled before any account read.
   // Pool address is fetched from the historical event, not supplied by client.
   const eq=new URLSearchParams({select:"pool",user_id:"eq."+user.id,
-   wallet:"eq."+wallet,mint:"eq."+mint,side:"eq.BUY",provider:"eq.pumpdev",
-   order:"received_ts.desc",limit:"1"});
+   wallet:"eq."+wallet,mint:"eq.BUY",side:"eq.BUY",provider:"eq.pumpdev",
+   order:"received_ts.desc",limit:"16"});
+  // Bind the actual mint; no browser-supplied pool is accepted.
+  eq.set("mint","eq."+mint);
   const er=await fetch(root+"/rest/v1/pulse_events?"+eq,{headers}).catch(()=>null);
-  const historical=er?.ok?await er.json().catch(()=>null):null;
-  const poolAddress=Array.isArray(historical)?historical[0]?.pool:null;
-  if(typeof poolAddress!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(poolAddress))
-   return reply({ok:true,status:"OBSERVED_EVENT_POOL_UNKNOWN",approvedForTrading:false});
-  let mintPk:PublicKey,poolPk:PublicKey;
-  try{mintPk=new PublicKey(mint);poolPk=new PublicKey(poolAddress);}
-  catch{return reply({ok:true,status:"OBSERVED_EVENT_POOL_INVALID",approvedForTrading:false});}
-  const first=await readAccounts([poolAddress]);
-  let answer:any={status:first.ok?"POOL_ACCOUNT_MISSING":first.status,
-    http_status:first.http_status??null,approvedForTrading:false};
-  if(first.ok&&first.accounts[0]){
-   const a=first.accounts[0],venue=classify(a.owner,a.bytes);
-   const lamports=BigInt(Math.round(stakeSol*1e9));
-   if(venue==="CURVE_SOL"){
-    const [pda]=PublicKey.findProgramAddressSync(
-     [new TextEncoder().encode("bonding-curve"),mintPk.toBytes()],new PublicKey(PUMP));
-    answer=pda.equals(poolPk)?gross({venue,stake:lamports,curveState:curve(a.bytes)}):
-     {status:"CURVE_MINT_PDA_MISMATCH",approvedForTrading:false};
-   }else if(venue==="PUMPSWAP_SOL"){
-    const s=pool(a.bytes);
-    if(s.status!=="VALID_POOL_STATE")answer=s;
-    else{
-     const bits=new Uint8Array([s.index&255,s.index>>8]);
+  if(!er?.ok)return reply({ok:true,status:"OBSERVED_SOURCE_UNAVAILABLE",
+   approvedForTrading:false});
+  const historical=await er.json().catch(()=>null);
+  if(!Array.isArray(historical))return reply({ok:true,status:"OBSERVED_SOURCE_INVALID",
+   approvedForTrading:false});
+  let mintPk:PublicKey;
+  try{mintPk=new PublicKey(mint);}
+  catch{return reply({ok:true,status:"MINT_NOT_PUBKEY",approvedForTrading:false});}
+  const [curvePda]=PublicKey.findProgramAddressSync(
+   [new TextEncoder().encode("bonding-curve"),mintPk.toBytes()],new PublicKey(PUMP));
+  // 1. Use the authenticated event's saved pool address where present.
+  // 2. Derive the mint-bound Pump.fun PDA if the event has no pool.
+  // 3. Search only PumpSwap pools matching base_mint=token and quote_mint=WSOL.
+  // Each candidate must pass program ownership, account layout and PDA checks.
+  const saved=historical.map((r:any)=>r?.pool).filter((v:any)=>
+   typeof v==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v));
+  const known=[...new Set([...saved,curvePda.toBase58()])];
+  const tried=new Set<string>();
+  let answer:any={status:"NO_VERIFIED_PUMP_VENUE",approvedForTrading:false};
+  let sourceKind="NONE";
+  let curveComplete=false;
+  const stake=BigInt(Math.round(stakeSol*1e9));
+  // Use one confirmed-slot account read for each small batch of source-backed
+  // addresses. Discovery candidates are bounded at eight.
+  async function checkCandidates(candidates:string[],source:string){
+   const toCheck=candidates.filter(a=>!tried.has(a)).slice(0,16);
+   if(!toCheck.length)return null;
+   toCheck.forEach(a=>tried.add(a));
+   const fetched=await readAccounts(toCheck);
+   if(!fetched.ok)return {status:fetched.status,
+    http_status:fetched.http_status??null};
+   const verified:any[]=[];
+   for(let i=0;i<toCheck.length;i++){
+    const raw=fetched.accounts[i];
+    if(!raw)continue;
+    let key:PublicKey;
+    try{key=new PublicKey(toCheck[i]);}catch{continue;}
+    const venue=classify(raw.owner,raw.bytes);
+    if(venue==="CURVE_SOL"&&key.equals(curvePda)){
+     const decoded=curve(raw.bytes);
+     if(decoded.status==="CURVE_COMPLETE_NO_DIRECT_ROUTE")curveComplete=true;
+     const v=gross({venue,stake,curveState:decoded});
+     if(v.status==="ONCHAIN_GROSS_MODEL_ONLY")
+      verified.push({...v,source_kind:source==="OBSERVED"?"OBSERVED_CURVE":"DERIVED_PUMP_CURVE"});
+    }else if(venue==="PUMPSWAP_SOL"){
+     const state=pool(raw.bytes);
+     if(state.status!=="VALID_POOL_STATE")continue;
+     const idx=new Uint8Array([state.index&255,state.index>>8]);
      const [pda]=PublicKey.findProgramAddressSync(
-      [new TextEncoder().encode("pool"),bits,s.creator,s.baseMint,s.quoteMint],
+      [new TextEncoder().encode("pool"),idx,state.creator,state.baseMint,state.quoteMint],
       new PublicKey(SWAP));
-     if(!pda.equals(poolPk))answer={status:"PUMPSWAP_POOL_PDA_MISMATCH"};
-     else if(!(new PublicKey(s.baseMint)).equals(mintPk)||
-       !(new PublicKey(s.quoteMint)).equals(new PublicKey(SOL)))
-      answer={status:"PUMPSWAP_NON_SOL_OR_MINT_MISMATCH"};
-     else{
-      const v=await readAccounts([
-       new PublicKey(s.baseVault).toBase58(),new PublicKey(s.quoteVault).toBase58()]);
-      if(!v.ok)answer={status:v.status,http_status:v.http_status??null};
-      else if(Math.abs(v.slot-first.slot)>20)
-       answer={status:"RPC_SLOTS_NOT_COMPARABLE"};
-      else if(v.accounts.some((x:any)=>!x||!TOKEN_PROGRAMS.includes(x.owner)))
-       answer={status:"TOKEN_VAULT_ACCOUNT_INVALID"};
-      else answer=gross({venue,stake:lamports,poolState:s,
-       baseVault:vault(v.accounts[0].bytes,s.baseMint,poolPk.toBytes()),
-       quoteVault:vault(v.accounts[1].bytes,s.quoteMint,poolPk.toBytes())});
-      answer.vault_slot=v.slot??null;
-     }
+     if(!key.equals(pda)||!(new PublicKey(state.baseMint)).equals(mintPk)||
+       !(new PublicKey(state.quoteMint)).equals(new PublicKey(SOL)))continue;
+     const vaults=await readAccounts([
+      new PublicKey(state.baseVault).toBase58(),
+      new PublicKey(state.quoteVault).toBase58()]);
+     if(!vaults.ok||Math.abs(vaults.slot-fetched.slot)>20)continue;
+     if(vaults.accounts.some((x:any)=>!x||!TOKEN_PROGRAMS.includes(x.owner)))continue;
+     const b=vault(vaults.accounts[0].bytes,state.baseMint,key.toBytes());
+     const q=vault(vaults.accounts[1].bytes,state.quoteMint,key.toBytes());
+     const v=gross({venue,stake,poolState:state,baseVault:b,quoteVault:q});
+     if(v.status==="ONCHAIN_GROSS_MODEL_ONLY")
+      verified.push({...v,source_kind:source==="OBSERVED"?"OBSERVED_PUMPSWAP":"DISCOVERED_PUMPSWAP",
+       vault_slot:vaults.slot});
     }
-   }else answer={status:"VENUE_NOT_PUMP_PROGRAM"};
-   answer.pool_slot=first.slot;
+   }
+   if(verified.length>1)return {status:"MULTIPLE_VERIFIED_POOLS_AMBIGUOUS",
+    pool_slot:fetched.slot,approvedForTrading:false};
+   if(verified.length===1)return {...verified[0],pool_slot:fetched.slot};
+   return null;
   }
+  const primary=await checkCandidates(known,"OBSERVED");
+  if(primary?.status==="ONCHAIN_GROSS_MODEL_ONLY")answer=primary;
+  else if(primary?.status==="MULTIPLE_VERIFIED_POOLS_AMBIGUOUS")answer=primary;
+  else{
+   const discovered=await discoverPumpSwapPools(mint);
+   if(!discovered.ok)answer={status:discovered.status,
+    http_status:discovered.http_status??null,approvedForTrading:false};
+   else if(discovered.addresses.length){
+    const secondary=await checkCandidates(discovered.addresses,"DISCOVERY");
+    answer=secondary||{status:"PUMPSWAP_DISCOVERED_POOLS_FAILED_VALIDATION"};
+   }else answer={status:curveComplete?
+    "CURVE_COMPLETE_NO_VERIFIED_PUMPSWAP_POOL":"NO_ACTIVE_PUMP_CURVE_OR_PUMPSWAP_POOL"};
+  }
+  // A logged historical buy can be old. Current pool state cannot promote the
+  // historical signal to fresh/copyable, even if the gross model is viable.
   const success=answer.status==="ONCHAIN_GROSS_MODEL_ONLY";
   // No amounts, addresses, signatures, secret URL or quote payload in logs.
   console.info("PULSE_VENUE_READONLY_PROBE",JSON.stringify({
@@ -202,6 +271,8 @@ Deno.serve(async(req:Request)=>{
    reason:success?null:String(answer.status).slice(0,65),trade_executed:false}));
   return reply({ok:true,...answer,mode:"SHADOW_READ_ONLY",
    action:"probe_venue",wallet_category:verifiedRegistryCategory,
+   source_pool_missing: saved.length===0,
+   source_last_observed_at:observed[0]?.received_ts||null,
    validated_executable_route:false,actionable_signal:false,
    executable:false,approvedForTrading:false,
    note:"Verified account state is not a fee-inclusive executable buy/sell quote. No swaps, signatures or transactions."});
