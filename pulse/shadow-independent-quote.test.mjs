@@ -363,3 +363,11 @@ test("Jupiter V2 experimental route is authenticated, monitored-BUY scoped and h
  assert.match(html,/id="jupiterV2RouteBtn"/);
  assert.doesNotMatch(edge,/sendTransaction\(|signTransaction\(|sendRawTransaction\(|\/swap\/v2\/execute/);
 });
+
+test("Jupiter V2 frontend refuses stale wallet or stake responses",()=>{
+ const js=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ assert.match(js,/function renderJupiterV2Quote\(/);
+ assert.match(js,/function loadJupiterV2Quote\(/);
+ assert.match(js,/if\(current\?\.mint!==selected\.mint\|\|current\?\.wallet!==selected\.wallet\|\|/);
+ assert.match(js,/renderBuyOnlyQuote\(\);renderObservedExitQuote\(\);renderJupiterV2Quote\(\);/);
+});
