@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {buildV2CostResearch,V2_COST_RESEARCH_VERSION}
  from "../supabase/functions/pulse-independent-quote/v2-cost-research.mjs";
 const quote={status:"V2_TWO_INDICATIVE_QUOTES",stake_sol:0.01,
@@ -37,8 +38,7 @@ test("missing or inconsistent prices fail closed",()=>{
  }
 });
 test("integration remains JWT-scoped quote-only without signing",()=>{
- const fs = await import("node:fs");
- const edge=fs.readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
  assert.match(edge,/import \{buildV2CostResearch\}/);
  assert.match(edge,/cost_study:buildV2CostResearch\(roundtrip\)/);
  assert.match(edge,/auth\/v1\/user/);
