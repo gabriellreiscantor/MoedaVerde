@@ -73,5 +73,5 @@ test("mobile has real 5-tab bottom navigation, safe area and no global scroll",(
  assert.match(css,/grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
  assert.match(css,/\.app\{display:block\}/);
  assert.match(html,/home-dashboard\.css\?v=20261010-op-home-v1/);
- assert.match(html,/dashboard\.js\?v=20261012-wallet-ranking-v1/);
+ assert.match(html,/dashboard\.js\?v=202610[0-9]{2}-[a-z0-9-]+/);
 });

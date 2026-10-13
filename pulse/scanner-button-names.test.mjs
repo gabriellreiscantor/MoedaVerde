@@ -33,7 +33,7 @@ test("each scanner still invokes its actual distinct Supabase function without r
  assert.match(scan,/sb\.functions\.invoke\("pulse-scan-wallets"/);
  assert.match(prospective,/sb\.functions\.invoke\("pulse-prospective-tape"/);
  assert.match(prospective,/PROSPECTIVE_OTHER_WALLET_TAPE/);
- assert.match(html,/dashboard\.js\?v=20261012-wallet-ranking-v1/);
+ assert.match(html,/dashboard\.js\?v=202610[0-9]{2}-[a-z0-9-]+/);
  assert.doesNotMatch(html,/id="scanWalletsBtn"[^>]*>ESCANEAR 30S/);
  assert.doesNotMatch(html,/id="prospectiveTapeBtn"[^>]*>OBSERVAR PREÇOS FUTUROS/);
 });
