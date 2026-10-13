@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {assessQuoteReadiness,assessResearchQuoteAdmission,QUOTE_SOURCE_MAX_AGE_MS}
  from "../supabase/functions/pulse-independent-quote/quote-readiness.mjs";
-import {WSOL,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair} from "../supabase/functions/pulse-independent-quote/quote-guard.mjs";
+import {WSOL,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair,evaluateBuyOnly} from "../supabase/functions/pulse-independent-quote/quote-guard.mjs";
 const mint="BMHrH25cgc7tcKyHLBBXAyCeLkU66REXwmAKbmjspump";
 const make=(i,o,n,p,slot)=>({inputMint:i,outputMint:o,inAmount:n,outAmount:p,
  otherAmountThreshold:String(BigInt(p)*99n/100n),swapMode:"ExactIn",slippageBps:SLIPPAGE_BPS,contextSlot:slot,routePlan:[{swapInfo:{ammKey:"pool"}}]});
@@ -120,4 +120,43 @@ test("provider health logs sanitized outcomes without secrets or route payload",
  assert.doesNotMatch(fn,/console\.info\([^\n]*\bkey\b/);
  assert.doesNotMatch(fn,/Authorization|raw_quote|req\.headers|Deno\.env/);
  assert.match(edge,/approvedForTrading:false/);
+});
+
+test("big-player buy-only quote validates real directional route but is NEVER a fill",()=>{
+ const r={...buy,priceImpactPct:"0.009"};
+ const result=evaluateBuyOnly({mint,stakeSol:0.01,route:r,
+  quotedAt:"2026-10-13T05:00:00Z",receivedEventAt:"2026-10-11T10:00:00Z",
+  nowMs:Date.parse("2026-10-13T05:00:01Z")});
+ assert.equal(result.status,"LIVE_INDICATIVE_BUY_ROUTE_ONLY");
+ assert.equal(result.expected_token_raw,"200000000");
+ assert.equal(result.min_token_raw,"198000000");
+ assert.equal(result.historical_buy_only,true);
+ assert.equal(result.price_impact_pct,0.009);
+ assert.equal(result.costsComplete,false);
+ assert.equal(result.approvedForTrading,false);
+ assert.equal(result.trade_executed,false);
+ assert.equal(result.actionable_signal,false);
+});
+test("buy-only invalid, delayed or future-event routes reject without profitability",()=>{
+ const ctx={mint,stakeSol:0.01,route:buy,
+  quotedAt:"2026-10-13T05:00:00Z",receivedEventAt:"2026-10-11T10:00:00Z",
+  nowMs:Date.parse("2026-10-13T05:00:02Z")};
+ assert.equal(evaluateBuyOnly({...ctx,route:{...buy,routePlan:[]}}).status,"BUY_ROUTE_UNVERIFIED");
+ assert.equal(evaluateBuyOnly({...ctx,nowMs:ctx.nowMs+6000}).status,"BUY_QUOTE_STALE");
+ assert.equal(evaluateBuyOnly({...ctx,receivedEventAt:"2026-10-14T00:00:00Z"}).status,"BUY_SOURCE_TIMESTAMP_UNTRUSTED");
+ assert.equal(evaluateBuyOnly({...ctx,stakeSol:2}).status,"INVALID_BUY_REQUEST");
+});
+test("buy-only server checks RLS-matched event and ENABLED registered wallet before quote",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const dashboard=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ assert.match(edge,/query.set\("wallet","eq\."\+wallet\)/);
+ assert.match(edge,/query.set\("side","eq.BUY"\)/);
+ assert.match(edge,/walletQ=new URLSearchParams/);
+ assert.match(edge,/registry\[0\]\?\.enabled!==true/);
+ assert.ok(edge.indexOf("verifiedRegistryCategory=registry[0].category")<edge.indexOf("const buy=await quote("));
+ assert.match(dashboard,/loadObservedWalletBuys/);
+ assert.match(dashboard,/action:"quote_buy"/);
+ assert.match(html,/id="buyOnlyQuoteBtn"/);
+ assert.doesNotMatch(edge,/signTransaction\(|sendTransaction\(/);
 });

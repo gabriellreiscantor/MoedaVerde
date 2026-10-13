@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair} from "./quote-guard.mjs";
+import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair,evaluateBuyOnly} from "./quote-guard.mjs";
 import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readiness.mjs";
 // Authenticated READ-ONLY legacy Metis V1 research quotes.
 // Swap V1 is deprecated in favor of Swap V2; NEVER a live execution adapter.
@@ -42,7 +42,10 @@ Deno.serve(async(req:Request)=>{
  try{body=await req.json();}catch{return reply({ok:false,status:"INVALID_JSON"},400);}
  const statusOnly=body?.action==="status";
  const providerProbe=body?.action==="probe_provider";
- const mint=body?.mint,stakeSol=body?.stake_sol;
+ const buyOnly=body?.action==="quote_buy";
+ const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
+ if(buyOnly&&(typeof wallet!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)))
+  return reply({ok:false,status:"INVALID_OBSERVED_WALLET"},400);
  if(!statusOnly&&!providerProbe&&(!validMint(mint)||!STAKES.includes(stakeSol)))
   return reply({ok:false,status:"INVALID_MINT_OR_STAKE"},400);
  const headers={apikey:anon,Authorization:auth};
@@ -55,6 +58,7 @@ Deno.serve(async(req:Request)=>{
  const query=new URLSearchParams({select:"mint,received_ts",user_id:"eq."+user.id,
   provider:"eq.pumpdev",order:"received_ts.desc",limit:"1"});
  if(!statusOnly&&!providerProbe)query.set("mint","eq."+mint);
+ if(buyOnly){query.set("wallet","eq."+wallet);query.set("side","eq.BUY");}
  const source=await fetch(root+"/rest/v1/pulse_events?"+query,{headers}).catch(()=>null);
  if(!source?.ok)return reply({ok:true,status:"EVENT_SOURCE_UNAVAILABLE",approvedForTrading:false});
  const observed=await source.json().catch(()=>null);
@@ -88,8 +92,25 @@ Deno.serve(async(req:Request)=>{
    provider_control_pair:"WSOL_USDC",approvedForTrading:false,
    note:"Read-only control quote: does not validate memecoin liquidity, fees, fills or buy/sell capability."});
  }
- if(observed.length===0)return reply({ok:true,status:"TOKEN_NOT_IN_AUTHENTICATED_EVENTS",
+ if(observed.length===0)return reply({ok:true,status:buyOnly?
+   "NO_OBSERVED_WALLET_BUY":"TOKEN_NOT_IN_AUTHENTICATED_EVENTS",
   ...readiness,approvedForTrading:false});
+ let verifiedRegistryCategory:string|null=null;
+ if(buyOnly){
+  // Never accept arbitrary browser wallet + token as big-player provenance.
+  // The monitored wallet must exist and be enabled for THIS authenticated user.
+  const walletQ=new URLSearchParams({select:"address,category,enabled",
+   user_id:"eq."+user.id,address:"eq."+wallet,limit:"1"});
+  const walletRes=await fetch(root+"/rest/v1/pulse_wallets?"+walletQ,{headers}).catch(()=>null);
+  if(!walletRes?.ok)return reply({ok:true,status:"WALLET_REGISTRY_UNAVAILABLE",
+   approvedForTrading:false});
+  const registry=await walletRes.json().catch(()=>null);
+  if(!Array.isArray(registry)||registry.length!==1||
+     registry[0]?.enabled!==true||!["A","B","C"].includes(registry[0]?.category))
+   return reply({ok:true,status:"WALLET_NOT_ELIGIBLE_FOR_OBSERVED_RESEARCH",
+    approvedForTrading:false});
+  verifiedRegistryCategory=registry[0].category;
+ }
  const admission=assessResearchQuoteAdmission(readiness);
  if(!["FRESH_SOURCE_RESEARCH_QUOTE_ALLOWED","HISTORICAL_SOURCE_RESEARCH_QUOTE_ALLOWED"].includes(admission))
   return reply({ok:true,status:admission,...readiness,
@@ -99,8 +120,25 @@ Deno.serve(async(req:Request)=>{
  // No historical market signal is treated as actionable after this point.
  const input=String(Math.round(stakeSol*1e9));
  const buy=await quote(key,WSOL,mint,input);
- if(!buy.ok)return reply({ok:true,status:buy.status,phase:"BUY",
-  http_status:buy.http_status||null,approvedForTrading:false});
+ if(!buy.ok){
+  if(buyOnly)console.info("PULSE_OBSERVED_BUY_QUOTE",JSON.stringify({
+   result:"PROVIDER_BUY_QUOTE_FAILED",phase:"BUY",
+   http_status:buy.http_status??null,read_only:true}));
+  return reply({ok:true,status:buy.status,phase:"BUY",
+   http_status:buy.http_status||null,approvedForTrading:false});
+ }
+ if(buyOnly){
+  const analysis=evaluateBuyOnly({mint,stakeSol,route:buy.value,quotedAt:buy.at,
+   receivedEventAt:observed[0]?.received_ts,nowMs:Date.now()});
+  console.info("PULSE_OBSERVED_BUY_QUOTE",JSON.stringify({
+   result:analysis.status==="LIVE_INDICATIVE_BUY_ROUTE_ONLY"?
+    "VALID_INDICATIVE_BUY_QUOTE":"BUY_QUOTE_REJECTED",
+   read_only:true,trade_executed:false}));
+  return reply({ok:true,...analysis,mode:"SHADOW_READ_ONLY",
+   provider:"JUPITER_METIS_V1_LEGACY",wallet_category:verifiedRegistryCategory,
+   source_wallet:wallet,historical_source_only:readiness.source_fresh!==true,
+   actionable_signal:false,approvedForTrading:false});
+ }
  const validatedBuy=verifyRoute(buy.value,WSOL,mint,input);
  if(!validatedBuy)return reply({ok:true,status:"BUY_QUOTE_INVALID",approvedForTrading:false});
  const sell=await quote(key,mint,WSOL,validatedBuy.out);

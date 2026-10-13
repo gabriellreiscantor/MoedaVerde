@@ -11,7 +11,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,observedWalletBuys:[],observedWalletBuysBusy:false,buyOnlyQuote:null,buyOnlyBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 let walletRankingLastFetch=0,walletRankingBusy=false;
 const WALLET_RANKING_REFRESH_MS=60000;
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
@@ -297,11 +297,16 @@ async function boot(){
           state.pumpSwapQuoteLab=null;
           state.independentRoute=null;
           state.independentRouteReadiness=null;
+          state.observedWalletBuys=[];state.buyOnlyQuote=null;
+          renderBuyOnlyQuote();renderObservedWalletBuys();
           renderIndependentRouteReadiness();
           loadIndependentRouteReadiness();
           renderIndependentRoute();
           renderPumpSwapQuoteLab();
           loadPumpSwapQuoteLab();
+          // refresh() fetches the wallet registry; await it before selecting
+          // user-owned observed BUY events from the research tape.
+          refresh().then(loadObservedWalletBuys);
         }
       }else{
         state.shadowReport=null;state.shadowReportError=null;
@@ -321,6 +326,7 @@ async function boot(){
   state.session=r.data.session;showApp();ensurePolling();
   await refresh();await loadShadowReport();await loadPumpSwapQuoteLab();
   await loadIndependentRouteReadiness();
+  await loadObservedWalletBuys();
 }
 function bind(){
   el("loginForm").addEventListener("submit",async function(e){
@@ -346,6 +352,8 @@ function bind(){
   el("shadowLatencyBtn").onclick=loadShadowReport;
   el("pumpSwapQuoteBtn").onclick=loadPumpSwapQuoteLab;
   el("independentRouteBtn").onclick=loadIndependentRoute;
+  el("observedWalletBuysBtn").onclick=loadObservedWalletBuys;
+  el("buyOnlyQuoteBtn").onclick=loadBuyOnlyQuote;
   el("independentRouteStatusBtn").onclick=function(){loadIndependentRouteReadiness({probe:true});};
   el("campaignStartBtn").onclick=startShadowCampaign;
   el("campaignViewEvidenceBtn").onclick=function(){
@@ -835,6 +843,103 @@ function renderTargetedSeries(){
  }
 }
 
+// Preserve the identity of each observed wallet BUY; the browser cannot
+// propose an arbitrary unobserved token to the dedicated buy-only endpoint.
+function renderObservedWalletBuys(){
+ const select=el("observedWalletBuySelect"),button=el("observedWalletBuysBtn"),
+  status=el("observedWalletBuySource");
+ if(!select||!button||!status)return;
+ button.disabled=!!state.observedWalletBuysBusy;
+ const prev=select.value,rows=state.observedWalletBuys||[];
+ select.innerHTML=rows.length?rows.map(function(x,i){
+  const age=Date.parse(x.received_ts);
+  const label=(x.category==="C"?"C · pesquisa":"carteira "+x.category)+
+   " · "+short(x.wallet,5)+" · "+short(x.mint,6)+
+   " · "+(Number.isFinite(age)?new Date(age).toLocaleDateString("pt-BR"):"sem data");
+  return "<option value='"+i+"'>"+esc(label)+"</option>";
+ }).join(""):"<option value=''>Nenhuma compra autenticada de carteira habilitada</option>";
+ if(rows.length&&/^\\d+$/.test(prev)&&Number(prev)<rows.length)select.value=prev;
+ status.textContent=state.observedWalletBuysBusy?
+  "Consultando compras observadas com autorização do usuário…":
+  rows.length?rows.length+" compra(s) observada(s) de carteiras habilitadas. "+
+   "Inclui histórico; C é apenas pesquisa, não é recomendação. Sem cobertura contínua.":
+   "Sem evento BUY recente no recorte consultado para as carteiras do registro. "+
+   "Atualize após a próxima janela de coleta.";
+ renderBuyOnlyQuote();
+}
+async function loadObservedWalletBuys(){
+ if(!state.session?.user?.id||state.observedWalletBuysBusy)return;
+ const owner=state.session.user.id;
+ state.observedWalletBuysBusy=true;renderObservedWalletBuys();
+ try{
+  const wallets=(state.wallets||[]).filter(x=>x.enabled===true&&
+   ["A","B","C"].includes(x.category)&&
+   /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x.address));
+  if(!wallets.length){state.observedWalletBuys=[];return;}
+  const categoryByWallet=new Map(wallets.map(x=>[x.address,x.category]));
+  const q=await sb.from("pulse_events")
+   .select("mint,wallet,side,provider,received_ts")
+   .eq("side","BUY").eq("provider","pumpdev")
+   .in("wallet",wallets.map(x=>x.address))
+   .order("received_ts",{ascending:false}).limit(120);
+  if(state.session?.user?.id!==owner)return;
+  if(q.error||!Array.isArray(q.data))throw new Error("OBSERVED_WALLET_BUYS_UNAVAILABLE");
+  const unique=new Set();
+  state.observedWalletBuys=q.data.filter(x=>categoryByWallet.has(x.wallet)&&
+   /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x.mint))
+   .filter(x=>{const key=x.wallet+":"+x.mint;
+     if(unique.has(key))return false;unique.add(key);return true;})
+   .slice(0,50).map(x=>({...x,category:categoryByWallet.get(x.wallet)}));
+ }catch(e){
+  if(state.session?.user?.id===owner){
+   state.observedWalletBuys=[];
+   console.error("Observed wallet buy history unavailable",e);
+  }
+ }finally{state.observedWalletBuysBusy=false;renderObservedWalletBuys();}
+}
+function renderBuyOnlyQuote(){
+ const result=el("buyOnlyQuoteResult"),button=el("buyOnlyQuoteBtn"),
+  list=el("observedWalletBuySelect");
+ if(!result||!button||!list)return;
+ const pick=Number(list.value);
+ button.disabled=!!state.buyOnlyBusy||!Number.isSafeInteger(pick)||
+  !state.observedWalletBuys?.[pick];
+ button.textContent=state.buyOnlyBusy?"COTANDO COMPRA…":"COTAR COMPRA DA CARTEIRA";
+ const q=state.buyOnlyQuote;
+ if(state.buyOnlyBusy){result.textContent="Consultando a Jupiter sem enviar transações…";return;}
+ if(!q){result.textContent="Selecione uma compra realmente observada e consulte. "+
+  "A cotação não reproduz o preço já pago pela carteira.";return;}
+ if(q.status!=="LIVE_INDICATIVE_BUY_ROUTE_ONLY"){
+  result.textContent="SEM COTAÇÃO VÁLIDA: "+String(q.status||"FONTE_INDISPONÍVEL")+
+   (q.http_status?" (HTTP "+q.http_status+")":"")+
+   ". Sem autorização para negociar.";return;
+ }
+ result.textContent="COMPRA INDICATIVA JUPITER · "+q.stake_sol+" SOL → "+
+  q.expected_token_raw+" unidades atômicas de token (mínimo indicado: "+
+  q.min_token_raw+"). Slippage: "+q.slippage_bps+" bps. "+
+  "Impacto informado: "+(q.price_impact_pct==null?"não verificado":q.price_impact_pct+"%")+
+  ". Slot: "+q.context_slot+". "+
+  (q.historical_buy_only?"COMPRA HISTÓRICA DA CARTEIRA. ":"")+
+  "Taxas de rede e execução NÃO verificadas. NENHUMA COMPRA EXECUTADA.";
+}
+async function loadBuyOnlyQuote(){
+ if(!state.session?.user?.id||state.buyOnlyBusy)return;
+ const owner=state.session.user.id,idx=Number(el("observedWalletBuySelect")?.value);
+ const target=state.observedWalletBuys?.[idx],
+  stake=Number(el("observedWalletBuyStake")?.value);
+ if(!target||![0.01,0.05,0.1].includes(stake))return;
+ state.buyOnlyQuote=null;state.buyOnlyBusy=true;renderBuyOnlyQuote();
+ try{
+  const {data,error}=await sb.functions.invoke("pulse-independent-quote",{
+   body:{action:"quote_buy",mint:target.mint,wallet:target.wallet,stake_sol:stake}});
+  if(state.session?.user?.id!==owner)return;
+  state.buyOnlyQuote=error?{status:"QUOTE_SERVICE_UNAVAILABLE"}:
+   data?.ok===true?data:{status:data?.status||"QUOTE_SERVICE_UNAVAILABLE"};
+ }catch(e){
+  if(state.session?.user?.id===owner)
+   state.buyOnlyQuote={status:"QUOTE_SERVICE_UNAVAILABLE"};
+ }finally{state.buyOnlyBusy=false;renderBuyOnlyQuote();}
+}
 function renderIndependentRouteReadiness(){
  const box=el("independentRouteReadiness"),button=el("independentRouteStatusBtn");
  if(!box||!button)return;

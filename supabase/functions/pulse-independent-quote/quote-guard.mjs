@@ -70,3 +70,34 @@ export function evaluatePair({mint,stakeSol,buy,sell,sellMinBuy,buyAt,sellAt,sel
   buy_at:new Date(t0).toISOString(),sell_at:new Date(t1).toISOString(),
   sell_min_buy_at:new Date(t2).toISOString()};
 }
+
+// Validate a real Jupiter BUY quote independently from any simulated SELL.
+// Token amounts are RAW atomic units because token decimals have not been
+// independently validated. This is not a fill, permission, or trade signal.
+export function evaluateBuyOnly({mint,stakeSol,route,quotedAt,receivedEventAt,nowMs}={}){
+ const fail=status=>({status,approvedForTrading:false,fillVerified:false,
+   executable:false,actionable_signal:false});
+ if(!validMint(mint)||!STAKES.includes(stakeSol))return fail("INVALID_BUY_REQUEST");
+ const stakeRaw=String(Math.round(stakeSol*1e9));
+ const verified=verifyRoute(route,WSOL,mint,stakeRaw);
+ if(!verified)return fail("BUY_ROUTE_UNVERIFIED");
+ const qt=Date.parse(quotedAt||""),event=Date.parse(receivedEventAt||"");
+ if(!Number.isFinite(qt)||!Number.isSafeInteger(nowMs)||nowMs<qt||nowMs-qt>5000)
+  return fail("BUY_QUOTE_STALE");
+ if(!Number.isFinite(event)||event>nowMs+2000)
+  return fail("BUY_SOURCE_TIMESTAMP_UNTRUSTED");
+ const impact=Number(route.priceImpactPct);
+ return {status:"LIVE_INDICATIVE_BUY_ROUTE_ONLY",
+  approvedForTrading:false,fillVerified:false,executable:false,
+  actionable_signal:false,costsComplete:false,trade_executed:false,
+  mint,stake_sol:stakeSol,stake_lamports:stakeRaw,
+  expected_token_raw:verified.out,min_token_raw:verified.min,
+  slippage_bps:SLIPPAGE_BPS,context_slot:verified.slot,route_legs:verified.legs,
+  price_impact_pct:Number.isFinite(impact)&&impact>=0&&impact<=100?impact:null,
+  quote_at:new Date(qt).toISOString(),quote_age_on_response_ms:nowMs-qt,
+  source_buy_observed_at:new Date(event).toISOString(),
+  source_event_age_ms:nowMs-event,
+  historical_buy_only:nowMs-event>120000,
+  fee_scope:"VENUE_INCLUDED_IN_AGGREGATOR_ROUTE_NETWORK_FEES_NOT_MEASURED",
+  note:"Current indicative Jupiter Metis V1 quote for an observed historical wallet BUY; not the big player's achieved fill, token decimals, or a guaranteed executable trade."};
+}
