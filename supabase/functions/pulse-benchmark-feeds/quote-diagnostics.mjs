@@ -26,7 +26,11 @@ export function getQuoteReserveEvidence(event){
  // Use event-time route fields; current coin metadata alone is not trade venue.
  const eventRoute=[raw.source,raw.venue,raw.market,raw.pool,event?.pool]
   .filter(v=>v!==undefined&&v!==null&&v!=="").map(v=>String(v).toLowerCase());
- const hasPoolEvidence=eventRoute.some(v=>/pumpswap|raydium|meteora|\\bamm\\b|swap_pool/.test(v))||
+ const hasPoolEvidence=eventRoute.some(v=>/pumpswap|raydium|meteora|\bamm\b|swap_pool/.test(v))||
+   // A pool public key on the individual trade is route evidence. Avoid
+   // misclassifying it as the legacy bondingCurveKey address.
+   (raw.pool!=null && String(raw.pool).trim()!=="" &&
+    !["pump","pumpfun","bonding_curve","bondingcurve"].includes(String(raw.pool).toLowerCase()))||
    raw.canonicalPool!=null||raw.poolBaseReserves!==undefined||
    raw.poolQuoteReserves!==undefined||raw.poolEffectiveQuoteReserves!==undefined||
    raw.virtualQuoteReserves!==undefined;

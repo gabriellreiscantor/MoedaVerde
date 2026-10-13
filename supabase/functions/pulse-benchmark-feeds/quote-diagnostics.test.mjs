@@ -70,3 +70,10 @@ test("new quote failure reasons remain countable without making synthetic trades
  assert.equal(counted.SYNTHETIC_MIGRATION_UNVERIFIED,1);
  assert.equal(counted.UNSUPPORTED_TOKEN_DECIMALS,1);
 });
+
+test("pool public key alone is treated as event-time venue, never a plain curve quote",()=>{
+ const raw={vSolInBondingCurve:30e9,vTokensInBondingCurve:1e12};
+ assert.equal(classifyPumpdevQuote(event({...raw,pool:"8rCTQVdSi13HyZvUn74C6Ay3kRxe6zN3qRoxy2SYsDUm"})),"UNSUPPORTED_POOL_MODEL");
+ assert.equal(classifyPumpdevQuote(event({...raw,pool:"pump"})),"VALID_RESERVES");
+ assert.equal(classifyPumpdevQuote(event({...raw,venue:"amm"})),"UNSUPPORTED_POOL_MODEL");
+});

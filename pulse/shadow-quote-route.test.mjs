@@ -35,3 +35,8 @@ test("legacy curve-compatible payload remains an observational model",()=>{
  assert.equal(entry.metadata.quote_route,"CURVE_SOL_OBSERVED");
  assert.equal(entry.metadata.network_priority_fees_included,false);
 });
+
+test("trade-level pool public key is rejected even when legacy curve reserves linger",()=>{
+ assert.equal(modelShadowCurveEntry(event({...raw,
+  pool:"8rCTQVdSi13HyZvUn74C6Ay3kRxe6zN3qRoxy2SYsDUm"})),null);
+});
