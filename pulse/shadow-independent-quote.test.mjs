@@ -59,3 +59,27 @@ test("timestamps out of order and stale third quote fail closed",()=>{
  assert.equal(evaluatePair({...common,sellAt:"2026-10-12T19:00:00.800Z"}).status,"QUOTE_TRIPLE_NOT_COMPARABLE");
  assert.equal(evaluatePair({...common,sellMinBuyAt:"2026-10-12T19:00:08.000Z"}).status,"QUOTE_TRIPLE_NOT_COMPARABLE");
 });
+
+test("source freshness is a separate fail-closed requirement before ANY market quote",async()=>{
+ const {assessQuoteReadiness,QUOTE_SOURCE_MAX_AGE_MS}=await import(
+  "../supabase/functions/pulse-independent-quote/quote-readiness.mjs");
+ const now=1791864000000;
+ assert.equal(assessQuoteReadiness({lastReceivedAt:new Date(now-30000).toISOString(),nowMs:now,providerKeyConfigured:true}).status,"READY_TO_REQUEST_RESEARCH_QUOTES");
+ assert.equal(assessQuoteReadiness({lastReceivedAt:new Date(now-QUOTE_SOURCE_MAX_AGE_MS-1).toISOString(),nowMs:now,providerKeyConfigured:true}).status,"SOURCE_TOO_OLD");
+ assert.equal(assessQuoteReadiness({lastReceivedAt:new Date(now+3000).toISOString(),nowMs:now,providerKeyConfigured:true}).status,"SOURCE_CLOCK_AHEAD");
+ assert.equal(assessQuoteReadiness({lastReceivedAt:null,nowMs:now,providerKeyConfigured:true}).status,"NO_VERIFIED_SOURCE_TIMESTAMP");
+ assert.equal(assessQuoteReadiness({lastReceivedAt:new Date(now-1000).toISOString(),nowMs:now,providerKeyConfigured:false}).status,"QUOTE_PROVIDER_NOT_CONFIGURED");
+ assert.equal(assessQuoteReadiness({lastReceivedAt:new Date(now-30000).toISOString(),nowMs:now,providerKeyConfigured:true}).approvedForTrading,false);
+});
+test("status checks JWT/RLS and quote rejects stale data before upstream calls",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8"),
+   dashboard=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8"),
+   html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ assert.match(edge,/statusOnly=body\?\.action==="status"/);
+ assert.match(edge,/user_id:"eq\."\+user\.id/);
+ assert.match(edge,/readiness\.status!=="READY_TO_REQUEST_RESEARCH_QUOTES"/);
+ assert.ok(edge.indexOf("readiness.status!==")<edge.indexOf("const buy=await quote("));
+ assert.match(dashboard,/loadIndependentRouteReadiness/);
+ assert.match(html,/id="independentRouteStatusBtn"/);
+ assert.doesNotMatch(edge,/sendTransaction\s*\(/);
+});

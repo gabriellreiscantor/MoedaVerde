@@ -11,7 +11,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 let walletRankingLastFetch=0,walletRankingBusy=false;
 const WALLET_RANKING_REFRESH_MS=60000;
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
@@ -25,7 +25,7 @@ function fmtTiny(v){var n=Number(v);return Number.isFinite(n)?n.toExponential(4)
 function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
 function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
-function showAuth(){ state.independentRoute=null;renderIndependentRoute(); state.pumpSwapQuoteLab=null; state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
+function showAuth(){ state.independentRouteReadiness=null;state.independentRoute=null;renderIndependentRoute();renderIndependentRouteReadiness(); state.pumpSwapQuoteLab=null; state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
 // Page routing is UI-only. All pre-existing research sections keep their IDs
@@ -296,6 +296,9 @@ async function boot(){
           // Re-query the authenticated, read-only pool tape on a fresh login.
           state.pumpSwapQuoteLab=null;
           state.independentRoute=null;
+          state.independentRouteReadiness=null;
+          renderIndependentRouteReadiness();
+          loadIndependentRouteReadiness();
           renderIndependentRoute();
           renderPumpSwapQuoteLab();
           loadPumpSwapQuoteLab();
@@ -317,6 +320,7 @@ async function boot(){
   if(r.error||!r.data||!r.data.session){showAuth();return;}
   state.session=r.data.session;showApp();ensurePolling();
   await refresh();await loadShadowReport();await loadPumpSwapQuoteLab();
+  await loadIndependentRouteReadiness();
 }
 function bind(){
   el("loginForm").addEventListener("submit",async function(e){
@@ -342,6 +346,7 @@ function bind(){
   el("shadowLatencyBtn").onclick=loadShadowReport;
   el("pumpSwapQuoteBtn").onclick=loadPumpSwapQuoteLab;
   el("independentRouteBtn").onclick=loadIndependentRoute;
+  el("independentRouteStatusBtn").onclick=loadIndependentRouteReadiness;
   el("campaignStartBtn").onclick=startShadowCampaign;
   el("campaignViewEvidenceBtn").onclick=function(){
     var target=el("phaseTwoEvidenceCard");
@@ -830,6 +835,41 @@ function renderTargetedSeries(){
  }
 }
 
+function renderIndependentRouteReadiness(){
+ const box=el("independentRouteReadiness"),button=el("independentRouteStatusBtn");
+ if(!box||!button)return;
+ button.disabled=!!state.independentRouteReadinessBusy;
+ const r=state.independentRouteReadiness;
+ if(state.independentRouteReadinessBusy){
+  box.textContent="Consultando frescor dos dados e disponibilidade de configuração, sem fazer ordem…";return;
+ }
+ if(!r){box.textContent="Estado do preço ainda não consultado.";return;}
+ const key=r.provider_configured?"chave Jupiter presente no servidor":"chave Jupiter ausente ou desconhecida";
+ const age=Number.isFinite(r.source_age_ms)?
+  "último evento há "+Math.round(r.source_age_ms/1000)+" s":"sem timestamp de evento verificável";
+ if(r.status==="READY_TO_REQUEST_RESEARCH_QUOTES"){
+  box.textContent="FONTE RECENTE: "+age+" · "+key+
+   ". Pronto apenas para solicitar rotas de PESQUISA; preço e execução ainda não verificados.";
+ }else{
+  box.textContent="BLOQUEIO "+String(r.status||"NÃO DETERMINADO")+
+   ": "+age+" · "+key+". Não interpretar histórico como sinal executável.";
+ }
+}
+async function loadIndependentRouteReadiness(){
+ if(!state.session?.user?.id||state.independentRouteReadinessBusy)return;
+ const owner=state.session.user.id;
+ state.independentRouteReadinessBusy=true;renderIndependentRouteReadiness();
+ try{
+  const r=await sb.functions.invoke("pulse-independent-quote",{body:{action:"status"}});
+  if(state.session?.user?.id!==owner)return;
+  state.independentRouteReadiness=r.error||r.data?.ok!==true?
+   {status:"READINESS_SOURCE_UNAVAILABLE",provider_configured:false}:
+   r.data;
+ }catch(_e){
+  if(state.session?.user?.id===owner)
+   state.independentRouteReadiness={status:"READINESS_SOURCE_UNAVAILABLE",provider_configured:false};
+ }finally{state.independentRouteReadinessBusy=false;renderIndependentRouteReadiness();}
+}
 function renderIndependentRoute(){
  const p=el("independentRouteStatus"),button=el("independentRouteBtn"),
   mint=el("independentRouteMint"),body=el("independentRouteStressRows");
@@ -890,6 +930,10 @@ async function loadIndependentRoute(){
  try{
   const r=await sb.functions.invoke("pulse-independent-quote",{body:{mint,stake_sol:stake}});
   if(state.session?.user?.id!==owner)return;
+  if(r.data?.status&&r.data?.source_fresh===false){
+   state.independentRouteReadiness=r.data;
+   renderIndependentRouteReadiness();
+  }
   state.independentRoute=r.error?{status:"QUOTE_SERVICE_UNAVAILABLE"}:
    (r.data?.ok===true?r.data:{status:r.data?.status||"QUOTE_SERVICE_UNAVAILABLE"});
  }catch(e){
