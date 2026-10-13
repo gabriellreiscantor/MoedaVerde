@@ -454,6 +454,14 @@
         <p id="observedWalletBuySource" class="shadow-analysis-note">Carregando compras observadas…</p>
         <p id="buyOnlyQuoteResult" class="shadow-analysis-note">Sem cotação de compra da carteira.</p>
        </section>
+       <section aria-label="Ponto 3: validar duas rotas indicativas de venda para compra observada">
+        <h3>Ponto 3/5 · Validar vendas de memecoins monitoradas</h3>
+        <p class="shadow-analysis-note">Usa a MESMA carteira e o MESMO token selecionados acima. A consulta faz nova compra indicativa e depois duas vendas independentes: da quantidade esperada e da quantidade mínima da compra. Uma rota de venda válida NÃO prova que poderíamos vender no futuro nem que houve lucro.</p>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px">
+         <button id="observedExitQuoteBtn" type="button" class="scanner-btn">VALIDAR ROTAS DE VENDA</button>
+        </div>
+        <p id="observedExitQuoteResult" class="shadow-analysis-note">Nenhuma venda de carteira validada.</p>
+       </section>
        <p class="shadow-analysis-note">O token observado pode ser antigo. A Jupiter cota o mercado no momento da consulta, exclusivamente como pesquisa: nenhum evento antigo vira sinal atual. A rota Metis V1 é LEGADA e não é um executor operacional.</p>
        <p class="shadow-analysis-note">Teste sob demanda com três cotações independentes: compra, venda da quantidade esperada e venda da quantidade mínima indicada pelo slippage da compra. As cotações são sequenciais e NÃO garantem fills ou preços futuros.</p>
        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">

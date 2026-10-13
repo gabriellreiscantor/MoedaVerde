@@ -160,3 +160,35 @@ test("buy-only server checks RLS-matched event and ENABLED registered wallet bef
  assert.match(html,/id="buyOnlyQuoteBtn"/);
  assert.doesNotMatch(edge,/signTransaction\(|sendTransaction\(/);
 });
+
+test("wallet-specific sell research demands a historical BUY and enabled registry before any route",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ const html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
+ assert.match(edge,/sellResearch=body\?\.action==="quote_exit"/);
+ assert.match(edge,/needsWalletProof=buyOnly\|\|sellResearch/);
+ assert.match(edge,/if\(needsWalletProof\)\{query\.set\("wallet","eq\."\+wallet\);query\.set\("side","eq.BUY"\);\}/);
+ assert.match(edge,/if\(needsWalletProof\)\{/);
+ assert.ok(edge.indexOf('verifiedRegistryCategory=registry[0].category')<edge.indexOf('const buy=await quote(key,WSOL,mint,input)'));
+ assert.ok(edge.indexOf('const sell=await quote(key,mint,WSOL,validatedBuy.out)')<edge.indexOf('const sellMinBuy=await quote(key,mint,WSOL,validatedBuy.min)'));
+ assert.match(edge,/status:verified\?"VALID_INDICATIVE_EXIT_QUOTES":pair.status/);
+ assert.match(edge,/PULSE_OBSERVED_EXIT_QUOTE/);
+ assert.match(edge,/action:"quote_exit"/); // action appears in backend
+ assert.match(ui,/action:"quote_exit"/);
+ assert.match(ui,/renderObservedExitQuote/);
+ assert.match(html,/id="observedExitQuoteBtn"/);
+ assert.doesNotMatch(edge,/sendTransaction\(|sendRawTransaction\(|signTransaction\(/);
+});
+test("sell-route proof rejects invalid floor, zero liquidity, noncomparable routes",()=>{
+ const badFloor={...sellMinBuy,inAmount:buy.outAmount};
+ assert.equal(evaluatePair({...common,sellMinBuy:badFloor}).status,"SELL_MIN_BUY_QUOTE_INVALID");
+ assert.equal(evaluatePair({...common,sell:{...sell,routePlan:[]}}).status,"SELL_QUOTE_INVALID");
+ assert.equal(evaluatePair({...common,sellMinBuy:{...sellMinBuy,contextSlot:4000}}).status,"QUOTE_TRIPLE_NOT_COMPARABLE");
+ const pair=evaluatePair(common);
+ assert.equal(pair.status,"THREE_SEQUENTIAL_INDICATIVE_QUOTES");
+ assert.equal(pair.sellAfterRealBuy,false);
+ assert.equal(pair.fillVerified,false);
+ assert.equal(pair.costsComplete,false);
+ assert.equal(pair.sell_min_sol,"0.009405000");
+ assert.equal(pair.minimum_buy_requoted_sell_min_sol,"0.009207000");
+});

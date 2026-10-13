@@ -43,8 +43,12 @@ Deno.serve(async(req:Request)=>{
  const statusOnly=body?.action==="status";
  const providerProbe=body?.action==="probe_provider";
  const buyOnly=body?.action==="quote_buy";
+ const sellResearch=body?.action==="quote_exit";
+ const needsWalletProof=buyOnly||sellResearch;
  const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
- if(buyOnly&&(typeof wallet!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)))
+ if(!statusOnly&&!providerProbe&&!needsWalletProof&&body?.action!=null)
+  return reply({ok:false,status:"INVALID_QUOTE_ACTION"},400);
+ if(needsWalletProof&&(typeof wallet!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)))
   return reply({ok:false,status:"INVALID_OBSERVED_WALLET"},400);
  if(!statusOnly&&!providerProbe&&(!validMint(mint)||!STAKES.includes(stakeSol)))
   return reply({ok:false,status:"INVALID_MINT_OR_STAKE"},400);
@@ -58,7 +62,7 @@ Deno.serve(async(req:Request)=>{
  const query=new URLSearchParams({select:"mint,received_ts",user_id:"eq."+user.id,
   provider:"eq.pumpdev",order:"received_ts.desc",limit:"1"});
  if(!statusOnly&&!providerProbe)query.set("mint","eq."+mint);
- if(buyOnly){query.set("wallet","eq."+wallet);query.set("side","eq.BUY");}
+ if(needsWalletProof){query.set("wallet","eq."+wallet);query.set("side","eq.BUY");}
  const source=await fetch(root+"/rest/v1/pulse_events?"+query,{headers}).catch(()=>null);
  if(!source?.ok)return reply({ok:true,status:"EVENT_SOURCE_UNAVAILABLE",approvedForTrading:false});
  const observed=await source.json().catch(()=>null);
@@ -92,11 +96,11 @@ Deno.serve(async(req:Request)=>{
    provider_control_pair:"WSOL_USDC",approvedForTrading:false,
    note:"Read-only control quote: does not validate memecoin liquidity, fees, fills or buy/sell capability."});
  }
- if(observed.length===0)return reply({ok:true,status:buyOnly?
+ if(observed.length===0)return reply({ok:true,status:needsWalletProof?
    "NO_OBSERVED_WALLET_BUY":"TOKEN_NOT_IN_AUTHENTICATED_EVENTS",
   ...readiness,approvedForTrading:false});
  let verifiedRegistryCategory:string|null=null;
- if(buyOnly){
+ if(needsWalletProof){
   // Never accept arbitrary browser wallet + token as big-player provenance.
   // The monitored wallet must exist and be enabled for THIS authenticated user.
   const walletQ=new URLSearchParams({select:"address,category,enabled",
@@ -121,6 +125,9 @@ Deno.serve(async(req:Request)=>{
  const input=String(Math.round(stakeSol*1e9));
  const buy=await quote(key,WSOL,mint,input);
  if(!buy.ok){
+  if(sellResearch)console.info("PULSE_OBSERVED_EXIT_QUOTE",JSON.stringify({
+   result:"BUY_ROUTE_UNAVAILABLE",provider_status:buy.status,
+   http_status:buy.http_status??null,read_only:true,trade_executed:false}));
   if(buyOnly)console.info("PULSE_OBSERVED_BUY_QUOTE",JSON.stringify({
    result:"PROVIDER_BUY_QUOTE_FAILED",phase:"BUY",
    http_status:buy.http_status??null,read_only:true}));
@@ -140,16 +147,48 @@ Deno.serve(async(req:Request)=>{
    actionable_signal:false,approvedForTrading:false});
  }
  const validatedBuy=verifyRoute(buy.value,WSOL,mint,input);
- if(!validatedBuy)return reply({ok:true,status:"BUY_QUOTE_INVALID",approvedForTrading:false});
+ if(!validatedBuy){
+  if(sellResearch)console.info("PULSE_OBSERVED_EXIT_QUOTE",JSON.stringify({
+   result:"BUY_QUOTE_INVALID",read_only:true,trade_executed:false}));
+  return reply({ok:true,status:"BUY_QUOTE_INVALID",approvedForTrading:false});
+ }
  const sell=await quote(key,mint,WSOL,validatedBuy.out);
- if(!sell.ok)return reply({ok:true,status:sell.status,phase:"SELL",
-  http_status:sell.http_status||null,approvedForTrading:false});
+ if(!sell.ok){
+  if(sellResearch)console.info("PULSE_OBSERVED_EXIT_QUOTE",JSON.stringify({
+   result:"SELL_ROUTE_UNAVAILABLE",provider_status:sell.status,
+   http_status:sell.http_status??null,read_only:true,trade_executed:false}));
+  return reply({ok:true,status:sell.status,phase:"SELL",
+   http_status:sell.http_status||null,approvedForTrading:false});
+ }
  const sellMinBuy=await quote(key,mint,WSOL,validatedBuy.min);
- if(!sellMinBuy.ok)return reply({ok:true,status:sellMinBuy.status,phase:"SELL_MINIMUM_BUY",
-  http_status:sellMinBuy.http_status||null,approvedForTrading:false});
+ if(!sellMinBuy.ok){
+  if(sellResearch)console.info("PULSE_OBSERVED_EXIT_QUOTE",JSON.stringify({
+   result:"MINIMUM_BUY_SELL_ROUTE_UNAVAILABLE",provider_status:sellMinBuy.status,
+   http_status:sellMinBuy.http_status??null,read_only:true,trade_executed:false}));
+  return reply({ok:true,status:sellMinBuy.status,phase:"SELL_MINIMUM_BUY",
+   http_status:sellMinBuy.http_status||null,approvedForTrading:false});
+ }
  const pair=evaluatePair({mint,stakeSol,buy:buy.value,sell:sell.value,
   sellMinBuy:sellMinBuy.value,buyAt:buy.at,sellAt:sell.at,
   sellMinBuyAt:sellMinBuy.at});
+ if(sellResearch){
+  const verified=pair.status==="THREE_SEQUENTIAL_INDICATIVE_QUOTES";
+  // Logs only safe result classifications. No addresses, quote payload, JWT,
+  // signatures, wallet balances, amount or API key stored.
+  console.info("PULSE_OBSERVED_EXIT_QUOTE",JSON.stringify({
+   result:verified?"VALID_INDICATIVE_EXIT_QUOTES":"EXIT_QUOTES_NOT_COMPARABLE",
+   reason:verified?null:pair.status,read_only:true,trade_executed:false
+  }));
+  return reply({ok:true,...pair,
+   status:verified?"VALID_INDICATIVE_EXIT_QUOTES":pair.status,
+   exit_quote_validated:verified,source_wallet:wallet,
+   wallet_category:verifiedRegistryCategory,mode:"SHADOW_READ_ONLY",
+   provider:"JUPITER_METIS_V1_LEGACY",historical_source_only:!readiness.source_fresh,
+   buy_observation_at:observed[0]?.received_ts||null,
+   research_admission:admission,actionable_signal:false,
+   executable:false,approvedForTrading:false,fillVerified:false,
+   warning:"Buy and both sell routes quoted sequentially against CURRENT liquidity. Only hypothetical token holdings. Both slippage thresholds and fees are NOT guaranteed execution. No tokens owned or sold."});
+ }
  return reply({ok:true,...pair,mode:"SHADOW_READ_ONLY",provider:"JUPITER_METIS_V1_LEGACY",
   research_admission:admission,actionable_signal:false,
   historical_source_only:admission==="HISTORICAL_SOURCE_RESEARCH_QUOTE_ALLOWED",
