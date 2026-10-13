@@ -1,7 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair} from "./quote-guard.mjs";
-import {assessQuoteReadiness} from "./quote-readiness.mjs";
-// Authenticated read-only two-legged quote. No secret keys, no swap, no signing.
+import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readiness.mjs";
+// Authenticated READ-ONLY legacy Metis V1 research quotes.
+// Swap V1 is deprecated in favor of Swap V2; NEVER a live execution adapter.
+// No secret keys, no swap, no signing or order broadcasting.
+const USDC="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const reply=(data:unknown,code=200)=>new Response(JSON.stringify(data),{status:code,headers:{...cors,"Content-Type":"application/json"}});
 async function quote(key:string,inputMint:string,outputMint:string,amount:string){
@@ -25,8 +28,9 @@ Deno.serve(async(req:Request)=>{
  let body:any={};
  try{body=await req.json();}catch{return reply({ok:false,status:"INVALID_JSON"},400);}
  const statusOnly=body?.action==="status";
+ const providerProbe=body?.action==="probe_provider";
  const mint=body?.mint,stakeSol=body?.stake_sol;
- if(!statusOnly&&(!validMint(mint)||!STAKES.includes(stakeSol)))
+ if(!statusOnly&&!providerProbe&&(!validMint(mint)||!STAKES.includes(stakeSol)))
   return reply({ok:false,status:"INVALID_MINT_OR_STAKE"},400);
  const headers={apikey:anon,Authorization:auth};
  const check=await fetch(root+"/auth/v1/user",{headers}).catch(()=>null);
@@ -37,7 +41,7 @@ Deno.serve(async(req:Request)=>{
  // token cannot make a different, stale mint eligible for a trade quote.
  const query=new URLSearchParams({select:"mint,received_ts",user_id:"eq."+user.id,
   provider:"eq.pumpdev",order:"received_ts.desc",limit:"1"});
- if(!statusOnly)query.set("mint","eq."+mint);
+ if(!statusOnly&&!providerProbe)query.set("mint","eq."+mint);
  const source=await fetch(root+"/rest/v1/pulse_events?"+query,{headers}).catch(()=>null);
  if(!source?.ok)return reply({ok:true,status:"EVENT_SOURCE_UNAVAILABLE",approvedForTrading:false});
  const observed=await source.json().catch(()=>null);
@@ -46,13 +50,36 @@ Deno.serve(async(req:Request)=>{
  const readiness=assessQuoteReadiness({lastReceivedAt:observed[0]?.received_ts,
   nowMs:Date.now(),providerKeyConfigured:Boolean(key)});
  if(statusOnly)return reply({ok:true,action:"status",...readiness,
-  mode:"SHADOW_READ_ONLY",provider:"JUPITER_METIS_V1",
-  note:"Authenticated event freshness + secret presence only. API key validity and executable liquidity NOT tested."});
+  mode:"SHADOW_READ_ONLY",provider:"JUPITER_METIS_V1_LEGACY",
+  provider_probe_status:key?"NOT_TESTED":"KEY_NOT_CONFIGURED",
+  note:"Secret presence only; provider authentication was NOT tested. Stale feed cannot become a fresh trade signal."});
+ if(providerProbe){
+  if(!key)return reply({ok:true,action:"probe_provider",
+   ...readiness,provider_probe_status:"KEY_NOT_CONFIGURED",
+   provider_api:"JUPITER_METIS_V1_LEGACY",approvedForTrading:false});
+  // A single harmless read-only SOL/USDC control quote confirms whether
+  // the key and legacy route API work, independent of old Pulse tokens.
+  const probe=await quote(key,WSOL,USDC,"10000000");
+  const route=probe.ok?verifyRoute(probe.value,WSOL,USDC,"10000000"):null;
+  return reply({ok:true,action:"probe_provider",...readiness,
+   provider_probe_status:probe.ok?
+    (route?"CONTROL_ROUTE_VERIFIED":"CONTROL_ROUTE_INVALID"):
+    probe.status,provider_http_status:probe.http_status??null,
+   provider_api:"JUPITER_METIS_V1_LEGACY",
+   provider_quote_received_at:route?probe.at:null,
+   provider_quote_context_slot:route?route.slot:null,
+   provider_control_pair:"WSOL_USDC",approvedForTrading:false,
+   note:"Read-only control quote: does not validate memecoin liquidity, fees, fills or buy/sell capability."});
+ }
  if(observed.length===0)return reply({ok:true,status:"TOKEN_NOT_IN_AUTHENTICATED_EVENTS",
   ...readiness,approvedForTrading:false});
- if(readiness.status!=="READY_TO_REQUEST_RESEARCH_QUOTES")
-  return reply({ok:true,...readiness,phase:"BEFORE_UPSTREAM_QUOTE",
-   note:"Never quote stale or future-dated signal as executable market opportunity."});
+ const admission=assessResearchQuoteAdmission(readiness);
+ if(!["FRESH_SOURCE_RESEARCH_QUOTE_ALLOWED","HISTORICAL_SOURCE_RESEARCH_QUOTE_ALLOWED"].includes(admission))
+  return reply({ok:true,status:admission,...readiness,
+   phase:"BEFORE_UPSTREAM_QUOTE",approvedForTrading:false,
+   note:"Untrusted timestamps or missing provider config block any quote request."});
+ // A *live* Jupiter quote of an *old observed mint* is RESEARCH ONLY.
+ // No historical market signal is treated as actionable after this point.
  const input=String(Math.round(stakeSol*1e9));
  const buy=await quote(key,WSOL,mint,input);
  if(!buy.ok)return reply({ok:true,status:buy.status,phase:"BUY",
@@ -68,7 +95,9 @@ Deno.serve(async(req:Request)=>{
  const pair=evaluatePair({mint,stakeSol,buy:buy.value,sell:sell.value,
   sellMinBuy:sellMinBuy.value,buyAt:buy.at,sellAt:sell.at,
   sellMinBuyAt:sellMinBuy.at});
- return reply({ok:true,...pair,mode:"SHADOW_READ_ONLY",provider:"JUPITER_METIS_V1",
+ return reply({ok:true,...pair,mode:"SHADOW_READ_ONLY",provider:"JUPITER_METIS_V1_LEGACY",
+  research_admission:admission,actionable_signal:false,
+  historical_source_only:admission==="HISTORICAL_SOURCE_RESEARCH_QUOTE_ALLOWED",
   ...{source_last_received_at:readiness.source_last_received_at,
      source_age_at_request_ms:readiness.source_age_ms,source_fresh_at_request:readiness.source_fresh},
   source_event_at:observed[0]?.received_ts||null,

@@ -346,7 +346,7 @@ function bind(){
   el("shadowLatencyBtn").onclick=loadShadowReport;
   el("pumpSwapQuoteBtn").onclick=loadPumpSwapQuoteLab;
   el("independentRouteBtn").onclick=loadIndependentRoute;
-  el("independentRouteStatusBtn").onclick=loadIndependentRouteReadiness;
+  el("independentRouteStatusBtn").onclick=function(){loadIndependentRouteReadiness({probe:true});};
   el("campaignStartBtn").onclick=startShadowCampaign;
   el("campaignViewEvidenceBtn").onclick=function(){
     var target=el("phaseTwoEvidenceCard");
@@ -847,20 +847,33 @@ function renderIndependentRouteReadiness(){
  const key=r.provider_configured?"chave Jupiter presente no servidor":"chave Jupiter ausente ou desconhecida";
  const age=Number.isFinite(r.source_age_ms)?
   "último evento há "+Math.round(r.source_age_ms/1000)+" s":"sem timestamp de evento verificável";
- if(r.status==="READY_TO_REQUEST_RESEARCH_QUOTES"){
-  box.textContent="FONTE RECENTE: "+age+" · "+key+
-   ". Pronto apenas para solicitar rotas de PESQUISA; preço e execução ainda não verificados.";
+ const probe=String(r.provider_probe_status||"NOT_TESTED");
+ if(probe==="CONTROL_ROUTE_VERIFIED"){
+  box.textContent="JUPITER RESPONDEU à consulta de controle SOL/USDC (API V1 legada). "+
+   "Evento Pulse: "+age+". Isso NÃO valida token, venda ou execução.";
+ }else if(probe==="KEY_NOT_CONFIGURED"){
+  box.textContent="JUPITER SEM CHAVE: configure JUPITER_API_KEY no Supabase. "+
+   "Histórico: "+age+". Nenhuma ordem foi enviada.";
+ }else if(probe==="UPSTREAM_HTTP_FAILURE"){
+  box.textContent="JUPITER NÃO RESPONDEU: HTTP "+String(r.provider_http_status||"desconhecido")+
+   " no teste de controle. Verifique a chave e o endpoint V1 legado.";
+ }else if(probe!=="NOT_TESTED"){
+  box.textContent="JUPITER TESTE: "+probe+". "+age+". Sem garantia de rota para memecoin.";
+ }else if(r.status==="READY_TO_REQUEST_RESEARCH_QUOTES"){
+  box.textContent="FEED RECENTE: "+age+" · "+key+
+   ". Chave ainda não testada. Clique para testar a conexão.";
  }else{
-  box.textContent="BLOQUEIO "+String(r.status||"NÃO DETERMINADO")+
-   ": "+age+" · "+key+". Não interpretar histórico como sinal executável.";
+  box.textContent="FEED HISTÓRICO: "+age+" · "+key+". "+
+   "Não há sinal de entrada atual. A cotação independente pode ser consultada "+
+   "apenas como pesquisa; clique para testar a Jupiter.";
  }
 }
-async function loadIndependentRouteReadiness(){
+async function loadIndependentRouteReadiness({probe=false}={}){
  if(!state.session?.user?.id||state.independentRouteReadinessBusy)return;
  const owner=state.session.user.id;
  state.independentRouteReadinessBusy=true;renderIndependentRouteReadiness();
  try{
-  const r=await sb.functions.invoke("pulse-independent-quote",{body:{action:"status"}});
+  const r=await sb.functions.invoke("pulse-independent-quote",{body:{action:probe?"probe_provider":"status"}});
   if(state.session?.user?.id!==owner)return;
   state.independentRouteReadiness=r.error||r.data?.ok!==true?
    {status:"READINESS_SOURCE_UNAVAILABLE",provider_configured:false}:
@@ -891,7 +904,9 @@ function renderIndependentRoute(){
   }
   return;
  }
- p.textContent="Três cotações SEQUENCIAIS em "+r.quote_gap_ms+" ms (slots "+
+ p.textContent=(r.historical_source_only?
+   "PESQUISA DE TOKEN ANTIGO — NÃO É SINAL DE COMPRA. ":"")+
+  "Três cotações SEQUENCIAIS em "+r.quote_gap_ms+" ms (slots "+
   [r.buy_slot,r.sell_slot,r.sell_min_buy_slot].join("/")+
   "). Entrada: "+r.stake_sol+" SOL; tokens esperados: "+r.buy_tokens_raw+
   ", mínimo indicado: "+r.buy_min_tokens_raw+

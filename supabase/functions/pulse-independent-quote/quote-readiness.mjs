@@ -25,3 +25,17 @@ export function assessQuoteReadiness({lastReceivedAt,nowMs,providerKeyConfigured
   return {...eligible,status:"QUOTE_PROVIDER_NOT_CONFIGURED"};
  return {...eligible,status:"READY_TO_REQUEST_RESEARCH_QUOTES"};
 }
+
+// A historical event establishes token provenance, not a *current* trade
+// signal. An independent CURRENT route quote may still be requested for research.
+// Stale trade alerts stay blocked by the original freshness assessment.
+export function assessResearchQuoteAdmission(readiness){
+ if(!readiness||typeof readiness!=="object"||
+    !readiness.provider_configured)
+   return "QUOTE_PROVIDER_NOT_CONFIGURED";
+ if(readiness.status==="READY_TO_REQUEST_RESEARCH_QUOTES")
+   return "FRESH_SOURCE_RESEARCH_QUOTE_ALLOWED";
+ if(readiness.status==="SOURCE_TOO_OLD")
+   return "HISTORICAL_SOURCE_RESEARCH_QUOTE_ALLOWED";
+ return "UNTRUSTED_SOURCE_TIMESTAMP";
+}

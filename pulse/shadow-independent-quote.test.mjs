@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {assessQuoteReadiness,assessResearchQuoteAdmission,QUOTE_SOURCE_MAX_AGE_MS}
+ from "../supabase/functions/pulse-independent-quote/quote-readiness.mjs";
 import {WSOL,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair} from "../supabase/functions/pulse-independent-quote/quote-guard.mjs";
 const mint="BMHrH25cgc7tcKyHLBBXAyCeLkU66REXwmAKbmjspump";
 const make=(i,o,n,p,slot)=>({inputMint:i,outputMint:o,inAmount:n,outAmount:p,
@@ -77,9 +79,33 @@ test("status checks JWT/RLS and quote rejects stale data before upstream calls",
    html=readFileSync(new URL("./index.html",import.meta.url),"utf8");
  assert.match(edge,/statusOnly=body\?\.action==="status"/);
  assert.match(edge,/user_id:"eq\."\+user\.id/);
- assert.match(edge,/readiness\.status!=="READY_TO_REQUEST_RESEARCH_QUOTES"/);
- assert.ok(edge.indexOf("readiness.status!==")<edge.indexOf("const buy=await quote("));
+ assert.match(edge,/assessResearchQuoteAdmission\(readiness\)/);
+ assert.ok(edge.indexOf("assessResearchQuoteAdmission(readiness)")<edge.indexOf("const buy=await quote("));
+ assert.match(edge,/action:"probe_provider"/);
+ assert.match(edge,/verifyRoute\(probe.value,WSOL,USDC,"10000000"\)/);
  assert.match(dashboard,/loadIndependentRouteReadiness/);
  assert.match(html,/id="independentRouteStatusBtn"/);
  assert.doesNotMatch(edge,/sendTransaction\s*\(/);
+});
+
+test("old observed token can request NEW independent research quote, NEVER current copy signal",()=>{
+ const now=Date.parse("2026-10-13T04:30:00Z");
+ const recent=assessQuoteReadiness({lastReceivedAt:new Date(now-30000).toISOString(),nowMs:now,providerKeyConfigured:true});
+ const stale=assessQuoteReadiness({lastReceivedAt:new Date(now-2*QUOTE_SOURCE_MAX_AGE_MS).toISOString(),nowMs:now,providerKeyConfigured:true});
+ assert.equal(assessResearchQuoteAdmission(recent),"FRESH_SOURCE_RESEARCH_QUOTE_ALLOWED");
+ assert.equal(assessResearchQuoteAdmission(stale),"HISTORICAL_SOURCE_RESEARCH_QUOTE_ALLOWED");
+ assert.equal(stale.source_fresh,false);
+ assert.equal(stale.approvedForTrading,false);
+ assert.equal(assessResearchQuoteAdmission({...stale,provider_configured:false}),"QUOTE_PROVIDER_NOT_CONFIGURED");
+ assert.equal(assessResearchQuoteAdmission({...stale,status:"SOURCE_CLOCK_AHEAD"}),"UNTRUSTED_SOURCE_TIMESTAMP");
+ assert.equal(assessResearchQuoteAdmission(null),"QUOTE_PROVIDER_NOT_CONFIGURED");
+});
+test("probe is read-only, authenticated and disconnected from a trading instruction",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ assert.match(edge,/providerProbe=body\?\.action==="probe_provider"/);
+ assert.match(edge,/if\(providerProbe\)/);
+ assert.ok(edge.indexOf('if(!check?.ok)')<edge.indexOf('if(providerProbe)'));
+ assert.match(ui,/TESTAR CONEXÃO|probe_provider/);
+ assert.doesNotMatch(edge,/sendRawTransaction|signTransaction|sendTransaction/);
 });

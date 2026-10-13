@@ -440,6 +440,7 @@
       </article>
       <article class="card shadow-analysis" id="independentRouteCard" aria-label="Cotação independente de rota SHADOW">
        <div class="card-head"><div><span class="kicker">ETAPA 1/5 · PREÇO EXECUTÁVEL · EM ANDAMENTO</span><h2>Rota independente: cotar entrada + saída</h2></div></div>
+       <p class="shadow-analysis-note">O token observado pode ser antigo. A Jupiter cota o mercado no momento da consulta, exclusivamente como pesquisa: nenhum evento antigo vira sinal atual. A rota Metis V1 é LEGADA e não é um executor operacional.</p>
        <p class="shadow-analysis-note">Teste sob demanda com três cotações independentes: compra, venda da quantidade esperada e venda da quantidade mínima indicada pelo slippage da compra. As cotações são sequenciais e NÃO garantem fills ou preços futuros.</p>
        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
          <label for="independentRouteMint">Token</label>
@@ -450,7 +451,7 @@
        </div>
        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
         <p id="independentRouteReadiness" class="shadow-analysis-note" style="flex:1">Consultando frescor do feed e configuração do provedor…</p>
-        <button id="independentRouteStatusBtn" class="scanner-btn" type="button">VERIFICAR FONTE / PROVEDOR</button>
+        <button id="independentRouteStatusBtn" class="scanner-btn" type="button">TESTAR CONEXÃO JUPITER</button>
        </div>
        <p id="independentRouteStatus" class="shadow-analysis-note">Selecione um token observado para consultar. Nenhuma cotação de execução foi comprovada.</p>
        <div class="table-wrap"><table><thead><tr>
