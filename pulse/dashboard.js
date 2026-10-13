@@ -1058,8 +1058,9 @@ function renderJupiterV2CostStudy(r){
   "Diferença roundtrip cotada (sem despesas externas): "+
   c.indicative_quote_roundtrip_difference_sol+" SOL.\n"+
   "ESTIMATED/HYPOTHETICAL · "+scenarios+".\n"+
-  "ATA/rent: "+rentText+". PRIORIDADE / JITO / TRANSFER FEES / falhas / MEV: "+
-  "MISSING, não foram deduzidos como despesas verificadas.\n"+
+  "ATA/rent: "+rentText+
+  ". Taxa Token-2022: "+String(c.external_costs?.token2022_transfer_fee?.status||"MISSING")+
+  ". PRIORIDADE / JITO / falhas / MEV: MISSING; não deduzidos como custos observados.\n"+
   "EXPLÍCITO: "+String(ready?.status||"FILL_NOT_VERIFIED")+
   " · cobertura "+String(ready?.study_coverage||"PARTIAL")+
   " · idade da quote de venda "+String(ready?.quote_age_on_response_ms??"—")+

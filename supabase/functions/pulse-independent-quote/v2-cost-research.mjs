@@ -77,7 +77,18 @@ export function buildV2CostResearch(quote,{mintProfile=null,rentLamports=null}={
           mintProfile?.token_program==="SPL_TOKEN"?String(rentLamports):null,
         warning:"Rent is conditional and potentially recoverable, not an automatic nonrecoverable swap fee."
       },
-      token2022_transfer_fee:{status:"MISSING_TOKEN_PROGRAM_UNCHECKED"},
+      token2022_transfer_fee:{
+        status:mintProfile?.token_program==="SPL_TOKEN"?
+          "NOT_APPLICABLE_LEGACY_SPL":
+          mintProfile?.token_program==="TOKEN_2022"&&
+          mintProfile?.transfer_fee_verified===true?
+           "NO_TOKEN_2022_TRANSFER_FEE_EXTENSION_VERIFIED":
+           mintProfile?.transfer_fee_config_present===true?
+            "TRANSFER_FEE_CONFIG_PRESENT_EPOCH_AND_ROUTE_UNVERIFIED":
+            "MISSING_TOKEN_2022_EXTENSION_PROOF",
+        included_in_route_quote_unknown:true,
+        additional_fee_subtracted:false
+      },
       compute_units:{status:"MISSING"},failure_fee:{status:"MISSING"},
       mev_and_inclusion_slippage:{status:"MISSING"}
     },

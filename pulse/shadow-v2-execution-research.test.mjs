@@ -154,3 +154,20 @@ test("Token-2022 omitted or malformed extension list stays UNVERIFIED",()=>{
  assert.equal(x.transfer_fee_config_present,true);
  assert.equal(x.transfer_fee_status,"TOKEN_2022_TRANSFER_FEE_CONFIG_PRESENT_REQUIRES_EPOCH_CHECK");
 });
+
+test("cost ledger never treats verified absent Token-2022 transfer fee as MISSING",()=>{
+ const base={status:"V2_TWO_INDICATIVE_QUOTES",stake_sol:0.01,sell_sol_raw:"9727198",
+  sell_min_sol_raw:"9630000",roundtrip_diff_lamports:"-272802"};
+ const good=buildV2CostResearch(base,{mintProfile:{
+  token_program:"TOKEN_2022",decimals_verified:true,transfer_fee_verified:true,
+  transfer_fee_config_present:false}});
+ assert.equal(good.external_costs.token2022_transfer_fee.status,
+  "NO_TOKEN_2022_TRANSFER_FEE_EXTENSION_VERIFIED");
+ assert.equal(good.external_costs.token2022_transfer_fee.additional_fee_subtracted,false);
+ const present=buildV2CostResearch(base,{mintProfile:{
+  token_program:"TOKEN_2022",decimals_verified:true,transfer_fee_verified:false,
+  transfer_fee_config_present:true}});
+ assert.equal(present.external_costs.token2022_transfer_fee.status,
+  "TRANSFER_FEE_CONFIG_PRESENT_EPOCH_AND_ROUTE_UNVERIFIED");
+ assert.equal(present.costsComplete,false);
+});
