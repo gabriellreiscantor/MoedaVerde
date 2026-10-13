@@ -832,30 +832,40 @@ function renderTargetedSeries(){
 
 function renderIndependentRoute(){
  const p=el("independentRouteStatus"),button=el("independentRouteBtn"),
-  mint=el("independentRouteMint");
- if(!p||!button||!mint)return;
+  mint=el("independentRouteMint"),body=el("independentRouteStressRows");
+ if(!p||!button||!mint||!body)return;
  button.disabled=!!state.independentRouteBusy||!mint.value;
- button.textContent=state.independentRouteBusy?"CONSULTANDO…":"CONSULTAR COMPRA E VENDA";
- if(state.independentRouteBusy){
-  p.textContent="Consultando duas rotas sequencialmente. Nenhuma transação será construída ou enviada.";return;
- }
+ button.textContent=state.independentRouteBusy?"CONSULTANDO TRÊS ROTAS…":"COTAR COMPRA + 2 VENDAS";
  const r=state.independentRoute;
- if(!r){p.textContent="Selecione um token observado para consultar. Nenhuma cotação de execução foi comprovada.";return;}
- if(r.status==="QUOTE_PROVIDER_NOT_CONFIGURED"){
-  p.textContent="BLOQUEIO DE PROVEDOR: chave gratuita JUPITER_API_KEY ainda não configurada como segredo no Supabase. Nenhum preço foi inventado.";return;
+ if(!r||r.status!=="THREE_SEQUENTIAL_INDICATIVE_QUOTES"){
+  body.innerHTML="<tr><td colspan='4' class='empty'>Sem três cotações comparáveis. Nenhuma operação realizada.</td></tr>";
+  if(state.independentRouteBusy){
+   p.textContent="Consultando SOL → token, venda do token esperado e venda da quantidade mínima. Somente leitura.";
+  }else if(!r){
+   p.textContent="Selecione um token observado. A Jupiter precisa de uma chave API privada no Supabase.";
+  }else if(r.status==="QUOTE_PROVIDER_NOT_CONFIGURED"){
+   p.textContent="BLOQUEIO: JUPITER_API_KEY ainda não configurada no backend. Sem cotação inventada.";
+  }else{
+   p.textContent="Consulta indisponível ou não comparável: "+String(r.status||"FALHA")+
+    (r.phase?" (etapa "+String(r.phase)+")":"")+". Sem sinal de compra.";
+  }
+  return;
  }
- if(r.status!=="SEQUENTIAL_INDICATIVE_QUOTES"){
-  p.textContent="Sem par válido de cotações independentes: "+String(r.status||"FALHA")+
-   (r.phase?" ("+String(r.phase)+")":"")+". Não permite concluir lucro ou operar.";return;
- }
- p.textContent="Entrada "+r.stake_sol+" SOL → "+r.buy_tokens_raw+
-  " unidades mínimas de token (cotação); venda posterior INDICATIVA: "+
-  r.sell_sol+" SOL, mínimo da rota com slippage "+r.sell_min_sol+
-  " SOL. Diferença de ida e volta: "+r.roundtrip_difference_sol+
-  " SOL. Após custo adicional HIPOTÉTICO de "+r.additional_cost_stress_sol+
-  " SOL: "+r.estimated_after_extra_cost_sol+" SOL. Slots "+
-  r.buy_slot+"/"+r.sell_slot+", intervalo "+r.quote_gap_ms+
-  " ms. Não é P/L, operação executada ou promessa de preenchimento.";
+ p.textContent="Três cotações SEQUENCIAIS em "+r.quote_gap_ms+" ms (slots "+
+  [r.buy_slot,r.sell_slot,r.sell_min_buy_slot].join("/")+
+  "). Entrada: "+r.stake_sol+" SOL; tokens esperados: "+r.buy_tokens_raw+
+  ", mínimo indicado: "+r.buy_min_tokens_raw+
+  ". Venda da quantidade esperada: "+r.sell_sol+" SOL; recotação de venda da quantidade mínima: "+
+  r.minimum_buy_requoted_sell_sol+" SOL. Nenhuma foi executada.";
+ const stress=Array.isArray(r.stress_scenarios)?r.stress_scenarios:[];
+ body.innerHTML=stress.map(function(x){
+  const normal=Number(x.normal_after_cost_sol),minimum=Number(x.minimum_buy_after_cost_sol);
+  const cls=v=>Number.isFinite(v)?(v>0?"decision-pass":"decision-skip"):"";
+  const fmt=v=>Number.isFinite(Number(v))?esc(String(v))+" SOL":"—";
+  return "<tr><td>"+fmt(x.additional_cost_sol)+"</td><td class='"+cls(normal)+"'>"+
+   fmt(x.normal_after_cost_sol)+"</td><td class='"+cls(minimum)+"'>"+
+   fmt(x.minimum_buy_after_cost_sol)+"</td><td>HIPÓTESE</td></tr>";
+ }).join("")||"<tr><td colspan='4' class='empty'>Dados de stress indisponíveis.</td></tr>";
 }
 function populateIndependentMints(){
  const select=el("independentRouteMint");if(!select)return;

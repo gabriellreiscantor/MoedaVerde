@@ -38,6 +38,7 @@ export function evaluatePair({mint,stakeSol,buy,sell,sellMinBuy,buyAt,sellAt,sel
  // Hypothetical buy at its quoted minimum-output threshold, then a NEW sell quote.
  // Not a guarantee, not a confirmed buy, and not an executable sell after a fill.
  const floorRequote=BigInt(c.out)-stake;
+ const sol=v=>(Number(v)/1e9).toFixed(9);
  const stressScenarios=COST_STRESS_CASES.map(extra=>({
   additional_cost_sol:sol(extra),
   normal_after_cost_sol:sol(estimated-extra),
@@ -45,7 +46,6 @@ export function evaluatePair({mint,stakeSol,buy,sell,sellMinBuy,buyAt,sellAt,sel
   normal_still_positive:estimated>extra,
   minimum_buy_still_positive:floorRequote>extra
  }));
- const sol=v=>(Number(v)/1e9).toFixed(9);
  return {status:"THREE_SEQUENTIAL_INDICATIVE_QUOTES",approvedForTrading:false,
   fillVerified:false,costsComplete:false,sellAfterRealBuy:false,
   mint,stake_sol:stakeSol,buy_tokens_raw:a.out,buy_min_tokens_raw:a.min,
