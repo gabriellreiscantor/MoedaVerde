@@ -1,7 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair,evaluateBuyOnly} from "./quote-guard.mjs";
 import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readiness.mjs";
-import {PublicKey} from "npm:@solana/web3.js@1.98.4";
+import {PublicKey,VersionedTransaction} from "npm:@solana/web3.js@1.98.4";
+import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch}
+ from "./v2-tx-preview.mjs";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
 import {makeV2QuoteUrl,validateV2Price,evaluateV2Roundtrip,classifyV2HttpFailure} from "./jupiter-v2-research.mjs";
 import {buildV2CostResearch,auditV2ExecutionReadiness} from "./v2-cost-research.mjs";
@@ -201,7 +203,8 @@ Deno.serve(async(req:Request)=>{
  const sellResearch=body?.action==="quote_exit";
  const venueProbe=body?.action==="probe_venue";
  const quoteV2Research=body?.action==="quote_jupiter_v2";
- const needsWalletProof=buyOnly||sellResearch||venueProbe||quoteV2Research;
+ const txV2Research=body?.action==="preview_jupiter_v2_transaction";
+ const needsWalletProof=buyOnly||sellResearch||venueProbe||quoteV2Research||txV2Research;
  const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
  if(!statusOnly&&!providerProbe&&!needsWalletProof&&body?.action!=null)
   return reply({ok:false,status:"INVALID_QUOTE_ACTION"},400);
@@ -390,6 +393,82 @@ Deno.serve(async(req:Request)=>{
    validated_executable_route:false,actionable_signal:false,
    executable:false,approvedForTrading:false,
    note:"Verified account state is not a fee-inclusive executable buy/sell quote. No swaps, signatures or transactions."});
+ }
+ if(txV2Research){
+  // Explicit opt-in via API action only; NOT linked to a visible trade button.
+  // The user supplies a RESEARCH public key, never an observed big-player key.
+  // We cannot prove ownership of an address without a signature.
+  const taker=body?.research_taker;
+  if(body?.research_only!==true||typeof taker!=="string"||taker===wallet)
+   return reply({ok:false,status:"RESEARCH_PUBLIC_TAKER_REQUIRED",approvedForTrading:false},400);
+  let researchPk:PublicKey;
+  try{researchPk=new PublicKey(taker);
+   if(!PublicKey.isOnCurve(researchPk.toBytes()))
+    return reply({ok:false,status:"RESEARCH_TAKER_NOT_ON_CURVE",approvedForTrading:false},400);
+  }catch{return reply({ok:false,status:"RESEARCH_TAKER_INVALID",approvedForTrading:false},400);}
+  // Both the observed wallet and mint have already passed the same
+  // session, event provenance and enabled-wallet RLS checks as quote_v2.
+  const txAmount=String(Math.round(stakeSol*1e9));
+  const url=makeV2TxPreviewUrl({mint,amount:txAmount,
+   researchTaker:researchPk.toBase58(),observedWallet:wallet});
+  if(!url)return reply({ok:false,status:"RESEARCH_PREVIEW_PARAMS_INVALID",
+   approvedForTrading:false},400);
+  if(!key)return reply({ok:true,status:"V2_KEY_NOT_CONFIGURED",approvedForTrading:false});
+  let order:any=null;
+  try{
+   const upstream=await fetch(url,{method:"GET",
+    headers:{"x-api-key":key},signal:AbortSignal.timeout(8000)});
+   if(!upstream.ok)return reply({ok:true,status:classifyV2HttpFailure(upstream.status),
+    http_status:upstream.status,approvedForTrading:false});
+   order=await upstream.json();
+  }catch{return reply({ok:true,status:"V2_ORDER_NETWORK_FAILURE",approvedForTrading:false});}
+  const classified=classifyV2PreparedOrder(order,{mint,amount:txAmount});
+  if(!classified.assembled)return reply({ok:true,...classified,
+   mode:"SHADOW_READ_ONLY",request_id_disclosed:false});
+  let message:any,tx:any,serialized:string;
+  try{
+   const bytes=Uint8Array.from(atob(order.transaction),c=>c.charCodeAt(0));
+   if(bytes.length>1232||bytes.length<80)throw Error("Transaction bounds");
+   tx=VersionedTransaction.deserialize(bytes);
+   if(tx.version!==0)throw Error("Unsupported Solana transaction version");
+   message=tx.message;
+   const msgBytes=message.serialize();
+   serialized=btoa(String.fromCharCode(...msgBytes));
+  }catch{return reply({ok:true,status:"ASSEMBLED_TRANSACTION_UNREADABLE",
+   approvedForTrading:false,trade_executed:false});}
+  const txInfo={version:0,requiredSignatures:message.header.numRequiredSignatures,
+   compiledInstructions:message.compiledInstructions.length,
+   lookupTableCount:message.addressTableLookups.length,
+   messageSizeBytes:message.serialize().length};
+  const rpc=Deno.env.get("SOLANA_RPC_URL")?.trim()||"https://api.mainnet-beta.solana.com";
+  const rpcCall=async(method:string,params:any[])=>{
+   if(!rpc.startsWith("https://"))return null;
+   try{
+    const res=await fetch(rpc,{method:"POST",headers:{"Content-Type":"application/json"},
+     signal:AbortSignal.timeout(4500),
+     body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+    return res.ok?await res.json():null;
+   }catch{return null;}
+  };
+  // Solana simulation is read-only: no signature verification, no broadcast.
+  // Never send the assembled tx to Jupiter /execute or Solana sendTransaction.
+  const [feeRpc,simulationRpc]=await Promise.all([
+   rpcCall("getFeeForMessage",[serialized,{commitment:"confirmed"}]),
+   rpcCall("simulateTransaction",[order.transaction,
+    {encoding:"base64",sigVerify:false,replaceRecentBlockhash:true,
+     commitment:"confirmed"}])
+  ]);
+  const preview=evaluateV2TransactionResearch({
+   orderStatus:classified,txInfo,feeRpc,simulationRpc});
+  // Do not log or return taker address, assembled transaction, requestId,
+  // RPC logs, raw token data, or auth credentials.
+  console.info("PULSE_V2_UNSIGNED_TX_PREVIEW",JSON.stringify({
+   status:preview.status,fee_checked:preview.rpc_fee_for_message?.status==="RPC_FEE_ESTIMATED_FOR_THIS_MESSAGE",
+   simulated:preview.rpc_simulation?.status==="SIMULATED_WITHOUT_RPC_ERROR",
+   broadcast:false}));
+  return reply({ok:true,...preview,mode:"SHADOW_READ_ONLY",
+   research_only:true,source_wallet_is_historical:true,
+   actionable_signal:false,approvedForTrading:false});
  }
  const admission=assessResearchQuoteAdmission(readiness);
  if(!["FRESH_SOURCE_RESEARCH_QUOTE_ALLOWED","HISTORICAL_SOURCE_RESEARCH_QUOTE_ALLOWED"].includes(admission))
