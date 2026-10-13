@@ -55,10 +55,38 @@ test("ranking is observational and never approves wallets, even with simulated P
  assert.equal(res.rows[0].worstMarkoutPct,-55);
  assert.equal(res.rows[0].shadowCount,2);
  assert.equal(res.rows[0].costIncomplete,1);
+ assert.equal(res.rows[0].copyability.sampledSignals,1);
+ assert.equal(res.rows[0].copyability.sampledUtcDays,1);
+ assert.equal(res.rows[0].copyability.missingTargets,0);
+ assert.equal(res.rows[0].copyability.targets.ms5.medianObservedMarkoutPct,16);
+ assert.equal(res.rows[0].copyability.targets.ms15.medianObservedMarkoutPct,-31);
+ assert.equal(res.rows[0].copyability.targets.ms30.medianObservedMarkoutPct,-55);
+ assert.equal(res.rows[0].copyability.targets.ms30.coveragePct,100);
+ assert.equal(res.rows[0].copyability.executableFillsProven,0);
  assert.equal(res.rows[0].edgeStatus,"NOT_PROVEN");
  assert.equal(res.rows[0].approvedForTrading,false);
  assert.ok(res.rows[0].blockers.includes("CUSTOS_SHADOW_INCOMPLETOS"));
  assert.equal(res.rows[1].stage,"AMOSTRA_INICIAL");
+});
+test("censored targets stay in the denominator and duplicate windows cannot fabricate evidence",()=>{
+ const a=sample();
+ a.provider_status.prospective_tape.subscription_ack_not_verified=true;
+ const b=sample();
+ b.provider_status.prospective_tape.subscription_ack_not_verified=true;
+ b.provider_status.prospective_tape.followups[0].signal_signature="distinct-signal";
+ b.provider_status.prospective_tape.followups[0].followups=[];
+ const res=buildWalletResearchRanking({tapes:[a,a,b]});
+ const c=res.rows.find(x=>x.address===WALLET_A).copyability;
+ assert.equal(c.sampledSignals,2);
+ assert.equal(c.signalsWithObservedMark,1);
+ assert.equal(c.missingTargets,3);
+ assert.equal(c.targets.ms5.observed,1);
+ assert.equal(c.targets.ms5.censored,1);
+ assert.equal(c.targets.ms5.coveragePct,50);
+ assert.equal(c.targets.ms30.coveragePct,50);
+ assert.equal(c.unverifiedAckSignalCount,2);
+ assert.equal(c.status,"NOT_PROVEN");
+ assert.equal(c.executableFillsProven,0);
 });
 test("missing provenance, fake fills and invalid marks never count as independent price evidence",()=>{
  const invalid=sample();
@@ -119,6 +147,8 @@ test("Home and Big Players render the same authenticated, read-only research ran
  assert.match(js,/buildWalletResearchRanking\(/);
  assert.match(html,/NÃO é ranking de lucro/);
  assert.match(js,/NÃO PROVADO/);
+ assert.match(js,/Cobertura 5\/15\/30s/);
+ assert.match(js,/alvos censurados/);
  assert.match(css,/\.ref-ranking-panel/);
  assert.doesNotMatch(js,/function renderWalletRanking\([\s\S]*?function renderOperationalHome\(\)\{[\s\S]*?sendTransaction/);
 });

@@ -132,6 +132,16 @@ function renderWalletRanking(){
  }).join("")||"<p class='ref-subdued'>Nenhuma carteira candidata encontrada na amostra.</p>";
  detail.innerHTML=r.rows.slice(0,25).map(function(w,i){
   const marks=w.marks5+"/"+w.marks15+"/"+w.marks30;
+  const c=w.copyability;
+  const coverage=c?.sampledSignals?["ms5","ms15","ms30"].map(function(t){
+   return c.targets[t].observed+"/"+c.sampledSignals;
+  }).join(" · "):"—";
+  const markout=c?.sampledSignals?["ms5","ms15","ms30"].map(function(t){
+   const v=c.targets[t].medianObservedMarkoutPct;
+   return v==null?"—":(v>=0?"+":"")+v.toFixed(2)+"%";
+  }).join(" · "):"—";
+  const ack=c?.unverifiedAckSignalCount?
+   " · "+c.unverifiedAckSignalCount+" sinais sem ACK explícito":"";
   const shadow=w.shadowCount?String(w.shadowCount)+" simulações"+
    (w.costIncomplete?" · custo parcial":" · custos declarados"):"Sem simulação";
   return "<tr><td><strong>"+(i+1)+"</strong> · triagem</td>"+
@@ -139,7 +149,10 @@ function renderWalletRanking(){
    esc(short(w.address,8))+"</small></td>"+
    "<td>"+w.scanCount+" scans · "+w.distinctMints+" tokens</td>"+
    "<td>"+w.signalCount+" sinais · 5/15/30s: "+marks+
-   "<small class='ref-rank-sub'>Marcas ↑ "+w.positiveMarks+" / ↓ "+w.negativeMarks+"</small></td>"+
+   "<small class='ref-rank-sub'>Marcas ↑ "+w.positiveMarks+" / ↓ "+w.negativeMarks+"</small>"+
+   "<small class='ref-rank-sub'>Cobertura 5/15/30s: "+esc(coverage)+" · "+(c?.sampledUtcDays||0)+" dia(s) UTC</small>"+
+   "<small class='ref-rank-sub'>Variação mediana observada 5/15/30s: "+esc(markout)+" (não é P/L)</small>"+
+   "<small class='ref-rank-sub'>"+esc((c?.missingTargets||0)+" alvos censurados"+ack+" · preços não executáveis")+"</small></td>"+
    "<td>"+esc(shadow)+"</td>"+
    "<td><span class='ref-ranking-unproven'>NÃO PROVADO</span><small class='ref-rank-sub'>"+
    label(w)+" · sem execução validada</small></td></tr>";

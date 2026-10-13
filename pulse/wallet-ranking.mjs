@@ -24,6 +24,8 @@ export function buildWalletResearchRanking({
     scanCount:0,distinctMints:0,scannerBuys:0,scannerVolumeSol:0,
     lastSeenAt:null,qualified:"ONE_SCAN_ONLY",
     signalIds:new Set(),markIds:new Set(),marks5:0,marks15:0,marks30:0,
+    sampledSignals:new Set(),sampledDays:new Set(),unverifiedAckSignals:new Set(),
+    observedMarkouts:{5000:[],15000:[],30000:[]},observedLatenessMs:[],
     positiveMarks:0,negativeMarks:0,worstMarkoutPct:null,
     shadowCount:0,costIncomplete:0
    });
@@ -59,9 +61,16 @@ export function buildWalletResearchRanking({
    const r=acquire(sample?.wallet);
    if(!r||sample?.baseline_valid!==true||
       typeof sample.signal_signature!=="string"||
-      !sample.signal_signature||sample.executable_fill!==false)continue;
+      !sample.signal_signature||sample.executable_fill!==false||
+      sample.signal_eligible_for_followup===false)continue;
    const signalTs=Date.parse(sample.signal_received_ts||"");
    if(!Number.isFinite(signalTs))continue;
+   // Denominator includes verified eligible baselines with censored/missing marks.
+   // A signal with no later price must NOT disappear from coverage statistics.
+   r.sampledSignals.add(sample.signal_signature);
+   r.sampledDays.add(new Date(signalTs).toISOString().slice(0,10));
+   if(tape.subscription_ack_not_verified===true)
+    r.unverifiedAckSignals.add(sample.signal_signature);
    for(const mark of Array.isArray(sample.followups)?sample.followups:[]){
     const delay=Number(mark?.target_delay_ms);
     const pct=Number(mark?.markout_pct);
@@ -81,6 +90,8 @@ export function buildWalletResearchRanking({
     const k=sample.signal_signature+":"+delay;
     if(r.markIds.has(k))continue;
     r.markIds.add(k);
+    r.observedMarkouts[delay].push(pct);
+    r.observedLatenessMs.push(Math.max(0,observedDelay-delay));
     if(delay===5000)r.marks5++;
     if(delay===15000)r.marks15++;
     if(delay===30000)r.marks30++;
@@ -98,6 +109,11 @@ export function buildWalletResearchRanking({
   // to priority; partial execution costs invalidate all profitability claims.
   if(t.cost_model_status!=="COMPLETE")r.costIncomplete++;
  }
+ const median=(values)=>{
+  if(!values.length)return null;
+  const sorted=[...values].sort((a,b)=>a-b),mid=Math.floor(sorted.length/2);
+  return sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2;
+ };
  const rows=[...map.values()].map(r=>{
   const recurring=r.scanCount>=2&&r.distinctMints>=2;
   const evidence=r.signalIds.size;
@@ -111,6 +127,20 @@ export function buildWalletResearchRanking({
   );
   const stage=recurring?(evidence?"RECORRENTE_COM_MARCAS":"RECORRENTE"):
     evidence?"PRECO_OBSERVADO":"AMOSTRA_INICIAL";
+  const sampled=r.sampledSignals.size;
+  const target=(ms,count)=>({
+   observed:count,censored:Math.max(0,sampled-count),
+   coveragePct:sampled?100*count/sampled:null,
+   medianObservedMarkoutPct:median(r.observedMarkouts[ms])
+  });
+  const copyability={
+   status:"NOT_PROVEN",sampledSignals:sampled,signalsWithObservedMark:evidence,
+   sampledUtcDays:r.sampledDays.size,missingTargets:Math.max(0,3*sampled-(r.marks5+r.marks15+r.marks30)),
+   targets:{ms5:target(5000,r.marks5),ms15:target(15000,r.marks15),ms30:target(30000,r.marks30)},
+   medianObservedLatenessMs:median(r.observedLatenessMs),
+   unverifiedAckSignalCount:r.unverifiedAckSignals.size,
+   executableFillsProven:0,costsComplete:false
+  };
   return {
     address:r.address,alias:r.alias,registryCategory:r.registryCategory,
     registryEnabled:r.registryEnabled,scanCount:r.scanCount,
@@ -119,7 +149,7 @@ export function buildWalletResearchRanking({
     signalCount:evidence,marks5:r.marks5,marks15:r.marks15,
     marks30:r.marks30,positiveMarks:r.positiveMarks,
     negativeMarks:r.negativeMarks,worstMarkoutPct:r.worstMarkoutPct,
-    shadowCount:r.shadowCount,costIncomplete:r.costIncomplete,
+    shadowCount:r.shadowCount,costIncomplete:r.costIncomplete,copyability,
     edgeStatus:"NOT_PROVEN",approvedForTrading:false,
     // No wallet is approved even with many simulated wins.
     blockers:[
@@ -142,6 +172,6 @@ export function buildWalletResearchRanking({
     withShadowSamples:rows.filter(r=>r.shadowCount>0).length,
     approvedForTrading:0
   },
-  sourceDisclosure:"Recorrência é observada por scan. Marcas 5/15/30s vêm de trades de outras wallets, não de fills nossos. Custos de execução, atraso e trajetória de saída ainda não foram validados. Ranking ordena prioridade de pesquisa, não retorno esperado."
+  sourceDisclosure:"Cobertura 5/15/30s = marcas válidas / sinais elegíveis amostrados, incluindo alvos censurados no denominador. Variações medianas vêm de trades de terceiros, NÃO são lucro copiável. ACK de subscription, preço executável, custos completos, atraso de transação e trajetória de saída NÃO foram provados. Ranking ordena prioridade de pesquisa, nunca retorno esperado."
  };
 }
