@@ -30,18 +30,24 @@ export function validateV2Price(x,{inputMint,outputMint,amount}={}){
  if(x.transaction!==null&&x.transaction!==undefined)
   return {status:"V2_QUOTE_ONLY_CONTRACT_VIOLATION",approvedForTrading:false};
  const feeBps=Number.isSafeInteger(x.feeBps)&&x.feeBps>=0&&x.feeBps<=10000?x.feeBps:null;
+ const platform=x.platformFee;
+ const platformFeeBps=Number.isSafeInteger(platform?.feeBps)&&
+   platform.feeBps>=0&&platform.feeBps<=10000?platform.feeBps:null;
+ const platformFeeRaw=(typeof platform?.amount==="string"&&/^[0-9]+$/.test(platform.amount))?
+   platform.amount:null;
  const impact=typeof x.priceImpact==="number"&&Number.isFinite(x.priceImpact)?
   x.priceImpact:null;
  return {status:"V2_QUOTE_INDICATIVE",inputMint,outputMint,in_raw:amount,
   out_raw:String(out),min_out_raw:String(min),router:x.router,
   slippage_bps:slip,fee_bps:feeBps,
   fee_mint:typeof x.feeMint==="string"?x.feeMint:null,
+  platform_fee_bps:platformFeeBps,platform_fee_raw:platformFeeRaw,
   price_impact_percentage_points:impact,
   // Without a taker: gas, ATA rent and priority fee are NOT wallet-specific.
   transaction_exists:false,executable:false,approvedForTrading:false,
   costsComplete:false,fillVerified:false};
 }
-export function evaluateV2Roundtrip({mint,stakeSol,buy,sell,buyAt,sellAt,sourceBuyReceivedAt}={}){
+export function evaluateV2Roundtrip({mint,stakeSol,buy,sell,sellAtMinBuy,buyAt,sellAt,sellMinBuyAt,sourceBuyReceivedAt}={}){
  const reject=(code)=>({status:code,approvedForTrading:false,fillVerified:false,
   executable:false,trade_executed:false});
  if(!validMint(mint)||!STAKES.includes(stakeSol))
@@ -58,6 +64,18 @@ export function evaluateV2Roundtrip({mint,stakeSol,buy,sell,buyAt,sellAt,sourceB
  const observed=Date.parse(sourceBuyReceivedAt||"");
  if(!Number.isFinite(observed)||observed>Date.now()+2000)
   return reject("V2_SOURCE_TIMESTAMP_UNTRUSTED");
+ let minBuyExit=null,minBuyStatus="NOT_REQUESTED";
+ if(sellAtMinBuy){
+  const m=validateV2Price(sellAtMinBuy,{inputMint:mint,outputMint:WSOL,
+   amount:b.min_out_raw});
+  const t3=Date.parse(sellMinBuyAt||"");
+  if(m.status==="V2_QUOTE_INDICATIVE"&&Number.isFinite(t3)&&
+     t3>=t2&&t3-t1<=10000&&Date.now()-t3<=10000){
+   minBuyExit=m;
+   minBuyStatus="THIRD_INDICATIVE_EXIT_VALIDATED";
+  }else minBuyStatus=m.status==="V2_QUOTE_INDICATIVE"?
+   "V2_MIN_BUY_SELL_QUOTE_STALE":m.status;
+ }
  const diff=BigInt(s.out_raw)-stake;
  return {
   status:"V2_TWO_INDICATIVE_QUOTES",provider:"JUPITER_SWAP_V2_ORDER_QUOTE_ONLY",
@@ -67,8 +85,15 @@ export function evaluateV2Roundtrip({mint,stakeSol,buy,sell,buyAt,sellAt,sourceB
   buy_router:b.router,sell_router:s.router,
   buy_fee_bps:b.fee_bps,sell_fee_bps:s.fee_bps,
   buy_fee_mint:b.fee_mint,sell_fee_mint:s.fee_mint,
+  buy_platform_fee_bps:b.platform_fee_bps,sell_platform_fee_bps:s.platform_fee_bps,
+  buy_platform_fee_raw:b.platform_fee_raw,sell_platform_fee_raw:s.platform_fee_raw,
+  min_buy_sell_status:minBuyStatus,
+  min_buy_sell_sol_raw:minBuyExit?.out_raw??null,
+  min_buy_sell_min_sol_raw:minBuyExit?.min_out_raw??null,
+  min_buy_sell_router:minBuyExit?.router??null,
   buy_slippage_bps:b.slippage_bps,sell_slippage_bps:s.slippage_bps,
-  quote_gap_ms:t2-t1,
+  quote_gap_ms:t2-t1,quote_span_ms:minBuyExit?
+   Date.parse(sellMinBuyAt)-t1:t2-t1,
   buy_at:new Date(t1).toISOString(),sell_at:new Date(t2).toISOString(),
   historical_buy_only:Date.now()-observed>120000,
   source_buy_received_at:new Date(observed).toISOString(),

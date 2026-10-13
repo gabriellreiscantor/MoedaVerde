@@ -15,7 +15,7 @@ const blocked = reason => ({
   approvedForTrading:false
 });
 
-export function buildV2CostResearch(quote){
+export function buildV2CostResearch(quote,{mintProfile=null,rentLamports=null}={}){
   if (quote?.status !== "V2_TWO_INDICATIVE_QUOTES") return blocked("QUOTE_PAIR_NOT_VALIDATED");
   if (!strictlyPositive(quote.sell_sol_raw) || !strictlyPositive(quote.sell_min_sol_raw) ||
       !signedInteger(quote.roundtrip_diff_lamports) ||
@@ -53,6 +53,12 @@ export function buildV2CostResearch(quote){
     hypothetical_sell_min_threshold_sol:sol(minSell),
     indicative_quote_roundtrip_difference_sol:sol(sell-spend),
     indicative_min_sell_threshold_difference_sol:sol(minSell-spend),
+    min_buy_sell_status:quote.min_buy_sell_status??"NOT_REQUESTED",
+    min_buy_sell_sol:strictlyPositive(quote.min_buy_sell_sol_raw)?sol(BigInt(quote.min_buy_sell_sol_raw)):null,
+    min_buy_sell_threshold_sol:strictlyPositive(quote.min_buy_sell_min_sol_raw)?sol(BigInt(quote.min_buy_sell_min_sol_raw)):null,
+    min_buy_sell_diff_sol:strictlyPositive(quote.min_buy_sell_sol_raw)?
+      sol(BigInt(quote.min_buy_sell_sol_raw)-spend):null,
+    mint_profile:mintProfile,
     included_in_quoted_amounts:{
       status:"REFLECTED_IN_QUOTE_NOT_ITEMIZED",
       items:["VENUE_PRICE_AND_IMPACT", "POTENTIAL_EMBEDDED_SWAP_FEES"],
@@ -61,7 +67,16 @@ export function buildV2CostResearch(quote){
     external_costs:{
       base_network_fee:{status:"DOCUMENTED_DEFAULT_NOT_TRANSACTION_VERIFIED",lamports_per_signature:"5000",assumed_signatures_per_leg:1},
       priority_fee:{status:"MISSING"},jito_tip:{status:"MISSING"},
-      ata_creation_rent:{status:"MISSING_RECOVERABLE_VS_SPENT_UNKNOWN"},
+      ata_creation_rent:{
+        status:rentLamports!=null&&/^\\d+$/.test(String(rentLamports))&&
+          mintProfile?.token_program==="SPL_TOKEN"?
+          "NETWORK_RENT_REQUIREMENT_KNOWN_ACCOUNT_EXISTENCE_UNKNOWN":
+          "MISSING_RECOVERABLE_VS_SPENT_UNKNOWN",
+        legacy_token_account_165b_rent_lamports:
+          rentLamports!=null&&/^\\d+$/.test(String(rentLamports))&&
+          mintProfile?.token_program==="SPL_TOKEN"?String(rentLamports):null,
+        warning:"Rent is conditional and potentially recoverable, not an automatic nonrecoverable swap fee."
+      },
       token2022_transfer_fee:{status:"MISSING_TOKEN_PROGRAM_UNCHECKED"},
       compute_units:{status:"MISSING"},failure_fee:{status:"MISSING"},
       mev_and_inclusion_slippage:{status:"MISSING"}
@@ -70,4 +85,29 @@ export function buildV2CostResearch(quote){
     approvedForTrading:false,trade_executed:false,
     note:"No transaction was assembled, simulated, signed or submitted. Quoted minimum is not an end-to-end guaranteed exit. Requote at the actual exit trigger."
   };
+}
+
+// Caller supplies a mint profile observed via Solana RPC. A checked mint
+// does not tell us whether the eventual taker's ATA exists or whether a
+// specific Jupiter assembled transaction can land.
+export function auditV2ExecutionReadiness(quote,mintProfile,ageMs){
+ const blockers=[];
+ if(quote?.status!=="V2_TWO_INDICATIVE_QUOTES")blockers.push("V2_PAIR_INVALID");
+ if(quote?.min_buy_sell_status!=="THIRD_INDICATIVE_EXIT_VALIDATED"&&
+    quote?.min_buy_sell_status!=="SAME_AMOUNT_AS_EXPECTED")blockers.push("MINIMUM_BUY_EXIT_NOT_QUOTED");
+ if(mintProfile?.decimals_verified!==true)blockers.push("TOKEN_DECIMALS_UNKNOWN");
+ if(mintProfile?.token_program==="TOKEN_2022"&&
+    mintProfile?.transfer_fee_verified!==true)blockers.push("TOKEN_2022_TRANSFER_FEE_UNKNOWN");
+ if(!Number.isFinite(ageMs)||ageMs<0||ageMs>5000)blockers.push("QUOTE_TTL_EXPIRED");
+ blockers.push("NO_TAKER_SPECIFIC_TRANSACTION","NO_TRANSACTION_SIMULATION",
+   "NETWORK_PRIORITY_TIP_AND_ACCOUNT_COSTS_UNKNOWN","FILL_NOT_VERIFIED");
+ return {status:"NOT_EXECUTABLE_IN_QUOTE_ONLY_MODE",
+  study_coverage:quote?.status==="V2_TWO_INDICATIVE_QUOTES"&&
+    (quote?.min_buy_sell_status==="THIRD_INDICATIVE_EXIT_VALIDATED"||
+     quote?.min_buy_sell_status==="SAME_AMOUNT_AS_EXPECTED")&&
+    mintProfile?.decimals_verified===true&&Number.isFinite(ageMs)&&ageMs<=5000?
+     "THREE_QUOTES_AND_MINT_VERIFIED":"PARTIAL",
+  quote_age_on_response_ms:Number.isFinite(ageMs)?ageMs:null,
+  quote_ttl_research_ms:5000,blockers,
+  costsComplete:false,executable:false,approvedForTrading:false};
 }

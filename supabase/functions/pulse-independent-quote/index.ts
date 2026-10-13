@@ -4,7 +4,8 @@ import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readine
 import {PublicKey} from "npm:@solana/web3.js@1.98.4";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
 import {makeV2QuoteUrl,validateV2Price,evaluateV2Roundtrip} from "./jupiter-v2-research.mjs";
-import {buildV2CostResearch} from "./v2-cost-research.mjs";
+import {buildV2CostResearch,auditV2ExecutionReadiness} from "./v2-cost-research.mjs";
+import {parseMintAccount,displayRawToken} from "./v2-mint-research.mjs";
 // Authenticated READ-ONLY legacy Metis V1 research quotes.
 // Swap V1 is deprecated in favor of Swap V2; NEVER a live execution adapter.
 // No secret keys, no swap, no signing or order broadcasting.
@@ -103,6 +104,30 @@ async function discoverPumpSwapPools(mint:string){
   return {ok:true,addresses,slot:result.result.context.slot};
  }catch{return {ok:false,status:"PUMPSWAP_DISCOVERY_RPC_NETWORK_FAILURE"};}
 }
+// Read-only and bounded chain metadata lookup. Failure is never interpreted as 0 fees.
+async function readV2MintProfile(mint:string){
+ const rpc=Deno.env.get("SOLANA_RPC_URL")?.trim()||"https://api.mainnet-beta.solana.com";
+ if(!rpc.startsWith("https://"))return {status:"RPC_URL_INVALID",decimals_verified:false};
+ try{
+  const request=(id:number,method:string,params:any[])=>fetch(rpc,{
+   method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(3500),
+   body:JSON.stringify({jsonrpc:"2.0",id,method,params})
+  }).then(async r=>r.ok?await r.json():null).catch(()=>null);
+  const [mintResponse,rentResponse]=await Promise.all([
+   request(1,"getAccountInfo",[mint,{commitment:"confirmed",encoding:"jsonParsed"}]),
+   request(2,"getMinimumBalanceForRentExemption",[165,{commitment:"confirmed"}])
+  ]);
+  const mintAccount=mintResponse?.result?.value||null;
+  const profile=parseMintAccount(mintAccount);
+  const lamports=rentResponse?.result;
+  return {profile,rent_lamports:
+   Number.isSafeInteger(lamports)&&lamports>=0?String(lamports):null};
+ }catch{
+  return {profile:{status:"MINT_RPC_UNAVAILABLE",decimals_verified:false},
+   rent_lamports:null};
+ }
+}
+
 async function quoteV2(key:string,inputMint:string,outputMint:string,amount:string){
  const url=makeV2QuoteUrl(inputMint,outputMint,amount);
  if(!url)return {ok:false,status:"V2_INVALID_QUOTE_PAIR"};
@@ -345,6 +370,7 @@ Deno.serve(async(req:Request)=>{
   // Jupiter is the sole price/route aggregator for the MoedaVerde trial.
   // Never add a taker, sign, request transaction, execute, or broadcast.
   const amount=String(Math.round(stakeSol*1e9));
+  const mintProfilePromise=readV2MintProfile(mint);
   const b=await quoteV2(key,WSOL,mint,amount);
   if(!b.ok){
    console.info("PULSE_JUPITER_V2_RESEARCH",JSON.stringify({
@@ -361,16 +387,36 @@ Deno.serve(async(req:Request)=>{
    return reply({ok:true,status:s.status,phase:"SELL",
     http_status:s.http_status??null,approvedForTrading:false});
   }
+  // A third independent quote measures SELL capability if BUY lands at
+  // its indicated minimum, instead of assuming expected tokens were received.
+  const minimumSame=b.summary.min_out_raw===b.summary.out_raw;
+  const minSell=minimumSame?s:await quoteV2(key,mint,WSOL,b.summary.min_out_raw);
+  const mintObs=await mintProfilePromise;
+  const mintProfile=mintObs?.profile||{status:"MINT_RPC_UNAVAILABLE",decimals_verified:false};
   const roundtrip=evaluateV2Roundtrip({mint,stakeSol,
-   buy:b.price,sell:s.price,buyAt:b.at,sellAt:s.at,
+   buy:b.price,sell:s.price,
+   sellAtMinBuy:minSell.ok?minSell.price:null,
+   buyAt:b.at,sellAt:s.at,sellMinBuyAt:minSell.ok?minSell.at:null,
    sourceBuyReceivedAt:observed[0]?.received_ts});
+  if(minimumSame&&roundtrip.status==="V2_TWO_INDICATIVE_QUOTES")
+   roundtrip.min_buy_sell_status="SAME_AMOUNT_AS_EXPECTED";
+  const quoteAge=Date.now()-Date.parse(s.at);
+  const study=buildV2CostResearch(roundtrip,{mintProfile,
+   rentLamports:mintObs?.rent_lamports??null});
+  const executionReadiness=auditV2ExecutionReadiness(roundtrip,mintProfile,quoteAge);
   console.info("PULSE_JUPITER_V2_RESEARCH",JSON.stringify({
    status:roundtrip.status==="V2_TWO_INDICATIVE_QUOTES"?
     "BUY_AND_SELL_INDICATIVE":"QUOTE_PAIR_REJECTED",
    reason:roundtrip.status==="V2_TWO_INDICATIVE_QUOTES"?null:roundtrip.status,
    buy_router:b.summary.router,sell_router:s.summary.router,executed:false}));
   return reply({ok:true,...roundtrip,
-   cost_study:buildV2CostResearch(roundtrip),
+   cost_study:study,
+   execution_readiness:executionReadiness,
+   mint_profile:mintProfile,
+   hypothetical_buy_tokens:mintProfile.decimals_verified?
+    displayRawToken(roundtrip.buy_tokens_raw,mintProfile.decimals):null,
+   hypothetical_min_buy_tokens:mintProfile.decimals_verified?
+    displayRawToken(roundtrip.buy_min_tokens_raw,mintProfile.decimals):null,
    wallet_category:verifiedRegistryCategory,mode:"SHADOW_READ_ONLY",
    source_fresh:readiness.source_fresh,approvedForTrading:false,
    actionable_signal:false,trade_executed:false,
