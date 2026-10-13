@@ -115,7 +115,9 @@ test("official Token-2022 program id matches trusted venue code",()=>{
   data:{parsed:{type:"mint",info:{decimals:8,extensions:[]}}}});
  assert.equal(parsed.token_program,"TOKEN_2022");
  assert.equal(parsed.decimals_verified,true);
- assert.equal(parsed.transfer_fee_verified,false);
+ assert.equal(parsed.extension_list_verified,true);
+ assert.equal(parsed.transfer_fee_verified,true);
+ assert.equal(parsed.transfer_fee_status,"TOKEN_2022_NO_TRANSFER_FEE_CONFIG_VERIFIED");
 });
 test("mint RPC failures remain visible as typed diagnostic, not zero fees",()=>{
  const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
