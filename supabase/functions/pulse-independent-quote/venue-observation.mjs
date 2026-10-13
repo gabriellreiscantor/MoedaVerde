@@ -44,6 +44,53 @@ export function vault(data,expectedMint,expectedOwner){
   !match(addr(data,32),expectedOwner))return denied("VAULT_MINT_OR_AUTHORITY_MISMATCH");
  return {status:"VALID_VAULT",amount:u64(data,64)};
 }
+// Pump.fun documented SOL bonding-curve fees: 0.30% creator + 0.95%
+// protocol as of 2026-10-08. This is a documentary fee stress assumption,
+// NOT a live fee-account read, SDK-verified quote or transaction simulation.
+export const CURVE_SOL_DOCUMENTED_FEE_BPS=125n;
+const ceilDiv=(n,d)=>(n+d-1n)/d;
+export function curveDocumentedFeeStress({curveState,stake}={}){
+ if(curveState?.status!=="VALID_CURVE_STATE"||
+  typeof stake!=="bigint"||stake<=0n||stake>100000000n)
+  return denied("CURVE_FEE_STRESS_INVALID_STATE");
+ const b=curveState.tokens,q=curveState.sol;
+ if(b<=0n||q<=0n)return denied("CURVE_FEE_STRESS_NO_RESERVES");
+ const feeBps=CURVE_SOL_DOCUMENTED_FEE_BPS;
+ // Spend budget INCLUDES modeled buy-side fee, unlike gross curve input.
+ // Floor to a conservative curve input; fees rounded up for stress only.
+ const paidToCurve=stake*10000n/(10000n+feeBps);
+ const buyFee=ceilDiv(paidToCurve*feeBps,10000n);
+ if(paidToCurve<=0n||paidToCurve+buyFee>stake)
+  return denied("CURVE_FEE_STRESS_BUY_BUDGET_INVALID");
+ const tokenOut=b*paidToCurve/(q+paidToCurve);
+ if(tokenOut<=0n||tokenOut>=b||
+   tokenOut>=curveState.realTokens)
+  return denied("CURVE_FEE_STRESS_REAL_TOKEN_LIQUIDITY");
+ const newB=b-tokenOut,newQ=q+paidToCurve;
+ // Immediate reverse swap at same modeled reserve state. No market change.
+ const grossSolOut=newQ*tokenOut/(newB+tokenOut);
+ if(grossSolOut<=0n||grossSolOut>curveState.realSol+paidToCurve)
+  return denied("CURVE_FEE_STRESS_REAL_SOL_LIQUIDITY");
+ const sellFee=ceilDiv(grossSolOut*feeBps,10000n);
+ const afterFee=grossSolOut-sellFee;
+ if(afterFee<=0n)return denied("CURVE_FEE_STRESS_SELL_FEE_EXCEEDS_PROCEEDS");
+ return {
+  status:"DOCUMENTED_CURVE_FEE_STRESS_ONLY",
+  fee_bps_documented:Number(feeBps),source:"PUMP_FEES_2026_10_08",
+  assumed_buy_curve_input_lamports:String(paidToCurve),
+  assumed_buy_fee_lamports:String(buyFee),
+  assumed_buy_tokens_raw:String(tokenOut),
+  assumed_sell_gross_lamports:String(grossSolOut),
+  assumed_sell_fee_lamports:String(sellFee),
+  assumed_sell_net_lamports:String(afterFee),
+  assumed_roundtrip_difference_lamports:String(afterFee-stake),
+  price_state_assumption:"SAME_RESERVES_AFTER_OWN_BUY_NO_MARKET_CHANGE",
+  fee_account_checked:false,sdk_rounding_verified:false,
+  slippage_verified:false,priority_fee_verified:false,
+  executable:false,approvedForTrading:false,fillVerified:false,
+  note:"Documented 1.25% each leg is modeled with integer rounding. Real fee accounts, custom paths, transaction limits, Token-2022 effects, movement between legs and route execution remain unverified."
+ };
+}
 export function gross({venue,stake,curveState,poolState,baseVault,quoteVault}){
  if(typeof stake!=="bigint"||stake<=0n||stake>100000000n)
   return denied("INVALID_STAKE");
@@ -69,6 +116,13 @@ export function gross({venue,stake,curveState,poolState,baseVault,quoteVault}){
   base_reserves_raw:String(b),effective_quote_reserves_raw:String(q),
   virtual_quote_reserves_signed_raw:poolState?String(poolState.virtualQuote):null,
   gross_buy_token_raw:String(out),gross_sell_lamports:String(grossSell),
+  // For PumpSwap, market-cap-based canonical fees must be read and verified
+  // from on-chain fee configuration before we can emit an exact fee quote.
+  fee_stress:venue==="CURVE_SOL"?
+   curveDocumentedFeeStress({curveState,stake}):null,
+  fee_quote_status:venue==="CURVE_SOL"?
+   "DOCUMENTED_FEE_STRESS_ONLY_NOT_SDK_VERIFIED":
+   "PUMPSWAP_DYNAMIC_FEE_CONFIG_NOT_VERIFIED",
   fees_verified:false,slippage_verified:false,transfer_fees_verified:false,
   executable:false,approvedForTrading:false,fillVerified:false,
   costsComplete:false,trade_executed:false,actionable_signal:false};
