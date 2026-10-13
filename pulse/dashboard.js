@@ -364,11 +364,11 @@ function bind(){
   }
   el("observedWalletBuySelect").onchange=function(){
     state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;
-    renderBuyOnlyQuote();renderObservedExitQuote();
+    renderBuyOnlyQuote();renderObservedExitQuote();renderJupiterV2Quote();
   };
   el("observedWalletBuyStake").onchange=function(){
     state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;
-    renderBuyOnlyQuote();renderObservedExitQuote();
+    renderBuyOnlyQuote();renderObservedExitQuote();renderJupiterV2Quote();
   };
   el("independentRouteStatusBtn").onclick=function(){loadIndependentRouteReadiness({probe:true});};
   el("campaignStartBtn").onclick=startShadowCampaign;
@@ -881,7 +881,7 @@ function renderObservedWalletBuys(){
    "Inclui histórico; C é apenas pesquisa, não é recomendação. Sem cobertura contínua.":
    "Sem evento BUY recente no recorte consultado para as carteiras do registro. "+
    "Atualize após a próxima janela de coleta.";
- renderBuyOnlyQuote();renderObservedExitQuote();
+ renderBuyOnlyQuote();renderObservedExitQuote();renderJupiterV2Quote();
 }
 async function loadObservedWalletBuys(){
  if(!state.session?.user?.id||state.observedWalletBuysBusy)return;
@@ -1065,6 +1065,9 @@ async function loadJupiterV2Quote(){
    body:{action:"quote_jupiter_v2",wallet:selected.wallet,mint:selected.mint,
     stake_sol:amount}});
   if(state.session?.user?.id!==owner)return;
+  const current=state.observedWalletBuys?.[Number(el("observedWalletBuySelect")?.value)];
+  if(current?.mint!==selected.mint||current?.wallet!==selected.wallet||
+     Number(el("observedWalletBuyStake")?.value)!==amount)return;
   state.jupiterV2Quote=r.error?{status:"V2_SERVICE_UNAVAILABLE"}:
    r.data?.ok===true?r.data:{status:r.data?.status||"V2_SERVICE_UNAVAILABLE"};
  }catch(_err){
