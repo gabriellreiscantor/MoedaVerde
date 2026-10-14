@@ -11,7 +11,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,observedWalletBuys:[],observedWalletBuysBusy:false,buyOnlyQuote:null,buyOnlyBusy:false,observedExitQuote:null,observedExitBusy:false,venueResult:null,venueBusy:false,jupiterV2Quote:null,jupiterV2Busy:false,jupiterV2TxPreview:null,jupiterV2TxBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,observedWalletBuys:[],observedWalletBuysBusy:false,buyOnlyQuote:null,buyOnlyBusy:false,observedExitQuote:null,observedExitBusy:false,venueResult:null,venueBusy:false,jupiterV2Quote:null,jupiterV2Busy:false,jupiterV2TxPreview:null,jupiterV2TxBusy:false,researchWallets:[],researchWalletsBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 let walletRankingLastFetch=0,walletRankingBusy=false;
 const WALLET_RANKING_REFRESH_MS=60000;
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
@@ -25,7 +25,12 @@ function fmtTiny(v){var n=Number(v);return Number.isFinite(n)?n.toExponential(4)
 function pct(values,p){ var a=values.map(Number).filter(Number.isFinite).sort(function(x,y){return x-y;}); if(!a.length)return null; var i=(a.length-1)*p,lo=Math.floor(i),hi=Math.ceil(i); return lo===hi?a[lo]:a[lo]+(a[hi]-a[lo])*(i-lo); }
 function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
-function showAuth(){ state.independentRouteReadiness=null;state.independentRoute=null;renderIndependentRoute();renderIndependentRouteReadiness(); state.pumpSwapQuoteLab=null; state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
+function showAuth(){
+ state.researchWallets=[];state.researchWalletsBusy=false;state.jupiterV2TxPreview=null;
+ const walletSel=el("jupiterV2ResearchWalletSelect"),walletInput=el("jupiterV2TxTaker");
+ if(walletSel)walletSel.innerHTML='<option value="">Faça login para escolher uma carteira</option>';
+ if(walletInput)walletInput.value="";
+ state.independentRouteReadiness=null;state.independentRoute=null;renderIndependentRoute();renderIndependentRouteReadiness(); state.pumpSwapQuoteLab=null; state.campaign.stopRequested=true; state.campaign.progress=null; renderShadowCampaign(); if(state.timer){clearInterval(state.timer);state.timer=null;} el("pulseApp").classList.add("hidden"); el("authGate").classList.remove("hidden"); }
 function showApp(){ el("authGate").classList.add("hidden"); el("pulseApp").classList.remove("hidden"); el("userEmail").textContent=state.session&&state.session.user?state.session.user.email:""; }
 
 // Page routing is UI-only. All pre-existing research sections keep their IDs
@@ -285,6 +290,11 @@ async function boot(){
           if(priorUser!==nextUser)loadObservedWalletBuys();
         });
         if(priorUser!==nextUser){
+          state.researchWallets=[];
+          const walletInput=el("jupiterV2TxTaker");
+          if(walletInput)walletInput.value="";
+          renderSavedResearchWallets();
+          loadResearchWallets();
           state.opPilot=null;state.opPilotError=null;state.opDiscovery=null;state.opDiscoveryError=null;state.walletRanking={status:"NOT_LOADED"};walletRankingLastFetch=0;state.opDataReady=false;
           state.wallets=[];state.events=[];state.signals=[];state.shadowTrades=[];
           state.prospectiveTape=null;pilotLastFetchMs=0;
@@ -326,6 +336,7 @@ async function boot(){
   state.session=r.data.session;showApp();ensurePolling();
   await refresh();await loadShadowReport();await loadPumpSwapQuoteLab();
   await loadIndependentRouteReadiness();
+  await loadResearchWallets();
   await loadObservedWalletBuys();
 }
 function bind(){
@@ -358,6 +369,20 @@ function bind(){
   el("observedVenueBtn").onclick=loadObservedVenue;
   el("jupiterV2RouteBtn").onclick=loadJupiterV2Quote;
   el("jupiterV2TxPreviewBtn").onclick=loadJupiterV2TxPreview;
+  el("jupiterV2ResearchWalletSelect").onchange=function(){
+    const address=this.value;
+    if(address&&state.researchWallets.some(w=>w.address===address)){
+      el("jupiterV2TxTaker").value=address;
+      state.jupiterV2TxPreview=null;
+      renderJupiterV2TxPreview();
+    }
+  };
+  el("jupiterV2TxTaker").addEventListener("input",function(){
+    const addr=this.value.trim();
+    const list=el("jupiterV2ResearchWalletSelect");
+    if(list)list.value=state.researchWallets.some(w=>w.address===addr)?addr:"";
+    state.jupiterV2TxPreview=null;renderJupiterV2TxPreview();
+  });
   for(const id of ["observedWalletBuySelect","observedWalletBuyStake"]){
     el(id).addEventListener("change",function(){
       state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;renderVenue();renderJupiterV2Quote();
@@ -1131,6 +1156,54 @@ async function loadJupiterV2Quote(){
    state.jupiterV2Quote={status:"V2_SERVICE_UNAVAILABLE"};
  }finally{state.jupiterV2Busy=false;renderJupiterV2Quote();}
 }
+// Separate research-wallet registry: never insert it into monitored pulse_wallets.
+function renderSavedResearchWallets(){
+ const sel=el("jupiterV2ResearchWalletSelect"),
+  out=el("jupiterV2ResearchWalletStatus"),input=el("jupiterV2TxTaker");
+ if(!sel||!out||!input)return;
+ const rows=(state.researchWallets||[]).filter(w=>w.network==="solana"&&
+  /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w.address));
+ const current=input.value.trim();
+ sel.innerHTML=rows.length?
+  rows.map(w=>"<option value='"+esc(w.address)+"'>"+
+   esc(w.label)+" · "+esc(short(w.address,5))+"</option>").join(""):
+  '<option value="">Nenhuma carteira salva</option>';
+ sel.disabled=state.researchWalletsBusy||!rows.length;
+ const preferred=rows.find(w=>w.is_default===true)||rows[0];
+ if(!current&&preferred)input.value=preferred.address;
+ const matched=rows.find(w=>w.address===input.value.trim());
+ if(matched)sel.value=matched.address;
+ else if(rows.length)sel.selectedIndex=-1;
+ out.textContent=state.researchWalletsBusy?
+  "Consultando carteiras de laboratório da sua conta…":
+  rows.length?rows.length+" carteira(s) salva(s) apenas para sua conta. "+
+   "Endereço público de pesquisa; nenhuma assinatura ou conexão.": 
+  "Nenhuma carteira de laboratório cadastrada para esta conta. Digite um endereço público Solana.";
+}
+async function loadResearchWallets(){
+ if(!state.session?.user?.id||state.researchWalletsBusy)return;
+ const userId=state.session.user.id;
+ state.researchWalletsBusy=true;
+ renderSavedResearchWallets();
+ try{
+  const {data,error}=await sb.from("pulse_research_wallets")
+   .select("address,label,network,is_default")
+   .eq("network","solana").order("is_default",{ascending:false})
+   .order("created_at",{ascending:true}).limit(20);
+  if(state.session?.user?.id!==userId)return;
+  if(error||!Array.isArray(data))throw Error("Carteiras salvas indisponíveis.");
+  state.researchWallets=data.filter(w=>w&&typeof w.address==="string");
+ }catch{
+  if(state.session?.user?.id===userId){
+   state.researchWallets=[];
+   const out=el("jupiterV2ResearchWalletStatus");
+   if(out)out.textContent="Não foi possível carregar carteiras da conta. Você ainda pode colar um endereço público.";
+  }
+ }finally{
+  state.researchWalletsBusy=false;
+  if(state.session?.user?.id===userId)renderSavedResearchWallets();
+ }
+}
 function renderJupiterV2TxPreview(){
  const out=el("jupiterV2TxResult"),btn=el("jupiterV2TxPreviewBtn"),
   picker=el("observedWalletBuySelect");
@@ -1144,7 +1217,7 @@ function renderJupiterV2TxPreview(){
   return;
  }
  const r=state.jupiterV2TxPreview;
- if(!r){out.textContent="Aguardando teste. Será usado apenas o endereço público informado, sem conectar ou assinar pela MetaMask.";return;}
+ if(!r){out.textContent="Aguardando teste. Será usado apenas o endereço público informado, sem conectar ou assinar pela carteira externa.";return;}
  if(r.status!=="UNSIGNED_TRANSACTION_RESEARCH_ONLY"){
   const reason=String(r.status||"RESPOSTA_INDISPONIVEL");
   const friendly={
