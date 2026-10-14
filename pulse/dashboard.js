@@ -1437,6 +1437,9 @@ function renderAtomicRoundtrip(){
   "Aguardando BUY observado de carteira A/B habilitada e carteira de laboratório padrão da sua conta.";return;}
  out.textContent="LABORATÓRIO · COMPRA → VENDA NA MESMA SIMULAÇÃO"+
   "\nResultado: "+String(d.status||"NÃO VERIFICADO")+
+  "\nEtapa bloqueada: "+String(d.failed_stage||"NENHUMA OU NÃO VERIFICADA")+
+  " · HTTP do provider: "+String(d.provider_http_status??"NÃO REGISTRADO")+
+  " · motivo classificado: "+String(d.provider_reason||"NÃO VERIFICADO")+
   "\nOrigem: BUY observado com verificação por usuário e registro de carteira habilitada."+
   "\nSOL nativo consultado: "+(d.native_sol?.balance_proven?
    String(d.native_sol.sol)+" SOL":"NÃO VERIFICADO")+

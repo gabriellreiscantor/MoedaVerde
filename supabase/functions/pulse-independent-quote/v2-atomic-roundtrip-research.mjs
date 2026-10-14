@@ -5,20 +5,68 @@ import {classifyV2HttpFailure} from './jupiter-v2-research.mjs';
 import {inspectNativeSolBalance} from './v2-sell-inventory-research.mjs';
 import {inspectSellInventory} from './v2-sell-readiness.mjs';
 import {auditUnsignedV0Message,COMPUTE_BUDGET_ID} from './v2-message-cost-audit.mjs';
-export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V1';
+export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V2';
 export const JUPITER_SWAP_PROGRAM='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
 const pubkey=x=>typeof x==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x);
 const uint=x=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x)&&x.length<=20&&
  BigInt(x)<=18446744073709551615n?BigInt(x):null;
 const positive=x=>{const n=uint(x);return n!==null&&n>0n?n:null;};
 const from64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
-export function makeAtomicBuildUrl({owner,inputMint,outputMint,amount}={}){
+export function makeAtomicBuildUrl({owner,inputMint,outputMint,amount,maxAccounts=32}={}){
  if(!validMint(owner)||!(validMint(inputMint)||inputMint===WSOL)||
-    !(validMint(outputMint)||outputMint===WSOL)||inputMint===outputMint||positive(amount)===null)return null;
+    !(validMint(outputMint)||outputMint===WSOL)||inputMint===outputMint||positive(amount)===null||
+    ![32,64].includes(maxAccounts))return null;
  const u=new URL('https://api.jup.ag/swap/v2/build');
  u.search=new URLSearchParams({taker:owner,inputMint,outputMint,amount,slippageBps:'100',
-  transactionVersion:'0',maxAccounts:'32',wrapAndUnwrapSol:'true'}).toString();
+  transactionVersion:'0',maxAccounts:String(maxAccounts),wrapAndUnwrapSol:'true'}).toString();
  return u.toString();
+}
+// Error bodies stay internal. Only HTTP code and a fixed reason enum may leave
+// the adapter. "No routes found" can mean request constraints, not just liquidity.
+export function classifyAtomicBuildFailure(httpStatus,payload){
+ const text=typeof payload?.error==='string'?payload.error:
+  typeof payload?.message==='string'?payload.message:null;
+ let reason='UNVERIFIED_ERROR_BODY',status=classifyV2HttpFailure(httpStatus);
+ if(httpStatus===400&&typeof text==='string'&&text.length<=512){
+  if(/^no routes? found\.?$/i.test(text.trim())){
+   reason='NO_ROUTE_FOR_REQUEST';status='ATOMIC_BUILD_NO_ROUTE_FOR_REQUEST';
+  }else if(/^(invalid|missing|required|failed to parse|unable to parse)\b/i.test(text.trim())){
+   reason='PARAMETERS_REJECTED';status='ATOMIC_BUILD_PARAMETERS_REJECTED';
+  }else if(/^insufficient\s+(funds|balance)\b/i.test(text.trim())){
+   reason='INPUT_OR_FEE_FUNDING_REJECTED';status='ATOMIC_BUILD_FUNDING_REJECTED';
+  }
+ }
+ return {status,verified:false,http_status:Number.isSafeInteger(httpStatus)&&
+  httpStatus>=100&&httpStatus<=599?httpStatus:null,provider_reason:reason};
+}
+async function readBoundedBuildFailure(response){
+ let payload=null;
+ try{
+  const length=Number(response.headers?.get?.('content-length'));
+  if(!Number.isFinite(length)||length<=4096){
+   let text=null;
+   if(response.body?.getReader){
+    const reader=response.body.getReader(),chunks=[];let total=0,oversized=false;
+    try{
+     for(;;){
+      const next=await reader.read();if(next.done)break;
+      total+=next.value.length;
+      if(total>4096){oversized=true;await reader.cancel();break;}
+      chunks.push(next.value);
+     }
+    }finally{reader.releaseLock();}
+    if(!oversized){
+     const bytes=new Uint8Array(total);let offset=0;
+     for(const part of chunks){bytes.set(part,offset);offset+=part.length;}
+     text=new TextDecoder().decode(bytes);
+    }
+   }else if(typeof response.text==='function')text=await response.text();
+   if(typeof text==='string'&&text.length<=4096)payload=JSON.parse(text);
+  }else if(response.body?.cancel){
+   await response.body.cancel();
+  }
+ }catch{/* Unknown/malformed bodies do not become invented causes. */}
+ return classifyAtomicBuildFailure(response.status,payload);
 }
 export function inspectAtomicBuild(build,{owner,inputMint,outputMint,amount}={}){
  const fail=status=>({status,verified:false});
@@ -91,6 +139,7 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   scope:'TWO_SWAPS_IN_ONE_SIMULATED_TRANSACTION_METIS_BUILD',
   provider:'JUPITER_SWAP_V2_BUILD',router:'metis',mode:'SHADOW_READ_ONLY',
   native_sol:null,initial_token_inventory:null,builds_verified:0,message_built:false,
+  build_attempts:[],failed_stage:null,provider_http_status:null,provider_reason:null,
   simulation:'NOT_ATTEMPTED',rpc_fee_lamports:null,fee_paid:false,
   standalone_sell_verified:false,order_meta_aggregator_costs_verified:false,
   token_inventory_persisted:false,gate_5_of_5:'OPEN',cost_coverage:'MISSING',
@@ -126,25 +175,41 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  if(Math.abs(report.native_sol.slot-report.initial_token_inventory.slot)>150||!fresh())
   return stop('ATOMIC_BALANCE_SNAPSHOTS_INCOMPARABLE');
  if(!key)return stop('V2_KEY_NOT_CONFIGURED');
- const build=async(inputMint,outputMint,amount)=>{
-  try{
-   const r=await fetcher(makeAtomicBuildUrl({owner,inputMint,outputMint,amount}),
-    {method:'GET',headers:{'x-api-key':key},signal:AbortSignal.timeout(7000)});
-   if(!r.ok)return {status:classifyV2HttpFailure(r.status),verified:false};
-   const raw=await r.json();
-   return {...inspectAtomicBuild(raw,{owner,inputMint,outputMint,amount}),raw};
-  }catch{return {status:'ATOMIC_BUILD_RESPONSE_UNAVAILABLE',verified:false};}
+ const build=async(stage,inputMint,outputMint,amount)=>{
+  for(const maxAccounts of [32,64]){
+   if(!fresh())return {status:'ATOMIC_BUILD_PAIR_STALE',verified:false};
+   let result;
+   try{
+    const r=await fetcher(makeAtomicBuildUrl({owner,inputMint,outputMint,amount,maxAccounts}),
+     {method:'GET',headers:{'x-api-key':key},signal:AbortSignal.timeout(7000)});
+    if(!r.ok)result=await readBoundedBuildFailure(r);
+    else{
+     const raw=await r.json();
+     result={...inspectAtomicBuild(raw,{owner,inputMint,outputMint,amount}),raw,
+      http_status:200,provider_reason:null};
+    }
+   }catch{result={status:'ATOMIC_BUILD_RESPONSE_UNAVAILABLE',verified:false,
+    http_status:null,provider_reason:'NETWORK_OR_RESPONSE_UNAVAILABLE'};}
+   report.build_attempts.push({stage,max_accounts:maxAccounts,status:result.status,
+    http_status:result.http_status,provider_reason:result.provider_reason});
+   if(maxAccounts===32&&result.http_status===400&&result.provider_reason==='NO_ROUTE_FOR_REQUEST')continue;
+   return result;
+  }
  };
- const buy=await build(WSOL,mint,spend);
+ const buildBlocked=(stage,result)=>{
+  report.failed_stage=stage;report.provider_http_status=result.http_status??null;
+  report.provider_reason=result.provider_reason??null;return stop(result.status);
+ };
+ const buy=await build('BUY',WSOL,mint,spend);
  report.buy_build_status=buy.status;
- if(!buy.verified)return stop(buy.status);
+ if(!buy.verified)return buildBlocked('BUY_BUILD',buy);
  report.builds_verified=1;report.buy_expected_tokens_raw=buy.out_raw;
  report.buy_min_tokens_raw=buy.min_out_raw;
  // This amount is funded by the preceding BUY in the SAME simulation. Never
  // claim these tokens are held on-chain, or fabricate an initial account balance.
- const sell=await build(mint,WSOL,buy.min_out_raw);
+ const sell=await build('SELL',mint,WSOL,buy.min_out_raw);
  report.sell_build_status=sell.status;
- if(!sell.verified)return stop(sell.status);
+ if(!sell.verified)return buildBlocked('SELL_BUILD',sell);
  report.builds_verified=2;report.sell_input_raw=buy.min_out_raw;
  report.sell_expected_lamports=sell.out_raw;report.sell_min_lamports=sell.min_out_raw;
  report.buy_funds_sell_scope='WITHIN_SAME_SIMULATION_ONLY';

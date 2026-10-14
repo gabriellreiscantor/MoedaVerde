@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as sdk from '@solana/web3.js';
-import {researchAtomicRoundtrip,inspectAtomicBuild,makeAtomicBuildUrl,JUPITER_SWAP_PROGRAM}
+import {researchAtomicRoundtrip,inspectAtomicBuild,makeAtomicBuildUrl,classifyAtomicBuildFailure,JUPITER_SWAP_PROGRAM}
  from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-research.mjs';
 import {createAtomicCompiler} from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-compiler.mjs';
 import {WSOL} from '../supabase/functions/pulse-independent-quote/quote-guard.mjs';
@@ -29,7 +29,9 @@ function environment(options={}){
    const u=new URL(url);calls.push({method:'build',url:u});
    assert.equal(u.origin,'https://api.jup.ag');assert.equal(u.pathname,'/swap/v2/build');
    assert.equal(u.searchParams.get('taker'),owner);assert.equal(u.searchParams.has('tipAmount'),false);
-   if(options.http)return {ok:false,status:options.http};
+   if(options.http||options.reject32&&u.searchParams.get('maxAccounts')==='32')
+    return new Response(options.errorBody??JSON.stringify({error:'No routes found'}),
+     {status:options.http??400,headers:options.errorHeaders??{}});
    const b=build(u.searchParams.get('inputMint'),u.searchParams.get('outputMint'),u.searchParams.get('amount'));
    options.editBuild?.(b);
    return {ok:true,json:async()=>b};
@@ -111,6 +113,50 @@ test('HTTP, stale build, malformed CU and simulation error stay classified witho
  const stale=await run({}, {now:(()=>{let n=0;return ()=>n++<4?0:40000;})()});
  assert.notEqual(stale.report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
  assert.equal(stale.report.costsComplete,false);
+});
+test('explicit 400 No routes found gets one bounded 64-account fallback per leg',async()=>{
+ const {report,calls}=await run({reject32:true});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.deepEqual(calls.filter(x=>x.method==='build').map(x=>x.url.searchParams.get('maxAccounts')),
+  ['32','64','32','64']);
+ assert.equal(report.build_attempts.length,4);
+ assert.equal(report.build_attempts[0].provider_reason,'NO_ROUTE_FOR_REQUEST');
+ assert.equal(report.build_attempts[2].stage,'SELL');
+ assert.equal(report.standalone_sell_verified,false);assert.equal(report.costsComplete,false);
+});
+test('persistent no-route records BUY stage and sanitized HTTP cause without simulating',async()=>{
+ const {report,calls}=await run({http:400});
+ assert.equal(report.status,'ATOMIC_BUILD_NO_ROUTE_FOR_REQUEST');
+ assert.equal(report.failed_stage,'BUY_BUILD');assert.equal(report.provider_http_status,400);
+ assert.equal(report.provider_reason,'NO_ROUTE_FOR_REQUEST');assert.equal(report.build_attempts.length,2);
+ assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+ assert.equal(report.builds_verified,0);
+});
+test('auth, rate, server, ambiguous and parameter failures are not retried',async()=>{
+ for(const [http,errorBody] of [[401,'{"error":"No routes found"}'],[429,'{}'],[500,'{}'],
+  [400,'{"error":"Invalid taker '+owner+'"}'],[400,'{"error":"other '+owner+'"}'],[404,'{}']]){
+  const {report,calls}=await run({http,errorBody});
+  assert.equal(calls.filter(x=>x.method==='build').length,1);
+  assert.equal(JSON.stringify(report).includes(owner),false);
+  assert.equal(report.message_built,false);
+ }
+});
+test('provider classifier never returns raw addresses, keys, text or unsupported claims',()=>{
+ const a=classifyAtomicBuildFailure(400,{error:'Invalid taker '+owner,secret:'fixture-key'});
+ assert.equal(a.provider_reason,'PARAMETERS_REJECTED');assert.equal(JSON.stringify(a).includes(owner),false);
+ assert.equal(JSON.stringify(a).includes('fixture-key'),false);
+ const b=classifyAtomicBuildFailure(400,{error:'Insufficient funds'});
+ assert.equal(b.provider_reason,'INPUT_OR_FEE_FUNDING_REJECTED');
+ const c=classifyAtomicBuildFailure(400,{error:'Token '+mint+' is not routable'});
+ assert.equal(c.provider_reason,'UNVERIFIED_ERROR_BODY');
+ assert.equal(makeAtomicBuildUrl({owner,inputMint:WSOL,outputMint:mint,amount:'1',maxAccounts:48}),null);
+});
+test('oversized or malformed provider error bodies remain unknown without fallback',async()=>{
+ for(const errorBody of ['x'.repeat(4097),'<html>error</html>']){
+  const {report,calls}=await run({http:400,errorBody});
+  assert.equal(report.provider_reason,'UNVERIFIED_ERROR_BODY');
+  assert.equal(calls.filter(x=>x.method==='build').length,1);
+ }
 });
 test('missing, mismatched or incomparable message fees never reconcile',async()=>{
  for(const fee of [wrap(null),wrap(6000),{result:{context:{slot:150},value:5480}}]){

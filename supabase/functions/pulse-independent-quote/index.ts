@@ -447,6 +447,8 @@ Deno.serve(async(req:Request)=>{
   const result=await researchAtomicRoundtrip({owner:rows[0].address,mint,stakeSol,endpoint,key,compile});
   console.info("PULSE_V2_ATOMIC_ROUNDTRIP",JSON.stringify({
    status:result.status,version:result.version,builds_verified:result.builds_verified,
+   failed_stage:result.failed_stage,provider_http_status:result.provider_http_status,
+   provider_reason:result.provider_reason,build_attempts:result.build_attempts,
    message_built:result.message_built,simulation:result.simulation,
    fee_lamports:result.rpc_fee_lamports,standalone_sell_verified:false,
    costsComplete:false,signed:false,broadcast:false}));
