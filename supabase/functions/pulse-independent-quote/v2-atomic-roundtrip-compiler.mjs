@@ -1,65 +1,107 @@
 // Injects the project's pinned Solana SDK. No Keypair, signing or submission.
-import {JUPITER_SWAP_PROGRAM} from './v2-atomic-roundtrip-research.mjs';
+import {JUPITER_SWAP_PROGRAM,atomicCompileError} from './v2-atomic-roundtrip-research.mjs';
+const shortvecLength=n=>{let bytes=1;while(n>=128){n=Math.floor(n/128);bytes++;}return bytes;};
 export function createAtomicCompiler(sdk){
  const {PublicKey,TransactionInstruction,TransactionMessage,VersionedTransaction,
   ComputeBudgetProgram,AddressLookupTableAccount}=sdk;
  const cache=new Map();
  return async function compile({owner,buy,sell,computeUnitLimit,computeUnitPrice,rpc}){
-  const key=new PublicKey(owner),mapping=new Map();
+  const composition={transaction_byte_limit:1232,account_limit:64,lookup_tables_verified:0};
+  const fail=code=>{throw atomicCompileError(code,composition);};
+  let key;
+  try{key=new PublicKey(owner);}catch{fail('ATOMIC_INSTRUCTION_DECODE_UNVERIFIED');}
+  const mapping=new Map();
   for(const b of [buy,sell])for(const [address,list] of Object.entries(b.addressesByLookupTableAddress??{})){
-   if(mapping.has(address)&&JSON.stringify(mapping.get(address))!==JSON.stringify(list))throw Error('lookup mismatch');
-   mapping.set(address,list);
+   const previous=mapping.get(address);
+   // Preserve index order if a table grew between builds. Never union address sets.
+   if(previous&&previous.slice(0,Math.min(previous.length,list.length)).some((x,j)=>x!==list[j]))
+    fail('ATOMIC_LOOKUP_SNAPSHOTS_CONFLICT');
+   if(!previous||list.length>previous.length)mapping.set(address,list);
   }
-  if(mapping.size>8)throw Error('lookup bounds');
+  composition.lookup_tables_requested=mapping.size;
+  if(mapping.size>8)fail('ATOMIC_LOOKUP_TABLE_LIMIT');
   const missing=[...mapping.keys()].filter(x=>!cache.has(x));
   if(missing.length){
-   const result=await rpc('getMultipleAccounts',[missing,{encoding:'base64',commitment:'confirmed'}]);
+   let result;
+   try{result=await rpc('getMultipleAccounts',[missing,{encoding:'base64',commitment:'confirmed'}]);}
+   catch{fail('ATOMIC_LOOKUP_RPC_UNVERIFIED');}
    const r=result?.result;
    if(result?.error||!Number.isSafeInteger(r?.context?.slot)||r.context.slot<=0||
-      !Array.isArray(r.value)||r.value.length!==missing.length)throw Error('lookup RPC');
+      !Array.isArray(r.value)||r.value.length!==missing.length)fail('ATOMIC_LOOKUP_RPC_UNVERIFIED');
    for(let i=0;i<missing.length;i++){
     const a=r.value[i];
     if(a?.owner!=='AddressLookupTab1e1111111111111111111111111'||a.executable!==false||
        !Array.isArray(a.data)||a.data[1]!=='base64'||typeof a.data[0]!=='string'||a.data[0].length>12000)
-     throw Error('lookup account');
-    const bytes=Uint8Array.from(atob(a.data[0]),c=>c.charCodeAt(0));
-    const table=new AddressLookupTableAccount({key:new PublicKey(missing[i]),
-     state:AddressLookupTableAccount.deserialize(bytes)});
-    const expected=mapping.get(missing[i]);
-    if(table.state.addresses.length<expected.length||expected.some((x,j)=>table.state.addresses[j].toBase58()!==x))
-     throw Error('lookup contents');
+     fail('ATOMIC_LOOKUP_ACCOUNT_UNVERIFIED');
+    let table;
+    try{
+     const bytes=Uint8Array.from(atob(a.data[0]),c=>c.charCodeAt(0));
+     table=new AddressLookupTableAccount({key:new PublicKey(missing[i]),
+      state:AddressLookupTableAccount.deserialize(bytes)});
+    }catch{fail('ATOMIC_LOOKUP_DATA_UNVERIFIED');}
+    if(!table.isActive()||table.state.addresses.length>256||
+       !Number.isSafeInteger(table.state.lastExtendedSlot)||table.state.lastExtendedSlot<0||
+       table.state.lastExtendedSlot>=r.context.slot)fail('ATOMIC_LOOKUP_STATE_UNVERIFIED');
     cache.set(missing[i],table);
    }
+  }
+  for(const [address,expected] of mapping){
+   const table=cache.get(address);
+   if(table.state.addresses.length<expected.length||expected.some((x,j)=>table.state.addresses[j].toBase58()!==x))
+    fail('ATOMIC_LOOKUP_CONTENTS_UNVERIFIED');
+   composition.lookup_tables_verified++;
   }
   const toIx=ix=>new TransactionInstruction({programId:new PublicKey(ix.programId),
    keys:ix.accounts.map(a=>({pubkey:new PublicKey(a.pubkey),isSigner:a.isSigner,isWritable:a.isWritable})),
    data:Uint8Array.from(atob(ix.data),c=>c.charCodeAt(0))});
-  const instructions=[
-   ComputeBudgetProgram.setComputeUnitLimit({units:computeUnitLimit}),
-   ComputeBudgetProgram.setComputeUnitPrice({microLamports:BigInt(computeUnitPrice)})];
-  for(const b of [buy,sell])instructions.push(...b.setupInstructions.map(toIx),toIx(b.swapInstruction),
-   ...b.otherInstructions.map(toIx),...(b.cleanupInstruction?[toIx(b.cleanupInstruction)]:[]));
-  if(instructions.length>64||instructions.filter(ix=>ix.programId.toBase58()===JUPITER_SWAP_PROGRAM).length!==2)
-   throw Error('instruction bounds');
+  let instructions;
+  try{
+   instructions=[ComputeBudgetProgram.setComputeUnitLimit({units:computeUnitLimit}),
+    ComputeBudgetProgram.setComputeUnitPrice({microLamports:BigInt(computeUnitPrice)})];
+   for(const b of [buy,sell])instructions.push(...b.setupInstructions.map(toIx),toIx(b.swapInstruction),
+    ...b.otherInstructions.map(toIx),...(b.cleanupInstruction?[toIx(b.cleanupInstruction)]:[]));
+  }catch{fail('ATOMIC_INSTRUCTION_DECODE_UNVERIFIED');}
+  composition.instruction_count=instructions.length;
+  if(instructions.length>64)fail('ATOMIC_INSTRUCTION_LIMIT');
+  if(instructions.filter(ix=>ix.programId.toBase58()===JUPITER_SWAP_PROGRAM).length!==2)
+   fail('ATOMIC_SWAP_COUNT_UNVERIFIED');
   // Only idempotent ATA setup can safely appear again when both provider builds
   // observed the initial chain state. A plain Create duplicated across legs is blocked.
   const ataCreates=new Set();
   for(const ix of instructions){
    if(ix.programId.toBase58()!=='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')continue;
    const ata=ix.keys[1]?.pubkey.toBase58();
-   if(!ata||ataCreates.has(ata)&&ix.data[0]!==1)throw Error('non-idempotent repeated ATA');
+   if(!ata||ataCreates.has(ata)&&ix.data[0]!==1)fail('ATOMIC_REPEATED_NON_IDEMPOTENT_ATA');
    ataCreates.add(ata);
   }
-  const blockhash=new PublicKey(Uint8Array.from(sell.blockhashWithMetadata.blockhash)).toBase58();
-  const message=new TransactionMessage({payerKey:key,recentBlockhash:blockhash,instructions})
-   .compileToV0Message([...mapping.keys()].map(x=>cache.get(x)));
-  const tx=new VersionedTransaction(message),wire=tx.serialize(),msg=message.serialize();
-  if(wire.length>1232||message.staticAccountKeys.length+
-     message.addressTableLookups.reduce((n,x)=>n+x.writableIndexes.length+x.readonlyIndexes.length,0)>64)
-   throw Error('message bounds');
+  let message;
+  try{
+   const blockhash=new PublicKey(Uint8Array.from(sell.blockhashWithMetadata.blockhash)).toBase58();
+   message=new TransactionMessage({payerKey:key,recentBlockhash:blockhash,instructions})
+    .compileToV0Message([...mapping.keys()].map(x=>cache.get(x)));
+  }catch{fail('ATOMIC_SDK_COMPILE_UNAVAILABLE');}
+  composition.static_accounts=message.staticAccountKeys.length;
+  composition.loaded_accounts=message.addressTableLookups.reduce((n,x)=>n+x.writableIndexes.length+x.readonlyIndexes.length,0);
+  composition.total_accounts=composition.static_accounts+composition.loaded_accounts;
+  // Measure v0 wire bytes before SDK serialization: its fixed-size buffer can
+  // throw before returning bytes for the previous post-serialization guard.
+  const messageBytes=1+3+shortvecLength(message.staticAccountKeys.length)+32*message.staticAccountKeys.length+32+
+   shortvecLength(message.compiledInstructions.length)+message.compiledInstructions.reduce((n,x)=>n+1+
+    shortvecLength(x.accountKeyIndexes.length)+x.accountKeyIndexes.length+shortvecLength(x.data.length)+x.data.length,0)+
+   shortvecLength(message.addressTableLookups.length)+message.addressTableLookups.reduce((n,x)=>n+32+
+    shortvecLength(x.writableIndexes.length)+x.writableIndexes.length+
+    shortvecLength(x.readonlyIndexes.length)+x.readonlyIndexes.length,0);
+  const wireBytes=messageBytes+shortvecLength(message.header.numRequiredSignatures)+64*message.header.numRequiredSignatures;
+  composition.message_bytes=messageBytes;composition.transaction_bytes=wireBytes;
+  if(composition.total_accounts>64)fail('ATOMIC_MESSAGE_ACCOUNT_LIMIT');
+  if(wireBytes>1232)fail('ATOMIC_MESSAGE_SIZE_LIMIT');
+  let tx,wire,msg;
+  try{tx=new VersionedTransaction(message);wire=tx.serialize();msg=message.serialize();}
+  catch{fail('ATOMIC_MESSAGE_SERIALIZATION_UNVERIFIED');}
+  if(wire.length!==wireBytes||msg.length!==messageBytes)fail('ATOMIC_MESSAGE_SERIALIZATION_UNVERIFIED');
   return {version:tx.version,allSignaturesZero:tx.signatures.every(s=>s.every(n=>n===0)),
    feePayer:message.staticAccountKeys[0].toBase58(),requiredSignatures:message.header.numRequiredSignatures,
-   swapCount:2,transactionBytes:wire.length,messageBytes:msg.length,
+   swapCount:2,transactionBytes:wire.length,messageBytes:msg.length,composition,
    transactionBase64:btoa(String.fromCharCode(...wire)),messageBase64:btoa(String.fromCharCode(...msg)),
    instructions:instructions.map(ix=>({programId:ix.programId.toBase58(),data:new Uint8Array(ix.data)}))};
  };

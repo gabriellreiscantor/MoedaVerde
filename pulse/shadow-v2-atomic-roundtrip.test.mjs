@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as sdk from '@solana/web3.js';
-import {researchAtomicRoundtrip,inspectAtomicBuild,makeAtomicBuildUrl,classifyAtomicBuildFailure,JUPITER_SWAP_PROGRAM}
+import {researchAtomicRoundtrip,inspectAtomicBuild,makeAtomicBuildUrl,classifyAtomicBuildFailure,
+ atomicCompileError,classifyAtomicCompileFailure,JUPITER_SWAP_PROGRAM}
  from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-research.mjs';
 import {createAtomicCompiler} from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-compiler.mjs';
 import {WSOL} from '../supabase/functions/pulse-independent-quote/quote-guard.mjs';
@@ -107,6 +108,7 @@ test('HTTP, stale build, malformed CU and simulation error stay classified witho
  const http=await run({http:429});assert.equal(http.report.status,'V2_PROVIDER_RATE_LIMITED');
  const failed=await run({simulation:wrap({err:{InstructionError:[3,{Custom:6024}]},unitsConsumed:1})});
  assert.equal(failed.report.status,'ATOMIC_SIMULATION_RPC_ERROR');assert.equal(failed.report.failed_instruction,3);
+ assert.equal(failed.report.failed_stage,'INITIAL_SIMULATION');
  assert.equal(failed.calls.some(x=>x.method==='getFeeForMessage'),false);
  const cu=await run({simulation:wrap({err:null,unitsConsumed:null})});
  assert.equal(cu.report.status,'ATOMIC_SIMULATION_COMPUTE_UNVERIFIED');
@@ -167,7 +169,9 @@ test('missing, mismatched or incomparable message fees never reconcile',async()=
 test('ALT ownership is verified by RPC, not invented from Jupiter mappings',async()=>{
  const {report,calls}=await run({editBuild:b=>{b.addressesByLookupTableAddress={[other]:[owner]};},
   lookups:wrap([{owner:'11111111111111111111111111111111',executable:false,data:['AA==','base64']}])});
- assert.equal(report.status,'ATOMIC_MESSAGE_OR_LOOKUPS_UNVERIFIED');
+ assert.equal(report.status,'ATOMIC_LOOKUP_ACCOUNT_UNVERIFIED');
+ assert.equal(report.failed_stage,'MESSAGE_COMPILE');
+ assert.equal(report.composition.lookup_tables_requested,1);
  assert.equal(calls.some(x=>x.method==='getMultipleAccounts'),true);
  assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
 });
@@ -184,6 +188,99 @@ test('real SDK resolves and reuses a valid on-chain ALT for both compilations',a
  assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
  assert.equal(calls.filter(x=>x.method==='getMultipleAccounts').length,1);
  assert.equal(messages.every(tx=>tx.message.addressTableLookups.length===1),true);
+ assert.equal(report.composition.transaction_bytes,Buffer.from(messages[1].serialize()).length);
+});
+function lookupFixture(addresses,{deactivated=false,extendedSlot=100}={}){
+ const bytes=Buffer.alloc(56+addresses.length*32);bytes.writeUInt32LE(1,0);
+ bytes.writeBigUInt64LE(deactivated?100n:18446744073709551615n,4);
+ bytes.writeBigUInt64LE(BigInt(extendedSlot),12);
+ addresses.forEach((key,i)=>new sdk.PublicKey(key).toBuffer().copy(bytes,56+i*32));
+ return wrap([{owner:'AddressLookupTab1e1111111111111111111111111',executable:false,
+  data:[bytes.toString('base64'),'base64']}]);
+}
+test('repeated metas above 64 are accepted when the compiled message has few unique accounts',async()=>{
+ const {report,messages}=await run({editBuild:b=>{
+  b.swapInstruction.accounts=Array.from({length:65},()=>({pubkey:owner,isSigner:true,isWritable:true}));
+ }});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.composition.total_accounts,3);
+ assert.equal(messages[0].message.compiledInstructions[2].accountKeyIndexes.length,65);
+ assert.equal(report.composition.transaction_bytes,messages[1].serialize().length);
+});
+test('compatible ALT prefix growth is reconciled against the real RPC account and cached',async()=>{
+ const table=new sdk.PublicKey(new Uint8Array(32).fill(8)).toBase58();
+ const {report,calls,messages}=await run({editBuild:b=>{
+  b.addressesByLookupTableAddress={[table]:b.inputMint===WSOL?[other]:[other,mint]};
+  b.swapInstruction.accounts.push({pubkey:other,isSigner:false,isWritable:true},
+   {pubkey:mint,isSigner:false,isWritable:false});
+ },lookups:lookupFixture([other,mint])});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.composition.lookup_tables_verified,1);
+ assert.equal(calls.filter(x=>x.method==='getMultipleAccounts').length,1);
+ assert.equal(messages.every(x=>x.message.addressTableLookups[0].readonlyIndexes.includes(1)),true);
+});
+test('conflicting ALT indexes, missing data, deactivation and warming state keep distinct failures',async()=>{
+ const table=new sdk.PublicKey(new Uint8Array(32).fill(8)).toBase58();
+ const cases=[
+  {lookups:{error:{code:429}},status:'ATOMIC_LOOKUP_RPC_UNVERIFIED'},
+  {lookups:wrap([{owner:'AddressLookupTab1e1111111111111111111111111',executable:false,
+   data:['AA==','base64']}]),status:'ATOMIC_LOOKUP_DATA_UNVERIFIED'},
+  {lookups:lookupFixture([mint]),status:'ATOMIC_LOOKUP_CONTENTS_UNVERIFIED'},
+  {lookups:lookupFixture([other],{deactivated:true}),status:'ATOMIC_LOOKUP_STATE_UNVERIFIED'},
+  {lookups:lookupFixture([other],{extendedSlot:123}),status:'ATOMIC_LOOKUP_STATE_UNVERIFIED'},
+  {lookups:lookupFixture([other]),conflict:true,status:'ATOMIC_LOOKUP_SNAPSHOTS_CONFLICT'}];
+ for(const c of cases){
+  const {report,calls}=await run({lookups:c.lookups,editBuild:b=>{
+   b.addressesByLookupTableAddress={[table]:[c.conflict&&b.inputMint!==WSOL?mint:other]};
+  }});
+  assert.equal(report.status,c.status);assert.equal(report.failed_stage,'MESSAGE_COMPILE');
+  assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+  assert.equal(JSON.stringify(report).includes(table),false);
+ }
+});
+test('oversized v0 message reports calculated bytes before fixed SDK buffer serialization',async()=>{
+ const {report,calls}=await run({editBuild:b=>{
+  b.otherInstructions=Array.from({length:5},()=>({...b.swapInstruction,programId:other,
+   data:Buffer.alloc(256).toString('base64')}));
+ }});
+ assert.equal(report.status,'ATOMIC_MESSAGE_SIZE_LIMIT');assert.equal(report.builds_verified,2);
+ assert.equal(report.failed_stage,'MESSAGE_COMPILE');assert.equal(report.composition.total_accounts,4);
+ assert.ok(report.composition.transaction_bytes>1232);assert.equal(report.composition.transaction_byte_limit,1232);
+ assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+ assert.equal(report.rpc_fee_lamports,null);
+});
+test('combined unique-account limit stays enforced even if ALT compression fits the byte limit',async()=>{
+ const table=new sdk.PublicKey(new Uint8Array(32).fill(8)).toBase58();
+ const addresses=Array.from({length:65},(_,i)=>{
+  const bytes=new Uint8Array(32);new DataView(bytes.buffer).setUint32(0,i+1000,true);
+  return new sdk.PublicKey(bytes).toBase58();
+ });
+ const {report,calls}=await run({editBuild:b=>{
+  b.addressesByLookupTableAddress={[table]:addresses};
+  b.swapInstruction.accounts.push(...(b.inputMint===WSOL?addresses.slice(0,35):addresses.slice(35))
+   .map(pubkey=>({pubkey,isSigner:false,isWritable:true})));
+ },lookups:lookupFixture(addresses)});
+ assert.equal(report.status,'ATOMIC_MESSAGE_ACCOUNT_LIMIT');assert.equal(report.composition.total_accounts,68);
+ assert.ok(report.composition.transaction_bytes<1232);assert.equal(report.composition.account_limit,64);
+ assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+});
+test('compiler diagnostics never emit exception text, key material or unapproved fields',async()=>{
+ const unknown=new Error(owner+' fixture-key');unknown.atomicCode='unknown '+mint;
+ unknown.atomicComposition={transaction_bytes:Infinity,total_accounts:NaN,address:owner};
+ assert.deepEqual(classifyAtomicCompileFailure(unknown),
+  {status:'ATOMIC_MESSAGE_OR_LOOKUPS_UNVERIFIED',composition:{}});
+ const compiler=createAtomicCompiler(sdk);let attempts=0;
+ const {report,calls}=await run({}, {compile:async params=>{
+  if(++attempts===2)throw atomicCompileError('ATOMIC_MESSAGE_SIZE_LIMIT',
+   {transaction_bytes:1500,address:owner,key:'fixture-key'});
+  return compiler(params);
+ }});
+ assert.equal(report.failed_stage,'FINAL_MESSAGE_COMPILE');assert.equal(report.status,'ATOMIC_MESSAGE_SIZE_LIMIT');
+ assert.equal(report.composition.transaction_bytes,1500);
+ assert.equal(calls.filter(x=>x.method==='simulateTransaction').length,1);
+ assert.equal(calls.some(x=>x.method==='getFeeForMessage'),false);
+ for(const secret of [owner,mint,'fixture-key'])assert.equal(JSON.stringify(report).includes(secret),false);
+ assert.equal(report.costsComplete,false);assert.equal(report.standalone_sell_verified,false);
 });
 test('compiler rejects conflicting lookup maps, repeated non-idempotent ATAs and oversized messages',async()=>{
  const make=createAtomicCompiler(sdk),buy=build(WSOL,mint,'10000000'),sell=build(mint,WSOL,'19800000');
@@ -237,6 +334,20 @@ test('UI runs the new experiment once automatically, using the selected BUY with
  assert.equal(calls[0].request.body.stake_sol,0.01);assert.equal(calls[0].request.body.research_only,true);
  assert.ok(context.elements.atomicRoundtripResult.textContent.includes('CONJUNTA'));
  assert.ok(context.elements.atomicRoundtripResult.textContent.toLowerCase().includes('não comprova uma venda separada'));
+});
+test('UI shows local compile failure and limits without misreporting successful provider builds as unknown',()=>{
+ const context=uiContext(async()=>({data:{ok:true}}));
+ context.state.atomicRoundtrip={status:'ATOMIC_MESSAGE_SIZE_LIMIT',builds_verified:2,
+  failed_stage:'MESSAGE_COMPILE',compiler_status:'ATOMIC_MESSAGE_SIZE_LIMIT',message_built:false,
+  composition:{total_accounts:45,account_limit:64,transaction_bytes:1432,transaction_byte_limit:1232}};
+ context.renderAtomicRoundtrip();
+ const shown=context.elements.atomicRoundtripResult.textContent;
+ assert.ok(shown.includes('Etapa bloqueada: MESSAGE_COMPILE'));
+ assert.ok(shown.includes('compra e venda verificadas (HTTP 200)'));
+ assert.ok(shown.includes('Contas únicas: 45 / 64'));
+ assert.ok(shown.includes('1432 / 1232 bytes'));
+ assert.equal(shown.includes('NENHUMA OU NÃO VERIFICADA'),false);
+ assert.equal(shown.includes('HTTP do provider: NÃO REGISTRADO'),false);
 });
 test('UI waits for matching user sources and never auto-runs outside Results or with category C',async()=>{
  const calls=[],c=uiContext(async()=>{calls.push(1);return {data:{ok:true}};});

@@ -5,8 +5,33 @@ import {classifyV2HttpFailure} from './jupiter-v2-research.mjs';
 import {inspectNativeSolBalance} from './v2-sell-inventory-research.mjs';
 import {inspectSellInventory} from './v2-sell-readiness.mjs';
 import {auditUnsignedV0Message,COMPUTE_BUDGET_ID} from './v2-message-cost-audit.mjs';
-export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V2';
+export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V3';
 export const JUPITER_SWAP_PROGRAM='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
+const compileCodes=new Set(['ATOMIC_LOOKUP_SNAPSHOTS_CONFLICT','ATOMIC_LOOKUP_TABLE_LIMIT',
+ 'ATOMIC_LOOKUP_RPC_UNVERIFIED','ATOMIC_LOOKUP_ACCOUNT_UNVERIFIED','ATOMIC_LOOKUP_DATA_UNVERIFIED',
+ 'ATOMIC_LOOKUP_CONTENTS_UNVERIFIED','ATOMIC_LOOKUP_STATE_UNVERIFIED',
+ 'ATOMIC_INSTRUCTION_DECODE_UNVERIFIED','ATOMIC_INSTRUCTION_LIMIT','ATOMIC_SWAP_COUNT_UNVERIFIED',
+ 'ATOMIC_REPEATED_NON_IDEMPOTENT_ATA','ATOMIC_MESSAGE_ACCOUNT_LIMIT','ATOMIC_MESSAGE_SIZE_LIMIT',
+ 'ATOMIC_SDK_COMPILE_UNAVAILABLE','ATOMIC_MESSAGE_SERIALIZATION_UNVERIFIED']);
+const compositionFields=['lookup_tables_requested','lookup_tables_verified','instruction_count',
+ 'static_accounts','loaded_accounts','total_accounts','message_bytes','transaction_bytes',
+ 'transaction_byte_limit','account_limit'];
+function safeComposition(value){
+ const out={};
+ for(const name of compositionFields)if(Number.isSafeInteger(value?.[name])&&
+  value[name]>=0&&value[name]<=10000000)out[name]=value[name];
+ return out;
+}
+// Never classify SDK error text or emit its message/stack (they may contain keys).
+export function atomicCompileError(code,composition){
+ const error=new Error('Atomic compilation blocked');
+ error.atomicCode=compileCodes.has(code)?code:'ATOMIC_SDK_COMPILE_UNAVAILABLE';
+ error.atomicComposition=safeComposition(composition);return error;
+}
+export function classifyAtomicCompileFailure(error){
+ return {status:compileCodes.has(error?.atomicCode)?error.atomicCode:'ATOMIC_MESSAGE_OR_LOOKUPS_UNVERIFIED',
+  composition:safeComposition(error?.atomicComposition)};
+}
 const pubkey=x=>typeof x==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x);
 const uint=x=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x)&&x.length<=20&&
  BigInt(x)<=18446744073709551615n?BigInt(x):null;
@@ -86,7 +111,9 @@ export function inspectAtomicBuild(build,{owner,inputMint,outputMint,amount}={})
  if(build.swapInstruction?.programId!==JUPITER_SWAP_PROGRAM)
   return fail('ATOMIC_SWAP_PROGRAM_UNVERIFIED');
  for(const ix of [...instructions,...build.computeBudgetInstructions]){
-  if(!pubkey(ix?.programId)||!Array.isArray(ix.accounts)||ix.accounts.length>64||
+  // Account metas may repeat a key. The 64-account guard applies to the
+  // compiled message's UNIQUE accounts, not positions in one instruction.
+  if(!pubkey(ix?.programId)||!Array.isArray(ix.accounts)||ix.accounts.length>256||
      typeof ix.data!=='string'||ix.data.length>344||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(ix.data))
    return fail('ATOMIC_BUILD_INSTRUCTIONS_UNVERIFIED');
   if(ix.accounts.some(a=>!pubkey(a?.pubkey)||typeof a.isSigner!=='boolean'||
@@ -140,6 +167,7 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   provider:'JUPITER_SWAP_V2_BUILD',router:'metis',mode:'SHADOW_READ_ONLY',
   native_sol:null,initial_token_inventory:null,builds_verified:0,message_built:false,
   build_attempts:[],failed_stage:null,provider_http_status:null,provider_reason:null,
+  compiler_status:null,composition:null,
   simulation:'NOT_ATTEMPTED',rpc_fee_lamports:null,fee_paid:false,
   standalone_sell_verified:false,order_meta_aggregator_costs_verified:false,
   token_inventory_persisted:false,gate_5_of_5:'OPEN',cost_coverage:'MISSING',
@@ -200,6 +228,11 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   report.failed_stage=stage;report.provider_http_status=result.http_status??null;
   report.provider_reason=result.provider_reason??null;return stop(result.status);
  };
+ const compileBlocked=(stage,error)=>{
+  const failure=classifyAtomicCompileFailure(error);
+  report.failed_stage=stage;report.compiler_status=failure.status;
+  report.composition=failure.composition;return stop(failure.status);
+ };
  const buy=await build('BUY',WSOL,mint,spend);
  report.buy_build_status=buy.status;
  if(!buy.verified)return buildBlocked('BUY_BUILD',buy);
@@ -219,27 +252,35 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  let initial;
  try{initial=await compile({owner,buy:buy.raw,sell:sell.raw,
   computeUnitLimit:1400000,computeUnitPrice:price,rpc});}
- catch{return stop('ATOMIC_MESSAGE_OR_LOOKUPS_UNVERIFIED');}
- if(!validCompiled(initial,owner))return stop('ATOMIC_MESSAGE_AUTHORITY_OR_SIZE_UNVERIFIED');
+ catch(error){return compileBlocked('MESSAGE_COMPILE',error);}
+ if(!validCompiled(initial,owner)){
+  report.failed_stage='MESSAGE_COMPILE';return stop('ATOMIC_MESSAGE_AUTHORITY_OR_SIZE_UNVERIFIED');
+ }
+ report.compiler_status='ATOMIC_MESSAGE_COMPILED';report.composition=safeComposition(initial.composition);
  report.message_built=true;
  if(!fresh())return stop('ATOMIC_MESSAGE_STALE');
  const params=x=>[x.transactionBase64,{encoding:'base64',commitment:'confirmed',
   sigVerify:false,replaceRecentBlockhash:true,innerInstructions:true}];
  const first=inspectSimulation(await rpc('simulateTransaction',params(initial)));
  report.simulation=first.status;
- if(!first.ok){report.failed_instruction=first.failed_instruction??null;return stop(first.status);}
+ if(!first.ok){report.failed_stage='INITIAL_SIMULATION';
+  report.failed_instruction=first.failed_instruction??null;return stop(first.status);}
  const limit=Math.min(1400000,Math.ceil(first.used_cu*1.2));
  let final;
  try{final=await compile({owner,buy:buy.raw,sell:sell.raw,
   computeUnitLimit:limit,computeUnitPrice:price,rpc});}
- catch{return stop('ATOMIC_FINAL_MESSAGE_UNVERIFIED');}
- if(!validCompiled(final,owner))return stop('ATOMIC_MESSAGE_AUTHORITY_OR_SIZE_UNVERIFIED');
+ catch(error){return compileBlocked('FINAL_MESSAGE_COMPILE',error);}
+ if(!validCompiled(final,owner)){
+  report.failed_stage='FINAL_MESSAGE_COMPILE';return stop('ATOMIC_MESSAGE_AUTHORITY_OR_SIZE_UNVERIFIED');
+ }
+ report.composition=safeComposition(final.composition);
  if(!fresh())return stop('ATOMIC_MESSAGE_STALE');
  const [simRpc,feeRpc]=await Promise.all([
   rpc('simulateTransaction',params(final)),
   rpc('getFeeForMessage',[final.messageBase64,{commitment:'confirmed'}])]);
  const last=inspectSimulation(simRpc);report.simulation=last.status;
- if(!last.ok){report.failed_instruction=last.failed_instruction??null;return stop(last.status);}
+ if(!last.ok){report.failed_stage='FINAL_SIMULATION';
+  report.failed_instruction=last.failed_instruction??null;return stop(last.status);}
  if(!fresh()||Math.abs(last.slot-report.native_sol.slot)>150)return stop('ATOMIC_FINAL_SNAPSHOT_STALE');
  const fee=feeRpc?.error?null:feeRpc?.result?.value,feeSlot=feeRpc?.result?.context?.slot;
  if(!Number.isSafeInteger(fee)||fee<0||fee>10000000||!Number.isSafeInteger(feeSlot)||
