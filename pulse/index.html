@@ -483,6 +483,12 @@
           <p id="jupiterV2ResearchWalletStatus" class="shadow-analysis-note">Carregando somente carteiras de pesquisa da sua conta.</p>
           <p id="jupiterV2TxResult" class="shadow-analysis-note" style="white-space:pre-line">Aguardando endereço público e compra observada. Nenhuma transação foi enviada.</p>
         </div>
+        <div style="margin-top:14px" aria-label="Laboratório de compra e venda na mesma simulação">
+          <h4>Compra → venda · simulação encadeada</h4>
+          <p class="shadow-analysis-note">Usa o token do BUY selecionado de uma carteira A/B habilitada e a sua carteira padrão de laboratório. Tenta dois swaps Metis na mesma simulação, com entrada de referência de 0,01 SOL, sem assinatura ou envio. Consulta uma vez ao abrir Resultados com os dados carregados. Esse teste tem custos diferentes do /order e não comprova uma venda futura separada.</p>
+          <button id="atomicRoundtripBtn" class="scanner-btn" type="button">TESTAR COMPRA → VENDA SEM OPERAR</button>
+          <p id="atomicRoundtripResult" class="shadow-analysis-note" style="white-space:pre-line">Aguardando origem BUY e carteira de laboratório.</p>
+        </div>
         <div style="margin-top:14px" aria-label="Auditoria independente de vendas históricas na Solana">
           <h4>Vendas reais anteriores · pesquisa independente</h4>
           <p class="shadow-analysis-note">Ao abrir Resultados, verifica automaticamente até quatro transações SELL históricas do seu histórico autenticado (pumpdev + recibo RPC Solana). Não repete a compra, não simula swaps nem movimenta saldo. Taxas pagas por outras carteiras NÃO são taxa Jupiter V2 garantida para a sua saída.</p>

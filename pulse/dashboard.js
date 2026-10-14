@@ -12,6 +12,8 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
 const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,observedWalletBuys:[],observedWalletBuysBusy:false,buyOnlyQuote:null,buyOnlyBusy:false,observedExitQuote:null,observedExitBusy:false,venueResult:null,venueBusy:false,jupiterV2Quote:null,jupiterV2Busy:false,jupiterV2TxPreview:null,jupiterV2TxBusy:false,historicalSellEvidence:null,historicalSellBusy:false,historicalSellLoadedUser:null,researchWallets:[],researchWalletsBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+Object.assign(state,{atomicRoundtrip:null,atomicBusy:false,atomicLoadedUser:null,
+ atomicRequest:0,atomicBuysUser:null,atomicWalletsUser:null});
 let walletRankingLastFetch=0,walletRankingBusy=false;
 const WALLET_RANKING_REFRESH_MS=60000;
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
@@ -27,6 +29,7 @@ function todayIso(){ var d=new Date(); d.setHours(0,0,0,0); return d.toISOString
 function pulseToast(message){var t=el("toast");if(!t)return;t.textContent=message;t.classList.remove("hidden");clearTimeout(pulseToast.timer);pulseToast.timer=setTimeout(function(){t.classList.add("hidden");},6500);}
 function showAuth(){
  state.researchWallets=[];state.researchWalletsBusy=false;state.jupiterV2TxPreview=null;
+ resetAtomicRoundtrip();state.atomicLoadedUser=null;state.atomicBuysUser=null;state.atomicWalletsUser=null;
  const walletSel=el("jupiterV2ResearchWalletSelect"),walletInput=el("jupiterV2TxTaker");
  if(walletSel)walletSel.innerHTML='<option value="">Faça login para escolher uma carteira</option>';
  if(walletInput)walletInput.value="";
@@ -47,7 +50,9 @@ function navigatePulse(view,updateUrl=true){
  });
  document.body.dataset.pulseView=target;
  if(updateUrl)window.history.pushState(null,"","#"+target);
- if(target==="shadow"&&state.session?.user?.id)void loadHistoricalSellEvidence();
+ if(target==="shadow"&&state.session?.user?.id){
+  void loadHistoricalSellEvidence();void loadAtomicRoundtripResearch({automatic:true});
+ }
  window.scrollTo({top:0,behavior:"instant"});
 }
 async function loadPilotStatus(){
@@ -287,6 +292,8 @@ async function boot(){
       if(priorUser!==nextUser){
         state.historicalSellEvidence=null;
         state.historicalSellLoadedUser=null;
+        resetAtomicRoundtrip();state.atomicLoadedUser=null;
+        state.atomicBuysUser=null;state.atomicWalletsUser=null;
       }
       state.session=session;
       if(session){
@@ -377,6 +384,8 @@ function bind(){
   el("observedVenueBtn").onclick=loadObservedVenue;
   el("jupiterV2RouteBtn").onclick=loadJupiterV2Quote;
   el("jupiterV2TxPreviewBtn").onclick=loadJupiterV2TxPreview;
+  el("atomicRoundtripBtn").onclick=function(){loadAtomicRoundtripResearch();};
+  renderAtomicRoundtrip();
   el("historicalSellRefreshBtn").onclick=function(){loadHistoricalSellEvidence({force:true});};
   renderHistoricalSellEvidence();
   el("jupiterV2ResearchWalletSelect").onchange=function(){
@@ -396,9 +405,11 @@ function bind(){
   for(const id of ["observedWalletBuySelect","observedWalletBuyStake"]){
     el(id).addEventListener("change",function(){
       state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;renderVenue();renderJupiterV2Quote();
+      if(id==="observedWalletBuySelect")resetAtomicRoundtrip();
     });
   }
   el("observedWalletBuySelect").onchange=function(){
+    resetAtomicRoundtrip();
     state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;
     renderBuyOnlyQuote();renderObservedExitQuote();renderJupiterV2Quote();
   };
@@ -911,6 +922,10 @@ function renderObservedWalletBuys(){
   return "<option value='"+i+"'>"+esc(label)+"</option>";
  }).join(""):"<option value=''>Nenhuma compra autenticada de carteira habilitada</option>";
  if(rows.length&&/^\d+$/.test(prev)&&Number(prev)<rows.length)select.value=prev;
+ else if(rows.length){
+  const firstEligible=rows.findIndex(x=>["A","B"].includes(x.category));
+  if(firstEligible>=0)select.value=String(firstEligible);
+ }
  status.textContent=state.observedWalletBuysBusy?
   "Consultando compras observadas com autorização do usuário…":
   rows.length?rows.length+" compra(s) observada(s) de carteiras habilitadas. "+
@@ -921,6 +936,7 @@ function renderObservedWalletBuys(){
 }
 async function loadObservedWalletBuys(){
  if(!state.session?.user?.id||state.observedWalletBuysBusy)return;
+ state.atomicBuysUser=null;resetAtomicRoundtrip();
  const owner=state.session.user.id;
  state.observedWalletBuysBusy=true;
  state.buyOnlyQuote=null;state.observedExitQuote=null;state.venueResult=null;state.jupiterV2Quote=null;state.jupiterV2TxPreview=null;
@@ -944,12 +960,16 @@ async function loadObservedWalletBuys(){
    .filter(x=>{const key=x.wallet+":"+x.mint;
      if(unique.has(key))return false;unique.add(key);return true;})
    .slice(0,50).map(x=>({...x,category:categoryByWallet.get(x.wallet)}));
+  state.atomicBuysUser=owner;
  }catch(e){
   if(state.session?.user?.id===owner){
    state.observedWalletBuys=[];
    console.error("Observed wallet buy history unavailable",e);
   }
- }finally{state.observedWalletBuysBusy=false;renderObservedWalletBuys();}
+ }finally{
+  state.observedWalletBuysBusy=false;renderObservedWalletBuys();renderAtomicRoundtrip();
+  void loadAtomicRoundtripResearch({automatic:true});
+ }
 }
 function renderBuyOnlyQuote(){
  const result=el("buyOnlyQuoteResult"),button=el("buyOnlyQuoteBtn"),
@@ -1192,6 +1212,7 @@ function renderSavedResearchWallets(){
 }
 async function loadResearchWallets(){
  if(!state.session?.user?.id||state.researchWalletsBusy)return;
+ state.atomicWalletsUser=null;resetAtomicRoundtrip();
  const userId=state.session.user.id;
  state.researchWalletsBusy=true;
  renderSavedResearchWallets();
@@ -1203,6 +1224,7 @@ async function loadResearchWallets(){
   if(state.session?.user?.id!==userId)return;
   if(error||!Array.isArray(data))throw Error("Carteiras salvas indisponíveis.");
   state.researchWallets=data.filter(w=>w&&typeof w.address==="string");
+  state.atomicWalletsUser=userId;
  }catch{
   if(state.session?.user?.id===userId){
    state.researchWallets=[];
@@ -1211,7 +1233,10 @@ async function loadResearchWallets(){
   }
  }finally{
   state.researchWalletsBusy=false;
-  if(state.session?.user?.id===userId)renderSavedResearchWallets();
+  if(state.session?.user?.id===userId){
+   renderSavedResearchWallets();renderAtomicRoundtrip();
+   void loadAtomicRoundtripResearch({automatic:true});
+  }
  }
 }
 function renderJupiterV2TxPreview(){
@@ -1386,6 +1411,65 @@ async function loadJupiterV2TxPreview(){
    state.jupiterV2TxPreview={status:"V2_PREVIEW_SERVICE_UNAVAILABLE"};
  }finally{
   state.jupiterV2TxBusy=false;renderJupiterV2TxPreview();
+ }
+}
+function resetAtomicRoundtrip(){
+ state.atomicRequest++;state.atomicRoundtrip=null;state.atomicBusy=false;
+ renderAtomicRoundtrip();
+}
+function atomicSelectedBuy(){
+ const value=el("observedWalletBuySelect")?.value;
+ return typeof value==="string"&&/^\d+$/.test(value)?state.observedWalletBuys?.[Number(value)]:null;
+}
+function renderAtomicRoundtrip(){
+ const out=el("atomicRoundtripResult"),button=el("atomicRoundtripBtn");
+ if(!out)return;
+ const user=state.session?.user?.id,target=atomicSelectedBuy();
+ const ready=user&&state.atomicBuysUser===user&&state.atomicWalletsUser===user&&
+  target&&["A","B"].includes(target.category)&&
+  state.researchWallets.filter(w=>w.network==="solana"&&w.is_default===true).length===1;
+ if(button){button.disabled=state.atomicBusy||!ready;button.textContent=state.atomicBusy?
+  "SIMULANDO SEQUÊNCIA…":"TESTAR COMPRA → VENDA SEM OPERAR";}
+ if(state.atomicBusy){out.textContent="Montando dois swaps Jupiter V2 Metis e simulando a sequência sem assinatura ou envio. Entrada de laboratório: 0,01 SOL.";return;}
+ const d=state.atomicRoundtrip;
+ if(!d){out.textContent=ready?
+  "Teste encadeado ainda não consultado. A origem é o BUY selecionado de carteira A/B habilitada; a carteira usada é a de laboratório padrão salva. Sem movimentar saldo.":
+  "Aguardando BUY observado de carteira A/B habilitada e carteira de laboratório padrão da sua conta.";return;}
+ out.textContent="LABORATÓRIO · COMPRA → VENDA NA MESMA SIMULAÇÃO"+
+  "\nResultado: "+String(d.status||"NÃO VERIFICADO")+
+  "\nOrigem: BUY observado com verificação por usuário e registro de carteira habilitada."+
+  "\nSOL nativo consultado: "+(d.native_sol?.balance_proven?
+   String(d.native_sol.sol)+" SOL":"NÃO VERIFICADO")+
+  "\nInstruções de rotas verificadas: "+String(d.builds_verified??0)+" de 2"+
+  " · mensagem conjunta: "+(d.message_built?"montada sem assinatura":"não montada")+
+  "\nSimulação: "+String(d.simulation||"NÃO REALIZADA")+
+  "\nTaxa RPC da mensagem CONJUNTA: "+String(d.rpc_fee_lamports??"NÃO MEDIDA")+" lamports · taxa paga: nenhuma"+
+  "\nReservas e custos integrais da mensagem conjunta: ainda não comprovados."+
+  "\nEsse teste usa Metis /build. Não comprova uma venda separada por /order, saldo de tokens persistido, fill ou lucro."+
+  "\nPonto 5/5 permanece aberto · SHADOW ONLY.";
+}
+async function loadAtomicRoundtripResearch({automatic=false}={}){
+ const userId=state.session?.user?.id,target=atomicSelectedBuy();
+ if(!userId||state.atomicBusy||state.atomicBuysUser!==userId||state.atomicWalletsUser!==userId||
+    !target||!["A","B"].includes(target.category)||
+    state.researchWallets.filter(w=>w.network==="solana"&&w.is_default===true).length!==1)return;
+ if(automatic&&(document.body.dataset.pulseView!=="shadow"||state.atomicLoadedUser===userId))return;
+ state.atomicLoadedUser=userId;state.atomicBusy=true;state.atomicRoundtrip=null;
+ const request=++state.atomicRequest,wallet=target.wallet,mint=target.mint;
+ renderAtomicRoundtrip();
+ try{
+  const {data,error}=await sb.functions.invoke("pulse-independent-quote",{body:{
+   action:"preview_jupiter_v2_atomic_roundtrip",wallet,mint,stake_sol:0.01,research_only:true}});
+  const selected=atomicSelectedBuy();
+  if(request!==state.atomicRequest||state.session?.user?.id!==userId||
+     selected?.wallet!==wallet||selected?.mint!==mint)return;
+  state.atomicRoundtrip=error?{status:"ATOMIC_RESEARCH_SERVICE_UNAVAILABLE"}:
+   data?.ok===true?data:{status:String(data?.status||"ATOMIC_RESEARCH_FAILED")};
+ }catch{
+  if(request===state.atomicRequest&&state.session?.user?.id===userId)
+   state.atomicRoundtrip={status:"ATOMIC_RESEARCH_SERVICE_UNAVAILABLE"};
+ }finally{
+  if(request===state.atomicRequest){state.atomicBusy=false;renderAtomicRoundtrip();}
  }
 }
 // Independently observes past Solana SELL receipts from user's RLS events.

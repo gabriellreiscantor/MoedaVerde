@@ -1,7 +1,9 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair,evaluateBuyOnly} from "./quote-guard.mjs";
 import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readiness.mjs";
-import {PublicKey,VersionedTransaction,AddressLookupTableAccount} from "npm:@solana/web3.js@1.98.4";
+import {PublicKey,VersionedTransaction,AddressLookupTableAccount,TransactionMessage,TransactionInstruction,ComputeBudgetProgram} from "npm:@solana/web3.js@1.98.4";
+import {researchAtomicRoundtrip} from "./v2-atomic-roundtrip-research.mjs";
+import {createAtomicCompiler} from "./v2-atomic-roundtrip-compiler.mjs";
 import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch}
  from "./v2-tx-preview.mjs";
 import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
@@ -214,10 +216,11 @@ Deno.serve(async(req:Request)=>{
  const venueProbe=body?.action==="probe_venue";
  const quoteV2Research=body?.action==="quote_jupiter_v2";
  const txV2Research=body?.action==="preview_jupiter_v2_transaction";
+ const atomicV2Research=body?.action==="preview_jupiter_v2_atomic_roundtrip";
  const sellTransactionResearch=body?.action==="preview_jupiter_v2_sell_transaction";
  const sellReadinessAudit=body?.action==="audit_jupiter_v2_sell_readiness"||sellTransactionResearch;
  const historicalSellAudit=body?.action==="audit_historical_sells";
- const needsWalletProof=buyOnly||sellResearch||venueProbe||quoteV2Research||txV2Research;
+ const needsWalletProof=buyOnly||sellResearch||venueProbe||quoteV2Research||txV2Research||atomicV2Research;
  const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
  if(!statusOnly&&!providerProbe&&!needsWalletProof&&!historicalSellAudit&&!sellReadinessAudit&&body?.action!=null)
   return reply({ok:false,status:"INVALID_QUOTE_ACTION"},400);
@@ -361,7 +364,7 @@ Deno.serve(async(req:Request)=>{
 
  // User-scoped PostgREST (RLS) is required even for status. A globally fresh
  // token cannot make a different, stale mint eligible for a trade quote.
- const query=new URLSearchParams({select:"mint,received_ts",user_id:"eq."+user.id,
+ const query=new URLSearchParams({select:atomicV2Research?"mint,received_ts,signature":"mint,received_ts",user_id:"eq."+user.id,
   provider:"eq.pumpdev",order:"received_ts.desc",limit:"1"});
  if(!statusOnly&&!providerProbe)query.set("mint","eq."+mint);
  if(needsWalletProof){query.set("wallet","eq."+wallet);query.set("side","eq.BUY");}
@@ -416,6 +419,40 @@ Deno.serve(async(req:Request)=>{
    return reply({ok:true,status:"WALLET_NOT_ELIGIBLE_FOR_OBSERVED_RESEARCH",
     approvedForTrading:false});
   verifiedRegistryCategory=registry[0].category;
+ }
+ if(atomicV2Research){
+  if(body?.research_only!==true||stakeSol!==0.01)return reply({ok:false,
+   status:"ATOMIC_RESEARCH_ONLY_001_SOL_REQUIRED",approvedForTrading:false},400);
+  if(!["A","B"].includes(verifiedRegistryCategory||""))return reply({ok:true,
+   status:"ATOMIC_OBSERVE_ONLY_WALLET_BLOCKED",approvedForTrading:false});
+  const event=observed[0],received=Date.parse(event?.received_ts||"");
+  if(event?.mint!==mint||!Number.isFinite(received)||received>Date.now()+2000||
+     typeof event?.signature!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(event.signature))
+   return reply({ok:true,status:"ATOMIC_OBSERVED_BUY_UNVERIFIED",approvedForTrading:false});
+  // The lab wallet is saved under the authenticated user; client balances,
+  // takers, instructions and provider URLs are never accepted as provenance.
+  const q=new URLSearchParams({select:"address",user_id:"eq."+user.id,
+   network:"eq.solana",is_default:"eq.true",limit:"2"});
+  const r=await fetch(root+"/rest/v1/pulse_research_wallets?"+q,{headers,
+   signal:AbortSignal.timeout(5000)}).catch(()=>null);
+  const rows=r?.ok?await r.json().catch(()=>null):null;
+  if(!Array.isArray(rows)||rows.length!==1||!validMint(rows[0]?.address)||rows[0].address===wallet)
+   return reply({ok:true,status:"SAVED_RESEARCH_WALLET_UNVERIFIED",approvedForTrading:false});
+  try{
+   if(!PublicKey.isOnCurve(new PublicKey(rows[0].address).toBytes()))throw Error("off curve");
+  }catch{return reply({ok:true,status:"SAVED_RESEARCH_WALLET_UNVERIFIED",approvedForTrading:false});}
+  const endpoint=Deno.env.get("SOLANA_RPC_URL")?.trim()||"https://api.mainnet-beta.solana.com";
+  const compile=createAtomicCompiler({PublicKey,VersionedTransaction,AddressLookupTableAccount,
+   TransactionMessage,TransactionInstruction,ComputeBudgetProgram});
+  const result=await researchAtomicRoundtrip({owner:rows[0].address,mint,stakeSol,endpoint,key,compile});
+  console.info("PULSE_V2_ATOMIC_ROUNDTRIP",JSON.stringify({
+   status:result.status,version:result.version,builds_verified:result.builds_verified,
+   message_built:result.message_built,simulation:result.simulation,
+   fee_lamports:result.rpc_fee_lamports,standalone_sell_verified:false,
+   costsComplete:false,signed:false,broadcast:false}));
+  return reply({ok:true,...result,research_only:true,source:"OBSERVED_BUY_USER_RLS_ENABLED_REGISTRY",
+   registry_category:verifiedRegistryCategory,source_buy_received_at:new Date(received).toISOString(),
+   source_event_is_historical:Date.now()-received>120000,actionable_signal:false});
  }
  if(venueProbe){
   // A wallet BUY is RLS-scoped and registry-enabled before any account read.

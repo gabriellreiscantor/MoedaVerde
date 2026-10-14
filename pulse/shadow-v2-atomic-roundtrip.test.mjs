@@ -1,0 +1,212 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import * as sdk from '@solana/web3.js';
+import {researchAtomicRoundtrip,inspectAtomicBuild,makeAtomicBuildUrl,JUPITER_SWAP_PROGRAM}
+ from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-research.mjs';
+import {createAtomicCompiler} from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-compiler.mjs';
+import {WSOL} from '../supabase/functions/pulse-independent-quote/quote-guard.mjs';
+const owner='6AxW1qxTdgqMuBV9nksLZYbLZZNv4YRogrvZjPPDNt9v';
+const mint='BMHrH25cgc7tcKyHLBBXAyCeLkU66REXwmAKbmjspump';
+const other=new sdk.PublicKey(new Uint8Array(32).fill(3)).toBase58();
+const wrap=value=>({result:{context:{slot:123},value}});
+function build(inputMint,outputMint,amount){
+ const buy=inputMint===WSOL;
+ const price=sdk.ComputeBudgetProgram.setComputeUnitPrice({microLamports:2000});
+ return {inputMint,outputMint,inAmount:amount,outAmount:buy?'20000000':'9700000',
+  otherAmountThreshold:buy?'19800000':'9600000',swapMode:'ExactIn',slippageBps:100,
+  transactionVersion:0,routePlan:[{swapInfo:{ammKey:other}}],setupInstructions:[],otherInstructions:[],
+  computeBudgetInstructions:[{programId:price.programId.toBase58(),accounts:[],data:Buffer.from(price.data).toString('base64')}],
+  swapInstruction:{programId:JUPITER_SWAP_PROGRAM,accounts:[{pubkey:owner,isSigner:true,isWritable:true}],data:'AQ=='},
+  cleanupInstruction:null,tipInstruction:null,addressesByLookupTableAddress:{},
+  blockhashWithMetadata:{blockhash:Array(32).fill(7),lastValidBlockHeight:1000}};
+}
+function environment(options={}){
+ const calls=[],messages=[];
+ const fetcher=async(url,opts)=>{
+  if(opts.method==='GET'){
+   const u=new URL(url);calls.push({method:'build',url:u});
+   assert.equal(u.origin,'https://api.jup.ag');assert.equal(u.pathname,'/swap/v2/build');
+   assert.equal(u.searchParams.get('taker'),owner);assert.equal(u.searchParams.has('tipAmount'),false);
+   if(options.http)return {ok:false,status:options.http};
+   const b=build(u.searchParams.get('inputMint'),u.searchParams.get('outputMint'),u.searchParams.get('amount'));
+   options.editBuild?.(b);
+   return {ok:true,json:async()=>b};
+  }
+  const b=JSON.parse(opts.body);calls.push(b);
+  let result;
+  if(b.method==='getBalance')result=options.native??wrap(50000000);
+  else if(b.method==='getTokenAccountsByOwner')result=options.inventory??wrap([]);
+  else if(b.method==='simulateTransaction'){
+   assert.equal(b.params[1].sigVerify,false);assert.equal(b.params[1].replaceRecentBlockhash,true);
+   const tx=sdk.VersionedTransaction.deserialize(Buffer.from(b.params[0],'base64'));
+   assert.equal(tx.signatures.every(s=>s.every(n=>n===0)),true);assert.equal(tx.message.header.numRequiredSignatures,1);
+   const swaps=tx.message.compiledInstructions.filter(ix=>tx.message.staticAccountKeys[ix.programIdIndex]?.toBase58()===JUPITER_SWAP_PROGRAM);
+   assert.equal(swaps.length,2);messages.push(tx);
+   result=options.simulation??wrap({err:null,unitsConsumed:200000});
+  }else if(b.method==='getFeeForMessage')result=options.fee??wrap(5480);
+  else if(b.method==='getMultipleAccounts')result=options.lookups??{error:{code:-1}};
+  else throw Error('Forbidden RPC method '+b.method);
+  return {ok:true,json:async()=>result};
+ };
+ return {fetcher,calls,messages};
+}
+const run=async(options={},extra={})=>{
+ const env=environment(options);
+ const report=await researchAtomicRoundtrip({owner,mint,stakeSol:0.01,key:'fixture-key',
+  endpoint:'https://rpc.example',fetcher:env.fetcher,compile:createAtomicCompiler(sdk),...extra});
+ return {report,...env};
+};
+test('real pinned SDK composes two unsigned swaps and re-simulates with measured CU budget',async()=>{
+ const {report,calls,messages}=await run();
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.builds_verified,2);assert.equal(report.sell_input_raw,'19800000');
+ assert.equal(report.initial_token_inventory.token_raw,'0');assert.equal(report.rpc_fee_lamports,'5480');
+ assert.equal(report.fee_breakdown.fee_reconciled,true);assert.equal(report.fee_breakdown.calculated_priority_lamports,'480');
+ assert.equal(report.message_meta.compute_unit_limit,240000);assert.equal(messages.length,2);
+ const builds=calls.filter(x=>x.method==='build');
+ assert.equal(builds[1].url.searchParams.get('amount'),report.buy_min_tokens_raw);
+ for(const flag of ['standalone_sell_verified','order_meta_aggregator_costs_verified','token_inventory_persisted',
+  'costsComplete','fillVerified','approvedForTrading','trade_executed','signed','broadcast','executable'])assert.equal(report[flag],false);
+ assert.equal(report.gate_5_of_5,'OPEN');assert.equal(report.cost_coverage,'PARTIAL');
+ assert.equal(report.cost_ledger.ata_rent,'NOT_ASSESSED_FOR_THIS_COMPOSED_MESSAGE');
+ for(const secret of [owner,mint,other,'fixture-key'])assert.equal(JSON.stringify(report).includes(secret),false);
+});
+test('invalid inputs and low or unknown SOL stop before asking Jupiter for a build',async()=>{
+ for(const extra of [{owner:WSOL},{mint:WSOL},{stakeSol:0.05},{owner:mint}]){
+  const {calls}=await run({},extra);assert.equal(calls.length,0);
+ }
+ for(const native of [wrap(9999999),{error:{code:429}},wrap(null)]){
+  const {report,calls}=await run({native});assert.notEqual(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+  assert.equal(calls.some(x=>x.method==='build'),false);
+ }
+});
+test('missing token read is unknown and existing tokens are routed to standalone research',async()=>{
+ for(const inventory of [{error:{code:429}},wrap([{pubkey:other,account:{executable:false,
+  owner:'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',data:{parsed:{type:'account',
+   info:{owner,mint,state:'initialized',tokenAmount:{amount:'1',decimals:6}}}}}}])]){
+  const {report,calls}=await run({inventory});
+  assert.equal(calls.some(x=>x.method==='build'),false);assert.equal(report.message_built,false);
+ }
+});
+test('wrong amount, mint, threshold, version, signature authority and swap program block composition',async()=>{
+ const edits=[b=>b.inAmount='2',b=>b.outputMint=other,b=>b.otherAmountThreshold='999999999',
+  b=>b.slippageBps=500,b=>b.transactionVersion=1,b=>b.swapInstruction.programId=owner,
+  b=>b.swapInstruction.accounts[0].pubkey=other,b=>b.tipInstruction=b.swapInstruction];
+ for(const editBuild of edits){
+  const {report,calls}=await run({editBuild});assert.equal(report.message_built,false);
+  assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+ }
+ const b=build(WSOL,mint,'10000000');b.computeBudgetInstructions[0].data='AgEAAAA=';
+ assert.equal(inspectAtomicBuild(b,{owner,inputMint:WSOL,outputMint:mint,amount:'10000000'}).verified,false);
+});
+test('HTTP, stale build, malformed CU and simulation error stay classified without claiming execution',async()=>{
+ const http=await run({http:429});assert.equal(http.report.status,'V2_PROVIDER_RATE_LIMITED');
+ const failed=await run({simulation:wrap({err:{InstructionError:[3,{Custom:6024}]},unitsConsumed:1})});
+ assert.equal(failed.report.status,'ATOMIC_SIMULATION_RPC_ERROR');assert.equal(failed.report.failed_instruction,3);
+ assert.equal(failed.calls.some(x=>x.method==='getFeeForMessage'),false);
+ const cu=await run({simulation:wrap({err:null,unitsConsumed:null})});
+ assert.equal(cu.report.status,'ATOMIC_SIMULATION_COMPUTE_UNVERIFIED');
+ const stale=await run({}, {now:(()=>{let n=0;return ()=>n++<4?0:40000;})()});
+ assert.notEqual(stale.report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(stale.report.costsComplete,false);
+});
+test('missing, mismatched or incomparable message fees never reconcile',async()=>{
+ for(const fee of [wrap(null),wrap(6000),{result:{context:{slot:150},value:5480}}]){
+  const {report}=await run({fee});assert.notEqual(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+  assert.equal(report.standalone_sell_verified,false);assert.equal(report.approvedForTrading,false);
+ }
+});
+test('ALT ownership is verified by RPC, not invented from Jupiter mappings',async()=>{
+ const {report,calls}=await run({editBuild:b=>{b.addressesByLookupTableAddress={[other]:[owner]};},
+  lookups:wrap([{owner:'11111111111111111111111111111111',executable:false,data:['AA==','base64']}])});
+ assert.equal(report.status,'ATOMIC_MESSAGE_OR_LOOKUPS_UNVERIFIED');
+ assert.equal(calls.some(x=>x.method==='getMultipleAccounts'),true);
+ assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+});
+test('real SDK resolves and reuses a valid on-chain ALT for both compilations',async()=>{
+ const table=new sdk.PublicKey(new Uint8Array(32).fill(8)).toBase58();
+ const bytes=Buffer.alloc(88);bytes.writeUInt32LE(1,0);
+ bytes.writeBigUInt64LE(18446744073709551615n,4);bytes.writeBigUInt64LE(100n,12);
+ new sdk.PublicKey(other).toBuffer().copy(bytes,56);
+ const {report,calls,messages}=await run({editBuild:b=>{
+  b.addressesByLookupTableAddress={[table]:[other]};
+  b.swapInstruction.accounts.push({pubkey:other,isSigner:false,isWritable:true});
+ },lookups:wrap([{owner:'AddressLookupTab1e1111111111111111111111111',executable:false,
+  data:[bytes.toString('base64'),'base64']}])});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(calls.filter(x=>x.method==='getMultipleAccounts').length,1);
+ assert.equal(messages.every(tx=>tx.message.addressTableLookups.length===1),true);
+});
+test('compiler rejects conflicting lookup maps, repeated non-idempotent ATAs and oversized messages',async()=>{
+ const make=createAtomicCompiler(sdk),buy=build(WSOL,mint,'10000000'),sell=build(mint,WSOL,'19800000');
+ const params={owner,buy,sell,computeUnitLimit:1400000,computeUnitPrice:'2000',rpc:async()=>null};
+ buy.addressesByLookupTableAddress={[other]:[owner]};sell.addressesByLookupTableAddress={[other]:[mint]};
+ await assert.rejects(()=>make(params));
+ buy.addressesByLookupTableAddress={};sell.addressesByLookupTableAddress={};
+ const ata={programId:'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
+  accounts:[{pubkey:owner,isSigner:true,isWritable:true},{pubkey:other,isSigner:false,isWritable:true}],data:'AA=='};
+ buy.setupInstructions=[ata];sell.setupInstructions=[ata];await assert.rejects(()=>make(params));
+ buy.setupInstructions=[];sell.setupInstructions=[];
+ buy.otherInstructions=Array.from({length:5},()=>({...buy.swapInstruction,programId:other,data:Buffer.alloc(256).toString('base64')}));
+ await assert.rejects(()=>make(params));
+});
+test('compiler output with signatures or a foreign fee payer cannot reach simulation',async()=>{
+ const compile=async()=>({version:0,allSignaturesZero:false,feePayer:owner,requiredSignatures:1,swapCount:2,
+  transactionBytes:200,messageBytes:100,instructions:[],transactionBase64:'fixture',messageBase64:'fixture'});
+ const {report,calls}=await run({}, {compile});
+ assert.equal(report.status,'ATOMIC_MESSAGE_AUTHORITY_OR_SIZE_UNVERIFIED');
+ assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+});
+test('new research action preserves user scope, BUY provenance and no live operations',()=>{
+ const code=fs.readFileSync(new URL('../supabase/functions/pulse-independent-quote/index.ts',import.meta.url),'utf8');
+ const branch=code.slice(code.indexOf('if(atomicV2Research){'),code.indexOf('if(venueProbe){'));
+ assert.ok(code.includes('txV2Research||atomicV2Research'));
+ assert.ok(branch.includes('user_id:"eq."+user.id'));assert.ok(branch.includes('pulse_research_wallets'));
+ assert.ok(branch.includes('event?.signature'));assert.ok(branch.includes('["A","B"].includes'));
+ assert.ok(code.includes('query.set("side","eq.BUY")'));
+ assert.equal(/\.sign\s*\(|sendRawTransaction|sendTransaction|\/execute|\/submit/.test(branch),false);
+});
+function uiContext(invoke){
+ const source=fs.readFileSync(new URL('./dashboard.js',import.meta.url),'utf8');
+ const start=source.indexOf('function resetAtomicRoundtrip('),end=source.indexOf('// Independently observes past Solana',start);
+ const elements={observedWalletBuySelect:{value:'0'},atomicRoundtripResult:{textContent:''},atomicRoundtripBtn:{}};
+ const context={state:{session:{user:{id:'user1'}},atomicRequest:0,atomicBusy:false,atomicLoadedUser:null,
+  atomicBuysUser:'user1',atomicWalletsUser:'user1',atomicRoundtrip:null,
+  researchWallets:[{network:'solana',is_default:true}],observedWalletBuys:[{wallet:owner,mint,category:'B'}]},
+  document:{body:{dataset:{pulseView:'shadow'}}},el:id=>elements[id],
+  sb:{functions:{invoke}},elements};
+ vm.createContext(context);vm.runInContext(source.slice(start,end),context);return context;
+}
+test('UI runs the new experiment once automatically, using the selected BUY without repeating old preview',async()=>{
+ const calls=[],context=uiContext(async(name,request)=>{
+  calls.push({name,request});return {data:{ok:true,status:'ATOMIC_FIXTURE',message_built:false}};
+ });
+ await context.loadAtomicRoundtripResearch({automatic:true});
+ await context.loadAtomicRoundtripResearch({automatic:true});
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].request.body.action,'preview_jupiter_v2_atomic_roundtrip');
+ assert.equal(calls[0].request.body.wallet,owner);assert.equal(calls[0].request.body.mint,mint);
+ assert.equal(calls[0].request.body.stake_sol,0.01);assert.equal(calls[0].request.body.research_only,true);
+ assert.ok(context.elements.atomicRoundtripResult.textContent.includes('CONJUNTA'));
+ assert.ok(context.elements.atomicRoundtripResult.textContent.toLowerCase().includes('não comprova uma venda separada'));
+});
+test('UI waits for matching user sources and never auto-runs outside Results or with category C',async()=>{
+ const calls=[],c=uiContext(async()=>{calls.push(1);return {data:{ok:true}};});
+ c.document.body.dataset.pulseView='home';await c.loadAtomicRoundtripResearch({automatic:true});
+ c.document.body.dataset.pulseView='shadow';c.state.atomicBuysUser='other-user';
+ await c.loadAtomicRoundtripResearch({automatic:true});
+ c.state.atomicBuysUser='user1';c.state.observedWalletBuys[0].category='C';
+ await c.loadAtomicRoundtripResearch();assert.equal(calls.length,0);
+});
+test('UI discards a response after the selected token changes or logout',async()=>{
+ let resolve;const c=uiContext(()=>new Promise(r=>{resolve=r;}));
+ const first=c.loadAtomicRoundtripResearch();
+ c.elements.observedWalletBuySelect.value='1';c.state.observedWalletBuys.push({wallet:owner,mint:other,category:'B'});
+ c.resetAtomicRoundtrip();resolve({data:{ok:true,status:'OLD_TOKEN'}});await first;
+ assert.equal(c.state.atomicRoundtrip,null);assert.equal(c.state.atomicBusy,false);
+ const second=c.loadAtomicRoundtripResearch();
+ c.state.session=null;resolve({data:{ok:true,status:'OLD_USER'}});await second;
+ assert.equal(c.state.atomicRoundtrip,null);
+});
