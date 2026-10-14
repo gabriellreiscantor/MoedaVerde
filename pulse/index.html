@@ -483,6 +483,12 @@
           <p id="jupiterV2ResearchWalletStatus" class="shadow-analysis-note">Carregando somente carteiras de pesquisa da sua conta.</p>
           <p id="jupiterV2TxResult" class="shadow-analysis-note" style="white-space:pre-line">Aguardando endereço público e compra observada. Nenhuma transação foi enviada.</p>
         </div>
+        <div style="margin-top:14px" aria-label="Auditoria independente de vendas históricas na Solana">
+          <h4>Vendas reais anteriores · pesquisa independente</h4>
+          <p class="shadow-analysis-note">Ao abrir Resultados, verifica automaticamente até quatro transações SELL históricas do seu histórico autenticado (pumpdev + recibo RPC Solana). Não repete a compra, não simula swaps nem movimenta saldo. Taxas pagas por outras carteiras NÃO são taxa Jupiter V2 garantida para a sua saída.</p>
+          <button id="historicalSellRefreshBtn" class="scanner-btn" type="button">REVER HISTÓRICO DE VENDAS</button>
+          <p id="historicalSellResult" class="shadow-analysis-note" style="white-space:pre-line">Pesquisa histórica ainda não consultada.</p>
+        </div>
        </section>
        <section aria-label="Ponto 4: pesquisa on-chain Pump.fun PumpSwap">
         <h3>Laboratório complementar · Pump.fun / PumpSwap</h3>
@@ -794,6 +800,6 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./dashboard.js?v=20261014-ata-payer-audit-v1"></script>
+<script type="module" src="./dashboard.js?v=20261014-historical-sell-evidence-v1"></script>
 </body>
 </html>

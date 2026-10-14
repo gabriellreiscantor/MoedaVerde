@@ -8,6 +8,7 @@ import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
 import {summarizeAtaAccountState,ATA_PROGRAM,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from "./v2-ata-rent-research.mjs";
 import {deriveToken2022AtaSizeFromMintBytes} from "./v2-token2022-rent.mjs";
 import {auditAtaPayerResearch} from "./v2-ata-payer-research.mjs";
+import {auditHistoricalSellReceipt,summarizeHistoricalSellSamples} from "./v2-historical-sell-evidence.mjs";
 import {buildV2TxRoundtripAudit,validateProspectiveMinimumBuyOutput}
  from "./v2-tx-roundtrip-audit.mjs";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
@@ -210,19 +211,85 @@ Deno.serve(async(req:Request)=>{
  const venueProbe=body?.action==="probe_venue";
  const quoteV2Research=body?.action==="quote_jupiter_v2";
  const txV2Research=body?.action==="preview_jupiter_v2_transaction";
+ const historicalSellAudit=body?.action==="audit_historical_sells";
  const needsWalletProof=buyOnly||sellResearch||venueProbe||quoteV2Research||txV2Research;
  const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
- if(!statusOnly&&!providerProbe&&!needsWalletProof&&body?.action!=null)
+ if(!statusOnly&&!providerProbe&&!needsWalletProof&&!historicalSellAudit&&body?.action!=null)
   return reply({ok:false,status:"INVALID_QUOTE_ACTION"},400);
  if(needsWalletProof&&(typeof wallet!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)))
   return reply({ok:false,status:"INVALID_OBSERVED_WALLET"},400);
- if(!statusOnly&&!providerProbe&&(!validMint(mint)||!STAKES.includes(stakeSol)))
+ if(!statusOnly&&!providerProbe&&!historicalSellAudit&&(!validMint(mint)||!STAKES.includes(stakeSol)))
   return reply({ok:false,status:"INVALID_MINT_OR_STAKE"},400);
  const headers={apikey:anon,Authorization:auth};
  const check=await fetch(root+"/auth/v1/user",{headers}).catch(()=>null);
  if(!check?.ok)return reply({ok:false,status:"SESSION_INVALID"},401);
  const user=await check.json().catch(()=>null);
  if(typeof user?.id!=="string")return reply({ok:false,status:"SESSION_INVALID"},401);
+
+ if(historicalSellAudit){
+  if(body?.research_only!==true)return reply({
+   ok:false,status:"RESEARCH_ONLY_REQUIRED",approvedForTrading:false},400);
+  // Independent SELL research only. No unscoped service key: authenticated
+  // user's PostgREST RLS is used for the actual SELL event provenance.
+  const search=new URLSearchParams({select:"signature,wallet,mint,side,provider,received_ts",
+   user_id:"eq."+user.id,provider:"eq.pumpdev",side:"eq.SELL",
+   order:"received_ts.desc",limit:"20"});
+  const lookup=await fetch(root+"/rest/v1/pulse_events?"+search,{headers,
+   signal:AbortSignal.timeout(7000)}).catch(()=>null);
+  if(!lookup?.ok)return reply({ok:true,status:"SELL_EVENT_SOURCE_UNAVAILABLE",
+   approvedForTrading:false,trade_executed:false});
+  const events=await lookup.json().catch(()=>null);
+  if(!Array.isArray(events))return reply({ok:true,
+   status:"SELL_EVENTS_RESPONSE_INVALID",approvedForTrading:false,
+   trade_executed:false});
+  const chosen:any[]=[];
+  const seen=new Set<string>();
+  for(const event of events){
+   if(event?.side!=="SELL"||event?.provider!=="pumpdev"||
+      typeof event?.signature!=="string"||
+      !/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(event.signature)||
+      typeof event.wallet!=="string"||
+      !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(event.wallet)||
+      !validMint(event.mint))continue;
+   const pair=event.wallet+":"+event.mint;
+   if(seen.has(pair))continue;
+   seen.add(pair);chosen.push(event);
+   if(chosen.length>=4)break;
+  }
+  if(!chosen.length)return reply({ok:true,
+   status:"NO_VALID_HISTORICAL_SELL_EVENTS",approvedForTrading:false,
+   trade_executed:false,
+   note:"No authenticated RLS-scoped SELL available for independent historical research."});
+  const endpoint=Deno.env.get("SOLANA_RPC_URL")?.trim()||
+   "https://api.mainnet-beta.solana.com";
+  if(!endpoint.startsWith("https://"))return reply({ok:true,
+   status:"HISTORICAL_SELL_RPC_UNCONFIGURED",approvedForTrading:false,
+   trade_executed:false});
+  const examined=await Promise.all(chosen.map(async(event:any)=>{
+   try{
+    const response=await fetch(endpoint,{
+     method:"POST",headers:{"Content-Type":"application/json"},
+     signal:AbortSignal.timeout(7000),
+     body:JSON.stringify({jsonrpc:"2.0",id:1,method:"getTransaction",
+      params:[event.signature,{encoding:"jsonParsed",
+       commitment:"confirmed",maxSupportedTransactionVersion:0}]})
+    });
+    if(!response.ok)return auditHistoricalSellReceipt(event,null);
+    const body=await response.json();
+    if(body?.error)return auditHistoricalSellReceipt(event,null);
+    return auditHistoricalSellReceipt(event,body?.result??null);
+   }catch{return auditHistoricalSellReceipt(event,null);}
+  }));
+  const summary=summarizeHistoricalSellSamples(examined);
+  console.info("PULSE_HISTORICAL_SELL_READ_ONLY",JSON.stringify({
+   status:summary.status,samples:summary.historical_sell_candidates_checked,
+   verified_token_decreases:summary.historical_successful_token_decreases,
+   broadcast:false,read_only:true}));
+  return reply({ok:true,...summary,mode:"SHADOW_READ_ONLY",
+   research_only:true,approvedForTrading:false,actionable_signal:false,
+   trade_executed:false});
+ }
+
  // User-scoped PostgREST (RLS) is required even for status. A globally fresh
  // token cannot make a different, stale mint eligible for a trade quote.
  const query=new URLSearchParams({select:"mint,received_ts",user_id:"eq."+user.id,

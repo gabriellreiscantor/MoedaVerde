@@ -11,7 +11,7 @@ import { TARGETED_SERIES_WINDOWS,TARGETED_SERIES_WINDOW_MS,TARGETED_SERIES_GAP_M
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey, {auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const el = function(id){ return document.getElementById(id); };
-const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,observedWalletBuys:[],observedWalletBuysBusy:false,buyOnlyQuote:null,buyOnlyBusy:false,observedExitQuote:null,observedExitBusy:false,venueResult:null,venueBusy:false,jupiterV2Quote:null,jupiterV2Busy:false,jupiterV2TxPreview:null,jupiterV2TxBusy:false,researchWallets:[],researchWalletsBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
+const state = {session:null,timer:null,loading:false,wallets:[],events:[],signals:[],benchmark:null,scan:null,candidates:[],candidateRollup:new Map(),shadowTrades:[],shadowReport:null,shadowReportLoading:false,shadowReportError:null,pumpSwapQuoteLab:null,pumpSwapQuoteBusy:false,independentRoute:null,independentRouteBusy:false,independentRouteReadiness:null,independentRouteReadinessBusy:false,observedWalletBuys:[],observedWalletBuysBusy:false,buyOnlyQuote:null,buyOnlyBusy:false,observedExitQuote:null,observedExitBusy:false,venueResult:null,venueBusy:false,jupiterV2Quote:null,jupiterV2Busy:false,jupiterV2TxPreview:null,jupiterV2TxBusy:false,historicalSellEvidence:null,historicalSellBusy:false,historicalSellLoadedUser:null,researchWallets:[],researchWalletsBusy:false,probeBusy:null,recurrenceRadar:{status:"NOT_LOADED"},walletFollowthrough:null,walletFollowthroughError:null,prospectiveTape:null,prospectiveError:null,targetedObservation:null,targetedHistory:[],targetedSeries:{running:false,stopRequested:false,windows:0,status:""},campaign:{running:false,stopRequested:false,windows:0,passes:0,entries:0,missingQuotes:0,missingStreams:0,exits:0,progress:null,status:"Nenhum lote iniciado.",error:null}};
 let walletRankingLastFetch=0,walletRankingBusy=false;
 const WALLET_RANKING_REFRESH_MS=60000;
 const categoryInfo={A:"Validada para shadow copy. É a categoria de maior confiança.",B:"Candidata em teste. Pode gerar PASS em shadow, mas ainda precisa provar consistência.",C:"Somente observação. O Pulse acompanha a wallet, mas não libera PASS.",BLOCKED:"Bloqueada. O motor ignora esta wallet."};
@@ -47,6 +47,7 @@ function navigatePulse(view,updateUrl=true){
  });
  document.body.dataset.pulseView=target;
  if(updateUrl)window.history.pushState(null,"","#"+target);
+ if(target==="shadow"&&state.session?.user?.id)void loadHistoricalSellEvidence();
  window.scrollTo({top:0,behavior:"instant"});
 }
 async function loadPilotStatus(){
@@ -283,9 +284,16 @@ async function boot(){
     setTimeout(function(){
       var priorUser=state.session?.user?.id||null;
       var nextUser=session?.user?.id||null;
+      if(priorUser!==nextUser){
+        state.historicalSellEvidence=null;
+        state.historicalSellLoadedUser=null;
+      }
       state.session=session;
       if(session){
-        showApp();ensurePolling();refresh().then(function(){
+        showApp();ensurePolling();
+        if(pulseViewFromHash(window.location.hash)==="shadow")
+          void loadHistoricalSellEvidence();
+        refresh().then(function(){
           // Logged-in state and registry must be loaded before wallet BUY picks.
           if(priorUser!==nextUser)loadObservedWalletBuys();
         });
@@ -369,6 +377,8 @@ function bind(){
   el("observedVenueBtn").onclick=loadObservedVenue;
   el("jupiterV2RouteBtn").onclick=loadJupiterV2Quote;
   el("jupiterV2TxPreviewBtn").onclick=loadJupiterV2TxPreview;
+  el("historicalSellRefreshBtn").onclick=function(){loadHistoricalSellEvidence({force:true});};
+  renderHistoricalSellEvidence();
   el("jupiterV2ResearchWalletSelect").onchange=function(){
     const address=this.value;
     if(address&&state.researchWallets.some(w=>w.address===address)){
@@ -1376,6 +1386,61 @@ async function loadJupiterV2TxPreview(){
    state.jupiterV2TxPreview={status:"V2_PREVIEW_SERVICE_UNAVAILABLE"};
  }finally{
   state.jupiterV2TxBusy=false;renderJupiterV2TxPreview();
+ }
+}
+// Independently observes past Solana SELL receipts from user's RLS events.
+// This is not the Jupiter V2 SELL builder, and not a trading authorization.
+function renderHistoricalSellEvidence(){
+ const out=el("historicalSellResult"),btn=el("historicalSellRefreshBtn");
+ if(!out)return;
+ if(btn){btn.disabled=state.historicalSellBusy;btn.textContent=
+  state.historicalSellBusy?"VERIFICANDO VENDAS ANTERIORES…":
+   "REVER HISTÓRICO DE VENDAS";}
+ if(state.historicalSellBusy){
+  out.textContent="Consultando recibos antigos da blockchain. Sem assinar, enviar ou comprar.";
+  return;
+ }
+ const d=state.historicalSellEvidence;
+ if(!d){out.textContent="Abrindo Resultados, pesquisaremos vendas passadas com acesso RLS da sua conta. Não é necessário repetir o teste de compra.";return;}
+ if(d.status!=="HISTORICAL_SELL_CHAIN_EVIDENCE_FOUND"&&
+  d.status!=="HISTORICAL_SELL_EXECUTION_NOT_PROVEN"){
+  out.textContent="PESQUISA HISTÓRICA INCOMPLETA · "+String(d.status||"INDETERMINADO")+
+   ". Nenhuma execução futura foi aprovada.";
+  return;
+ }
+ out.textContent="AUDITORIA INDEPENDENTE · SELL HISTÓRICO NA SOLANA"+
+  "\nEventos SELL candidatos verificados: "+String(d.historical_sell_candidates_checked??0)+
+  " · transações com redução do saldo de token comprovada: "+
+  String(d.historical_successful_token_decreases??0)+"."+
+  "\nTransações confirmadas com taxa de rede medida: "+
+  String(d.historical_successful_txs_with_measured_fee??0)+
+  " · intervalo das taxas históricas: "+
+  String(d.measured_network_fee_min_lamports??"NÃO VERIFICADO")+" a "+
+  String(d.measured_network_fee_max_lamports??"NÃO VERIFICADO")+" lamports."+
+  "\nFonte: eventos pumpdev + getTransaction confirmado, sem expor assinaturas ou endereços."+
+  "\nATENÇÃO: esses SELLs ocorreram em outras carteiras/rotas. NÃO são venda Jupiter V2 na carteira de laboratório; não provam custo de saída ou lucro futuro do MoedaVerde."+
+  "\n5/5 CONTINUA PENDENTE · SHADOW ONLY.";
+}
+async function loadHistoricalSellEvidence({force=false}={}){
+ const userId=state.session?.user?.id;
+ if(!userId||state.historicalSellBusy||
+  (!force&&state.historicalSellLoadedUser===userId))return;
+ state.historicalSellLoadedUser=userId;
+ state.historicalSellBusy=true;
+ state.historicalSellEvidence=null;
+ renderHistoricalSellEvidence();
+ try{
+  const {data,error}=await sb.functions.invoke("pulse-independent-quote",{
+   body:{action:"audit_historical_sells",research_only:true}});
+  if(state.session?.user?.id!==userId)return;
+  state.historicalSellEvidence=error?{status:"HISTORICAL_RPC_SERVICE_UNAVAILABLE"}:
+   data?.ok===true?data:{status:String(data?.status||"HISTORICAL_RESEARCH_FAILED")};
+ }catch{
+  if(state.session?.user?.id===userId)
+   state.historicalSellEvidence={status:"HISTORICAL_RPC_SERVICE_UNAVAILABLE"};
+ }finally{
+  state.historicalSellBusy=false;
+  renderHistoricalSellEvidence();
  }
 }
 function renderVenue(){
