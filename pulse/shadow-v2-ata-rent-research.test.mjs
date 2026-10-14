@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {summarizeAtaAccountState,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PROGRAM}
  from "../supabase/functions/pulse-independent-quote/v2-ata-rent-research.mjs";
+import {SPL_TOKEN_PROGRAM,TOKEN_2022_PROGRAM as OFFICIAL_MINT_TOKEN_2022_PROGRAM}
+ from "../supabase/functions/pulse-independent-quote/v2-mint-research.mjs";
 const legacy={tokenProgram:LEGACY_TOKEN_PROGRAM};
 const next={tokenProgram:TOKEN_2022_PROGRAM};
 test("read-only prestate distinguishes existing from missing legacy ATA and refundable reserve",()=>{
@@ -81,4 +83,20 @@ test("unknown ATA token program classification remains aggregate-only and cannot
  assert.match(region,/knownTokenPositions\.length===1/);
  assert.match(region,/unresolved_reason_counts:unresolvedReasons/);
  assert.doesNotMatch(region,/sendRawTransaction\s*\(|sendTransaction\s*\(|signTransaction\s*\(/);
+});
+
+test("ATA program IDs match official canonical Solana program identities and mint provenance",()=>{
+ assert.equal(LEGACY_TOKEN_PROGRAM,"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+ assert.equal(TOKEN_2022_PROGRAM,"TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+ assert.equal(LEGACY_TOKEN_PROGRAM,SPL_TOKEN_PROGRAM);
+ assert.equal(TOKEN_2022_PROGRAM,OFFICIAL_MINT_TOKEN_2022_PROGRAM);
+ const real2022={tokenProgram:TOKEN_2022_PROGRAM};
+ const r=summarizeAtaAccountState({topLevelAtaCalls:1,
+  verifiedDestinations:[real2022],accounts:[null]});
+ assert.equal(r.status,"ATA_RENT_PARTIALLY_UNKNOWN");
+ assert.equal(r.missing_token2022_accounts,1);
+ assert.equal(r.missing_legacy_spl_accounts,0);
+ assert.equal(r.legacy_conditional_rent_lamports,null);
+ assert.equal(r.costsComplete,false);
+ assert.equal(r.executable,false);
 });

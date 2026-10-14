@@ -1,8 +1,11 @@
 // Read-only Solana ATA/rent research. Inputs are RPC snapshots of
 // derived, checked ATA addresses; outputs never disclose those addresses.
 // Rent is a potentially RECOVERABLE balance reserve, not a swap fee.
-export const LEGACY_TOKEN_PROGRAM="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-export const TOKEN_2022_PROGRAM="TokenzQdBNbLqP5VEhdkAS6EPF8b6Vx8LAHK8jRqj";
+// Share the official token program identities with mint provenance; never
+// maintain two independent copies of these security-critical program IDs.
+import {SPL_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from "./v2-mint-research.mjs";
+export const LEGACY_TOKEN_PROGRAM=SPL_TOKEN_PROGRAM;
+export {TOKEN_2022_PROGRAM};
 export const ATA_PROGRAM="ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 const validMoney=x=>Number.isSafeInteger(x)&&x>=0&&x<=1000000000000;
 const unavailable=reason=>({status:"ATA_ACCOUNT_STATE_UNAVAILABLE",reason,
