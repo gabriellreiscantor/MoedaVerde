@@ -1293,8 +1293,16 @@ function renderJupiterV2TxPreview(){
    " lamports (reserva potencialmente recuperável, NÃO taxa de swap)."+
    "\nContas Token-2022 ausentes: "+
    (checked===0&&unresolved>0?"NÃO CONSULTADAS":show(ata.missing_token2022_accounts))+
-   " · estado da auditoria: "+status+
-   ". Sem prova de cobrança ou criação efetiva.";
+   " · tamanho(s) de conta verificado(s): "+
+   (ata.token2022_account_size_bytes_verified?.length?
+    ata.token2022_account_size_bytes_verified.join(", ")+" bytes":"NÃO VERIFICADO")+
+   " · rent condicional Token-2022: "+
+   show(ata.token2022_conditional_rent_lamports)+" lamports."+
+   "\nTOTAL DE RESERVA CONDICIONAL (não é taxa de swap): "+
+   show(ata.total_conditional_ata_reserve_lamports)+
+   " lamports · cobertura: "+show(ata.reserve_coverage)+"."+
+   "\nEstado da auditoria: "+status+
+   ". Sem prova de cobrança, criação efetiva, quem financiaria o rent ou recuperação.";
  }
  const a=r.roundtrip_cost_audit;
  if(a?.status==="PARTIAL_BUY_SIMULATED_SELL_INDICATIVE"){

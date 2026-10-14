@@ -6,6 +6,7 @@ import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch
  from "./v2-tx-preview.mjs";
 import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
 import {summarizeAtaAccountState,ATA_PROGRAM,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from "./v2-ata-rent-research.mjs";
+import {deriveToken2022AtaSizeFromMintBytes} from "./v2-token2022-rent.mjs";
 import {buildV2TxRoundtripAudit,validateProspectiveMinimumBuyOutput}
  from "./v2-tx-roundtrip-audit.mjs";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
@@ -545,7 +546,7 @@ Deno.serve(async(req:Request)=>{
     unresolved++;
     unresolvedReasons[reason]=(unresolvedReasons[reason]||0)+1;
    };
-   const verified:{address:string,tokenProgram:string}[]=[];
+   const verified:{address:string,tokenProgram:string,mint:string}[]=[];
    for(const ix of message.compiledInstructions){
     const program=ix.programIdIndex<message.staticAccountKeys.length?
      message.staticAccountKeys[ix.programIdIndex].toBase58():null;
@@ -585,7 +586,7 @@ Deno.serve(async(req:Request)=>{
     if(verified.some(v=>v.address===dest.toBase58())){
      flagUnresolved("ATA_DUPLICATE_DESTINATION");continue;
     }
-    verified.push({address:dest.toBase58(),tokenProgram});
+    verified.push({address:dest.toBase58(),tokenProgram,mint:mintKey.toBase58()});
    }
    const accountResult=verified.length?
     await rpcCall("getMultipleAccounts",[
@@ -596,12 +597,59 @@ Deno.serve(async(req:Request)=>{
     a===null&&verified[i].tokenProgram===LEGACY_TOKEN_PROGRAM);
    const rentResponse=needsLegacy?
     await rpcCall("getMinimumBalanceForRentExemption",[165]):null;
+   // Conditional Token-2022 rent, by mint, for verified and absent ATAs.
+   // Never use the 165-byte SPL legacy size for a Token-2022 ATA.
+   const token2022RentByIndex:(number|null)[]=Array(verified.length).fill(null);
+   const token2022SizeByIndex:(number|null)[]=Array(verified.length).fill(null);
+   const missing2022Indexes=Array.isArray(accounts)?verified.flatMap((v,i)=>
+    v.tokenProgram===TOKEN_2022_PROGRAM&&accounts[i]===null?[i]:[]):[];
+   if(missing2022Indexes.length>0&&missing2022Indexes.length<=8){
+    const mints=[...new Set(missing2022Indexes.map(i=>verified[i].mint))];
+    const mintResponse=await rpcCall("getMultipleAccounts",[
+     mints,{encoding:"base64",commitment:"confirmed"}]);
+    const mintAccounts=mintResponse?.result?.value;
+    if(Array.isArray(mintAccounts)&&mintAccounts.length===mints.length){
+     const sizePerMint=new Map<string,number>();
+     for(let j=0;j<mints.length;j++){
+      const info=mintAccounts[j];
+      if(!info||info.owner!==TOKEN_2022_PROGRAM||
+         !Array.isArray(info.data)||info.data[1]!=="base64"||
+         typeof info.data[0]!=="string"||info.data[0].length>13500)
+       continue;
+      try{
+       const bytes=Uint8Array.from(atob(info.data[0]),
+        (c:string)=>c.charCodeAt(0));
+       const inspected=deriveToken2022AtaSizeFromMintBytes(bytes);
+       if(inspected.verified===true)
+        sizePerMint.set(mints[j],inspected.account_size_bytes);
+      }catch{/* Invalid raw mint leaves rent UNKNOWN. */}
+     }
+     const sizes=[...new Set(sizePerMint.values())];
+     const rents=await Promise.all(sizes.map(size=>
+      rpcCall("getMinimumBalanceForRentExemption",[size])));
+     const rentPerSize=new Map<number,number>();
+     for(let j=0;j<sizes.length;j++){
+      const value=rents[j]?.result;
+      if(Number.isSafeInteger(value)&&value>=0&&value<=1000000000000)
+       rentPerSize.set(sizes[j],value);
+     }
+     for(const idx of missing2022Indexes){
+      const size=sizePerMint.get(verified[idx].mint);
+      const rent=size===undefined?undefined:rentPerSize.get(size);
+      if(size!==undefined&&rent!==undefined){
+       token2022SizeByIndex[idx]=size;
+       token2022RentByIndex[idx]=rent;
+      }
+     }
+    }
+   }
    ataAccountAudit={
     ...summarizeAtaAccountState({
      topLevelAtaCalls:totalAtaCalls,unresolvedCalls:unresolved,
      verifiedDestinations:verified.map(v=>({tokenProgram:v.tokenProgram})),
      accounts:Array.isArray(accounts)?accounts:null,
-     legacyRentLamports:rentResponse?.result??null
+     legacyRentLamports:rentResponse?.result??null,
+     token2022RentByIndex,token2022SizeByIndex
     }),
     lookup_resolution_status:lookupStatus,
     unresolved_reason_counts:unresolvedReasons
