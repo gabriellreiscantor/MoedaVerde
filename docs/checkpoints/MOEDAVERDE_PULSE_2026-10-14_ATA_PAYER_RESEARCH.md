@@ -15,3 +15,12 @@
 - Fail closed on missing/unknown rent or payer. Distinguish required working capital from realized fees.
 - The payer assignment from an unsigned transaction is not evidence that anyone has signed, paid rent or agreed to sponsor the ATA.
 - Leave Phase 1 at **4/5**: sell remains quote-only, no owned inventory, live SELL message/simulation, inclusion, tips, failed tx fees or realized slippage. No execution authorization.
+
+
+## Manual validation of v28 payer classification (user-observed)
+- Both top-level ATA destinations verified, ALT resolved, no unresolved ATA instructions. RPC prestate: two absent token accounts, zero existing.
+- Conditional legacy SPL rent = **1,488,440 lamports**; conditional Token-2022 rent = **1,513,840 lamports** for a verified **170-byte** account; total conditional potentially recoverable reserve = **3,002,280 lamports (0.003002280 SOL)**. Attribution classification: \`ATA_PAYER_CONDITIONAL_REQUIREMENT_CLASSIFIED\`.
+- **Both ATA creation instructions identify the public research wallet as payer** in the unsigned message. Other required signers as ATA payers = **0**; unverified payer accounts = **0**. Research taker potential reserve = **3,002,280 lamports**. The output does NOT prove a real account creation, debit, funding, future rent refund, or whose wallet controlled the unsigned key.
+- This establishes **conditional buy-side ATA payer attribution and rent estimates** for the specific quote and RPC snapshot, not guaranteed future execution or permanent trading loss.
+- No further user reruns of the same BUY / ATA manual preview should be requested for this finding. The next research work must target **SELL-side executability**, independently and without assuming the wallet holds hypothetical tokens. A taker-free Jupiter V2 exit quote is not a sell transaction and cannot prove an executable exit.
+- **Gate remains Phase 1 = 4/5**, SHADOW ONLY, no signature, no sending, no live fill, no approval for trading. A future 5/5 signoff requires explicit, defensible scope and evidence; do not relabel quote-only exits as executed or executable.
