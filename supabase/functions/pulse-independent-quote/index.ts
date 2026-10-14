@@ -331,6 +331,8 @@ Deno.serve(async(req:Request)=>{
     program_reads_complete:discovered.report.program_reads_complete,
     accounts_observed:discovered.report.accounts_observed,
     positive_token_accounts:discovered.report.positive_token_accounts,
+    native_sol_status:discovered.report.native_sol.status,
+    native_sol_balance_proven:discovered.report.native_sol.balance_proven,
     observed_mints_checked:discovered.report.observed_mints_checked,
     eligible_mints:discovered.report.eligible_mints,
     quote_status:result.quote_status,router:result.router??null,

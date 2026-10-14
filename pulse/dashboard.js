@@ -1422,9 +1422,12 @@ function renderHistoricalSellEvidence(){
   "\n5/5 CONTINUA PENDENTE · SHADOW ONLY.";
  const sell=d.sell_readiness;
  if(sell){
-  const discovery=sell.inventory_discovery,preview=sell.sell_preview;
+  const discovery=sell.inventory_discovery,preview=sell.sell_preview,
+   native=discovery?.native_sol;
   out.textContent+="\n\nSAÍDA JUPITER V2 · CARTEIRA DE PESQUISA"+
    "\nDiagnóstico: "+String(sell.status||"NÃO VERIFICADO")+
+   "\nSOL nativo na carteira: "+(native?.balance_proven===true?
+    String(native.sol)+" SOL · slot "+String(native.slot):"NÃO VERIFICADO")+
    "\nPesquisa de inventário SPL + Token-2022: "+
    (discovery?.program_reads_complete?"duas leituras completas":"INCOMPLETA")+
    " · contas observadas: "+String(discovery?.accounts_observed??"DESCONHECIDO")+
@@ -1433,6 +1436,9 @@ function renderHistoricalSellEvidence(){
    " · tokens elegíveis com inventário: "+String(discovery?.eligible_mints??"DESCONHECIDO")+
    "\nQuote: "+String(sell.quote_status||"NÃO SOLICITADA")+
    " · rota: "+String(sell.router||"NÃO VERIFICADA");
+  out.textContent+="\nSOL disponível e saldo do token de venda são consultados separadamente. A cobertura dos custos desse SELL ainda não foi medida.";
+  if(discovery?.status==="SELL_BLOCKED_NO_POSITIVE_TOKEN_INVENTORY")
+   out.textContent+="\nBloqueio: nenhum token SPL/Token-2022 com saldo positivo foi encontrado para venda. O saldo de SOL é exibido acima.";
   if(preview)out.textContent+="\nMensagem SELL: "+(preview.message_built?"preparada sem assinatura":"NÃO MONTADA")+
    " · taxa RPC estimada: "+String(preview.rpc_fee_lamports??"NÃO MEDIDA")+" lamports"+
    "\nSimulação SELL: "+String(preview.simulation||"NÃO DISPONÍVEL")+
