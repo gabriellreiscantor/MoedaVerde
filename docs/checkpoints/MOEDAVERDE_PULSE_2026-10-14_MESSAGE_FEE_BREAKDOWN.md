@@ -16,3 +16,11 @@
 
 ### Gate
 **Phase 1 remains 4/5, not 5/5.** A safe research-only fee breakdown and negative indicative roundtrip do not prove complete costs/executability of a sale. Complete 5/5 only when evidence proves the cost ledger and conditional exit viability with a documented interpretation of any remaining unobservable live execution fields. Never claim full live-fill validation from a quote-only sell.
+
+## Manual verification from Pulse v22 (user report)
+- Jupiter Metis, 0.010000000 SOL research-only BUY; unsigned transaction, 8 compiled instructions, 1 required signature, 1 address lookup table, 644-byte message.
+- RPC fee estimate **5285 lamports** = **5000 base + 285 calculated priority**, **FEE_RECONCILED**. Compute units requested **145086**, simulated consumption **116326** (~80.18%). Two top-level ATA program calls observed; existence and rent remained unverified in v22.
+- The same test reports indicative current SELL **0.009727198 SOL** and minimum-buy-volume SELL **0.009629957 SOL**. 0.01 SOL stake minus quoted exit = -0.000272802 SOL before external costs. After 5285-lamport buy message estimate = -0.000278087 SOL. After an **unobserved** 5000-lamport sell base-fee hypothesis = -0.000283087 SOL, **not executed P/L**.
+- No actual BUY or SELL, no signatures, no broadcast. At most confirms compilation, fee estimate, simulation and indicative reverse quote.
+- The next research change audits preflight existence of derived ATA addresses with RPC and conditionally estimates **recoverable legacy SPL account rent**; Token-2022 rent remains unknown unless the actual account size is proved. It is not double-counted as nonrecoverable fee.
+- No upgrade to 5/5 until full gate coverage and conditional exit viability are validated; no redesign.

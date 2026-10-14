@@ -1,0 +1,57 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {summarizeAtaAccountState,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PROGRAM}
+ from "../supabase/functions/pulse-independent-quote/v2-ata-rent-research.mjs";
+const legacy={tokenProgram:LEGACY_TOKEN_PROGRAM};
+const next={tokenProgram:TOKEN_2022_PROGRAM};
+test("read-only prestate distinguishes existing from missing legacy ATA and refundable reserve",()=>{
+ const r=summarizeAtaAccountState({
+  topLevelAtaCalls:2,verifiedDestinations:[legacy,legacy],
+  accounts:[{owner:LEGACY_TOKEN_PROGRAM,lamports:2039280},null],
+  legacyRentLamports:2039280
+ });
+ assert.equal(r.status,"ATA_PRESTATE_OBSERVED_ONLY");
+ assert.equal(r.already_existing_token_accounts,1);
+ assert.equal(r.missing_token_accounts_at_rpc_snapshot,1);
+ assert.equal(r.legacy_conditional_rent_lamports,"2039280");
+ assert.equal(r.rent_actual_paid,false);
+ assert.equal(r.costsComplete,false);
+ assert.equal(r.executable,false);
+ assert.equal(r.trade_executed,false);
+ assert.equal(JSON.stringify(r).includes("DWuzpB73"),false);
+});
+test("Token-2022 missing-account rent is not guessed from legacy size",()=>{
+ const r=summarizeAtaAccountState({topLevelAtaCalls:2,
+  verifiedDestinations:[legacy,next],accounts:[null,null],
+  legacyRentLamports:2039280});
+ assert.equal(r.status,"ATA_RENT_PARTIALLY_UNKNOWN");
+ assert.equal(r.missing_token2022_accounts,1);
+ assert.equal(r.legacy_conditional_rent_lamports,"2039280");
+ assert.equal(r.rent_actual_paid,false);
+});
+test("incomplete address lookups, missing RPC and wrong owner all fail conservative",()=>{
+ const unresolved=summarizeAtaAccountState({topLevelAtaCalls:2,
+  verifiedDestinations:[],unresolvedCalls:2,accounts:[]});
+ assert.equal(unresolved.status,"ATA_RENT_PARTIALLY_UNKNOWN");
+ assert.equal(unresolved.missing_token_accounts_at_rpc_snapshot,0);
+ const offline=summarizeAtaAccountState({topLevelAtaCalls:1,
+  verifiedDestinations:[legacy],accounts:null});
+ assert.equal(offline.status,"ATA_ACCOUNT_STATE_UNAVAILABLE");
+ const badOwner=summarizeAtaAccountState({topLevelAtaCalls:1,
+  verifiedDestinations:[legacy],accounts:[{owner:"unrelated",lamports:1}]});
+ assert.equal(badOwner.status,"ATA_UNEXPECTED_OWNER_REVIEW");
+ const malformed=summarizeAtaAccountState({topLevelAtaCalls:1,
+  verifiedDestinations:[legacy,legacy],accounts:[null,null]});
+ assert.equal(malformed.status,"ATA_ACCOUNT_STATE_UNAVAILABLE");
+});
+test("real account RPC path checks PDA and looks up account state without broadcasting",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const region=edge.slice(edge.indexOf(" if(txV2Research){"),edge.indexOf(" const admission="));
+ assert.match(region,/PublicKey\.findProgramAddressSync/);
+ assert.match(region,/getAddressLookupTable/);
+ assert.match(region,/getMultipleAccounts/);
+ assert.match(region,/getMinimumBalanceForRentExemption/);
+ assert.match(region,/ata_account_audit:ataAccountAudit/);
+ assert.doesNotMatch(region,/sendRawTransaction\s*\(|sendTransaction\s*\(|signTransaction\s*\(|\.sign\s*\(/);
+});

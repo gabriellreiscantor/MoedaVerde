@@ -1268,6 +1268,22 @@ function renderJupiterV2TxPreview(){
    " · chamadas ATA diretas visíveis: "+fmt(detail.ata_program_top_level_calls)+
    ". Contas, rent, tips, chamadas internas e execução real não comprovados.";
  }
+ const ata=r.ata_account_audit;
+ if(ata){
+  const show=x=>x===null||x===undefined?"NÃO VERIFICADO":String(x);
+  out.textContent+="\n\nAUDITORIA ATA / RESERVA DE SOL (SEM OPERAR)"+
+   "\nChamadas ATA na mensagem: "+show(ata.top_level_ata_calls)+
+   " · endereços associados verificados: "+show(ata.verified_ata_destinations)+
+   " · não resolvidos: "+show(ata.unresolved_ata_calls)+"."+
+   "\nContas existentes no snapshot RPC: "+show(ata.already_existing_token_accounts)+
+   " · ausentes: "+show(ata.missing_token_accounts_at_rpc_snapshot)+"."+
+   "\nRent condicional em contas SPL tradicionais ausentes: "+
+   show(ata.legacy_conditional_rent_lamports)+
+   " lamports (reserva potencialmente recuperável, NÃO taxa de swap)."+
+   "\nContas Token-2022 ausentes: "+show(ata.missing_token2022_accounts)+
+   " · estado da auditoria: "+String(ata.status||"INDETERMINADO")+
+   ". Sem prova de cobrança ou criação efetiva.";
+ }
  const a=r.roundtrip_cost_audit;
  if(a?.status==="PARTIAL_BUY_SIMULATED_SELL_INDICATIVE"){
   out.textContent+="\n\nAUDITORIA COMPRA → VENDA (HIPOTÉTICA)"+

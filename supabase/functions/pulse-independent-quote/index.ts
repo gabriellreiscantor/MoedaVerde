@@ -5,6 +5,7 @@ import {PublicKey,VersionedTransaction} from "npm:@solana/web3.js@1.98.4";
 import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch}
  from "./v2-tx-preview.mjs";
 import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
+import {summarizeAtaAccountState,ATA_PROGRAM,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from "./v2-ata-rent-research.mjs";
 import {buildV2TxRoundtripAudit,validateProspectiveMinimumBuyOutput}
  from "./v2-tx-roundtrip-audit.mjs";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
@@ -470,6 +471,84 @@ Deno.serve(async(req:Request)=>{
   ]);
   const preview=evaluateV2TransactionResearch({
    orderStatus:classified,txInfo,feeRpc,simulationRpc});
+  // Verify ATA destinations against the official associated-token PDA.
+  // Optional address lookup table reads are bounded; failure remains UNKNOWN.
+  let ataAccountAudit:any={status:"ATA_ACCOUNT_STATE_UNAVAILABLE",
+   reason:"RESEARCH_RPC_NOT_VERIFIED",rent_actual_paid:false,
+   costsComplete:false,executable:false,approvedForTrading:false};
+  try{
+   const ataKey=new PublicKey(ATA_PROGRAM);
+   const tables=message.addressTableLookups;
+   let writable:PublicKey[]=[],readonly:PublicKey[]=[],lookupValid=tables.length<=3;
+   if(lookupValid&&tables.length){
+    const responses=await Promise.all(tables.map((tab:any)=>
+     rpcCall("getAddressLookupTable",[tab.accountKey.toBase58(),
+      {commitment:"confirmed"}])));
+    for(let t=0;t<tables.length;t++){
+     const addresses=responses[t]?.result?.value?.state?.addresses;
+     if(!Array.isArray(addresses)||addresses.length>256){
+      lookupValid=false;break;
+     }
+     try{
+      const fromTable=addresses.map((a:string)=>new PublicKey(a));
+      for(const i of tables[t].writableIndexes){
+       if(!fromTable[i])throw Error("Missing lookup key");
+       writable.push(fromTable[i]);
+      }
+      for(const i of tables[t].readonlyIndexes){
+       if(!fromTable[i])throw Error("Missing lookup key");
+       readonly.push(fromTable[i]);
+      }
+     }catch{lookupValid=false;break;}
+    }
+   }
+   const allKeys=lookupValid?message.getAccountKeys({
+    accountKeysFromLookups:{writable,readonly}}):null;
+   let totalAtaCalls=0,unresolved=0;
+   const verified:{address:string,tokenProgram:string}[]=[];
+   for(const ix of message.compiledInstructions){
+    const program=ix.programIdIndex<message.staticAccountKeys.length?
+     message.staticAccountKeys[ix.programIdIndex].toBase58():null;
+    if(program!==ATA_PROGRAM)continue;
+    totalAtaCalls++;
+    const createKind=ix.data.length===0||
+     ix.data.length===1&&(ix.data[0]===0||ix.data[0]===1);
+    const indexes=ix.accountKeyIndexes;
+    if(!createKind||!allKeys||indexes.length<6){unresolved++;continue;}
+    const dest=allKeys.get(indexes[1]),owner=allKeys.get(indexes[2]),
+     mintKey=allKeys.get(indexes[3]),token=allKeys.get(indexes[5]);
+    if(!dest||!owner||!mintKey||!token){unresolved++;continue;}
+    const tokenProgram=token.toBase58();
+    if(tokenProgram!==LEGACY_TOKEN_PROGRAM&&tokenProgram!==TOKEN_2022_PROGRAM){
+     unresolved++;continue;
+    }
+    const [expected]=PublicKey.findProgramAddressSync(
+     [owner.toBuffer(),token.toBuffer(),mintKey.toBuffer()],ataKey);
+    if(!expected.equals(dest)){unresolved++;continue;}
+    if(verified.some(v=>v.address===dest.toBase58())){unresolved++;continue;}
+    verified.push({address:dest.toBase58(),tokenProgram});
+   }
+   const accountResult=verified.length?
+    await rpcCall("getMultipleAccounts",[
+     verified.map(a=>a.address),{encoding:"base64",commitment:"confirmed"}]):null;
+   const accounts=verified.length?
+    accountResult?.result?.value:[]; 
+   const needsLegacy=Array.isArray(accounts)&&accounts.some((a:any,i:number)=>
+    a===null&&verified[i].tokenProgram===LEGACY_TOKEN_PROGRAM);
+   const rentResponse=needsLegacy?
+    await rpcCall("getMinimumBalanceForRentExemption",[165]):null;
+   ataAccountAudit=summarizeAtaAccountState({
+    topLevelAtaCalls:totalAtaCalls,unresolvedCalls:unresolved,
+    verifiedDestinations:verified.map(v=>({tokenProgram:v.tokenProgram})),
+    accounts:Array.isArray(accounts)?accounts:null,
+    legacyRentLamports:rentResponse?.result??null
+   });
+  }catch{
+   // No RPC / lookup evidence cannot be translated to zero account costs.
+   ataAccountAudit={status:"ATA_ACCOUNT_STATE_UNAVAILABLE",
+    reason:"RPC_OR_LOOKUP_FAILURE",rent_actual_paid:false,
+    costsComplete:false,executable:false,approvedForTrading:false};
+  }
   const feeBreakdown=auditUnsignedV0Message({
    instructions:message.compiledInstructions.map((ix:any)=>({
     programId:ix.programIdIndex<message.staticAccountKeys.length?
@@ -511,6 +590,7 @@ Deno.serve(async(req:Request)=>{
    exit_audit_status:roundtripCostAudit.status,
    broadcast:false}));
   return reply({ok:true,...preview,message_fee_breakdown:feeBreakdown,
+   ata_account_audit:ataAccountAudit,
    roundtrip_cost_audit:roundtripCostAudit,
    mode:"SHADOW_READ_ONLY",
    research_only:true,source_wallet_is_historical:true,
