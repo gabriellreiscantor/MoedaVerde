@@ -24,3 +24,12 @@
 - No actual BUY or SELL, no signatures, no broadcast. At most confirms compilation, fee estimate, simulation and indicative reverse quote.
 - The next research change audits preflight existence of derived ATA addresses with RPC and conditionally estimates **recoverable legacy SPL account rent**; Token-2022 rent remains unknown unless the actual account size is proved. It is not double-counted as nonrecoverable fee.
 - No upgrade to 5/5 until full gate coverage and conditional exit viability are validated; no redesign.
+
+## Manual validation of v23 / ALT resolver bug and repair
+- On user's next SHADOW_ONLY BUY simulation, Jupiter Metis: 8 instructions; 1 required signer; 1 ALT; message 644 bytes; `getFeeForMessage=5999 lamports`, computed base=5000 + priority=999; 145086 CU requested and 116326 simulated; no RPC error, no broadcast.
+- 2 top-level ATA create program calls were identified, **0 ATA addresses resolved / 2 unresolved**. The old screen's "0 existing / 0 missing" is NOT evidence of zero accounts: it checked no resolved ATA address at all.
+- Review identified a concrete fault in v23: `rpcCall("getAddressLookupTable", ...)` sent a web3.js convenience-client method as if it were a Solana JSON-RPC method. The native Solana RPC methods include `getMultipleAccounts` for retrieving address lookup table account states. Official reference: https://solana.com/docs/rpc/http and https://solana.com/docs/rpc/http/getmultipleaccounts.
+- Fix: fetch ALT accounts using `getMultipleAccounts` with base64; validate owner is Address Lookup Table program, bounded serialized length, parse with `AddressLookupTableAccount.deserialize` (web3.js 1.98.4), expand all writable lookup indices then all readonly indices, validate ATA PDA derivation and lookup existence via `getMultipleAccounts`; conditional rent remains refundable reserve, never double-counted as fee.
+- Diagnostic classifications `lookup_resolution_status` and `unresolved_reason_counts` disclose only standardized codes/counts, no wallets, mints, ALT addresses, private metadata or transaction bytes.
+- UI now reports **NÃO CONSULTADAS** instead of 0 when zero ATA destinations are verified and there are unresolved instructions.
+- All read-only; follow the same authenticated RLS provenance. This patch is an engineering correction, **not** a 5/5 signoff. No live fill or sell transaction is proved.

@@ -49,9 +49,26 @@ test("real account RPC path checks PDA and looks up account state without broadc
  const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
  const region=edge.slice(edge.indexOf(" if(txV2Research){"),edge.indexOf(" const admission="));
  assert.match(region,/PublicKey\.findProgramAddressSync/);
- assert.match(region,/getAddressLookupTable/);
+ assert.match(region,/getMultipleAccounts/);
+ assert.match(region,/AddressLookupTableAccount\.deserialize/);
+ assert.match(region,/owner!==programOwner/);
+ assert.match(region,/lookup_resolution_status:lookupStatus/);
+ assert.match(region,/unresolved_reason_counts:unresolvedReasons/);
+ assert.doesNotMatch(region,/rpcCall\("getAddressLookupTable"/);
  assert.match(region,/getMultipleAccounts/);
  assert.match(region,/getMinimumBalanceForRentExemption/);
  assert.match(region,/ata_account_audit:ataAccountAudit/);
  assert.doesNotMatch(region,/sendRawTransaction\s*\(|sendTransaction\s*\(|signTransaction\s*\(|\.sign\s*\(/);
+});
+
+test("ALT resolution checks program ownership and index bounds and never claims zero as verified",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ assert.match(edge,/getMultipleAccounts",\[\s*tables\.map/);
+ assert.match(edge,/account\.owner!==programOwner/);
+ assert.match(edge,/idx>=addresses\.length/);
+ assert.match(edge,/writable\.push\(addresses\[idx\]\)/);
+ assert.match(edge,/readonly\.push\(addresses\[idx\]\)/);
+ const ui=readFileSync(new URL("./dashboard.js",import.meta.url),"utf8");
+ assert.match(ui,/NÃO CONSULTADAS/);
+ assert.match(ui,/ata\.lookup_resolution_status/);
 });

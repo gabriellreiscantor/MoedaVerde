@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {WSOL,STAKES,SLIPPAGE_BPS,validMint,verifyRoute,evaluatePair,evaluateBuyOnly} from "./quote-guard.mjs";
 import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readiness.mjs";
-import {PublicKey,VersionedTransaction} from "npm:@solana/web3.js@1.98.4";
+import {PublicKey,VersionedTransaction,AddressLookupTableAccount} from "npm:@solana/web3.js@1.98.4";
 import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch}
  from "./v2-tx-preview.mjs";
 import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
@@ -480,31 +480,71 @@ Deno.serve(async(req:Request)=>{
    const ataKey=new PublicKey(ATA_PROGRAM);
    const tables=message.addressTableLookups;
    let writable:PublicKey[]=[],readonly:PublicKey[]=[],lookupValid=tables.length<=3;
+   // getAddressLookupTable is a web3.js convenience method, NOT Solana
+   // JSON-RPC. Fetch raw table accounts via supported getMultipleAccounts,
+   // verify program ownership, and decode with web3.js v1.
+   let lookupStatus=tables.length>3?
+    "LOOKUP_TABLE_COUNT_EXCEEDS_LIMIT":
+    tables.length===0?"NO_LOOKUP_TABLE_REQUIRED":"LOOKUP_TABLE_RPC_UNAVAILABLE";
    if(lookupValid&&tables.length){
-    const responses=await Promise.all(tables.map((tab:any)=>
-     rpcCall("getAddressLookupTable",[tab.accountKey.toBase58(),
-      {commitment:"confirmed"}])));
-    for(let t=0;t<tables.length;t++){
-     const addresses=responses[t]?.result?.value?.state?.addresses;
-     if(!Array.isArray(addresses)||addresses.length>256){
-      lookupValid=false;break;
-     }
+    const response=await rpcCall("getMultipleAccounts",[
+     tables.map((tab:any)=>tab.accountKey.toBase58()),
+     {encoding:"base64",commitment:"confirmed"}]);
+    const rows=response?.result?.value;
+    if(Array.isArray(rows)&&rows.length===tables.length){
+     lookupStatus="LOOKUP_TABLE_ACCOUNT_INVALID";
      try{
-      const fromTable=addresses.map((a:string)=>new PublicKey(a));
-      for(const i of tables[t].writableIndexes){
-       if(!fromTable[i])throw Error("Missing lookup key");
-       writable.push(fromTable[i]);
+      const programOwner="AddressLookupTab1e1111111111111111111111111";
+      const stateArrays:PublicKey[][]=[];
+      for(const account of rows){
+       if(!account||account.owner!==programOwner||
+          !Array.isArray(account.data)||account.data[1]!=="base64"||
+          typeof account.data[0]!=="string"||
+          account.data[0].length<75||account.data[0].length>12000)
+        throw Error("lookup account envelope");
+       const bytes=Uint8Array.from(atob(account.data[0]),
+        (c:string)=>c.charCodeAt(0));
+       if(bytes.length<56||bytes.length>56+256*32||
+          (bytes.length-56)%32!==0)throw Error("lookup bytes length");
+       const state=AddressLookupTableAccount.deserialize(bytes);
+       if(!Array.isArray(state.addresses)||state.addresses.length>256)
+        throw Error("lookup addresses shape");
+       stateArrays.push(state.addresses);
       }
-      for(const i of tables[t].readonlyIndexes){
-       if(!fromTable[i])throw Error("Missing lookup key");
-       readonly.push(fromTable[i]);
+      lookupStatus="LOOKUP_TABLE_INDEX_INVALID";
+      // All v0 writable lookup keys precede all readonly lookup keys
+      // in the canonical expanded message address sequence.
+      for(let t=0;t<tables.length;t++){
+       const addresses=stateArrays[t];
+       for(const idx of tables[t].writableIndexes){
+        if(!Number.isInteger(idx)||idx<0||idx>=addresses.length)
+         throw Error("writable lookup index");
+        writable.push(addresses[idx]);
+       }
       }
-     }catch{lookupValid=false;break;}
+      for(let t=0;t<tables.length;t++){
+       const addresses=stateArrays[t];
+       for(const idx of tables[t].readonlyIndexes){
+        if(!Number.isInteger(idx)||idx<0||idx>=addresses.length)
+         throw Error("readonly lookup index");
+        readonly.push(addresses[idx]);
+       }
+      }
+      lookupStatus="LOOKUP_TABLE_RESOLVED";
+     }catch{
+      lookupValid=false;
+      writable=[];readonly=[];
+     }
     }
    }
    const allKeys=lookupValid?message.getAccountKeys({
     accountKeysFromLookups:{writable,readonly}}):null;
    let totalAtaCalls=0,unresolved=0;
+   const unresolvedReasons:Record<string,number>={};
+   const flagUnresolved=(reason:string)=>{
+    unresolved++;
+    unresolvedReasons[reason]=(unresolvedReasons[reason]||0)+1;
+   };
    const verified:{address:string,tokenProgram:string}[]=[];
    for(const ix of message.compiledInstructions){
     const program=ix.programIdIndex<message.staticAccountKeys.length?
@@ -514,18 +554,26 @@ Deno.serve(async(req:Request)=>{
     const createKind=ix.data.length===0||
      ix.data.length===1&&(ix.data[0]===0||ix.data[0]===1);
     const indexes=ix.accountKeyIndexes;
-    if(!createKind||!allKeys||indexes.length<6){unresolved++;continue;}
+    if(!createKind){flagUnresolved("UNSUPPORTED_ATA_INSTRUCTION");continue;}
+    if(!allKeys){flagUnresolved("LOOKUP_KEYS_UNAVAILABLE");continue;}
+    if(indexes.length<6){flagUnresolved("ATA_ACCOUNT_LIST_TOO_SHORT");continue;}
     const dest=allKeys.get(indexes[1]),owner=allKeys.get(indexes[2]),
      mintKey=allKeys.get(indexes[3]),token=allKeys.get(indexes[5]);
-    if(!dest||!owner||!mintKey||!token){unresolved++;continue;}
+    if(!dest||!owner||!mintKey||!token){
+     flagUnresolved("ATA_ACCOUNT_INDEX_UNAVAILABLE");continue;
+    }
     const tokenProgram=token.toBase58();
     if(tokenProgram!==LEGACY_TOKEN_PROGRAM&&tokenProgram!==TOKEN_2022_PROGRAM){
-     unresolved++;continue;
+     flagUnresolved("ATA_TOKEN_PROGRAM_UNEXPECTED");continue;
     }
     const [expected]=PublicKey.findProgramAddressSync(
      [owner.toBuffer(),token.toBuffer(),mintKey.toBuffer()],ataKey);
-    if(!expected.equals(dest)){unresolved++;continue;}
-    if(verified.some(v=>v.address===dest.toBase58())){unresolved++;continue;}
+    if(!expected.equals(dest)){
+     flagUnresolved("ATA_DERIVED_ADDRESS_MISMATCH");continue;
+    }
+    if(verified.some(v=>v.address===dest.toBase58())){
+     flagUnresolved("ATA_DUPLICATE_DESTINATION");continue;
+    }
     verified.push({address:dest.toBase58(),tokenProgram});
    }
    const accountResult=verified.length?
@@ -537,12 +585,16 @@ Deno.serve(async(req:Request)=>{
     a===null&&verified[i].tokenProgram===LEGACY_TOKEN_PROGRAM);
    const rentResponse=needsLegacy?
     await rpcCall("getMinimumBalanceForRentExemption",[165]):null;
-   ataAccountAudit=summarizeAtaAccountState({
-    topLevelAtaCalls:totalAtaCalls,unresolvedCalls:unresolved,
-    verifiedDestinations:verified.map(v=>({tokenProgram:v.tokenProgram})),
-    accounts:Array.isArray(accounts)?accounts:null,
-    legacyRentLamports:rentResponse?.result??null
-   });
+   ataAccountAudit={
+    ...summarizeAtaAccountState({
+     topLevelAtaCalls:totalAtaCalls,unresolvedCalls:unresolved,
+     verifiedDestinations:verified.map(v=>({tokenProgram:v.tokenProgram})),
+     accounts:Array.isArray(accounts)?accounts:null,
+     legacyRentLamports:rentResponse?.result??null
+    }),
+    lookup_resolution_status:lookupStatus,
+    unresolved_reason_counts:unresolvedReasons
+   };
   }catch{
    // No RPC / lookup evidence cannot be translated to zero account costs.
    ataAccountAudit={status:"ATA_ACCOUNT_STATE_UNAVAILABLE",

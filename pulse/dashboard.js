@@ -1271,17 +1271,29 @@ function renderJupiterV2TxPreview(){
  const ata=r.ata_account_audit;
  if(ata){
   const show=x=>x===null||x===undefined?"NÃO VERIFICADO":String(x);
+  const checked=Number(ata.verified_ata_destinations||0);
+  const unresolved=Number(ata.unresolved_ata_calls||0);
+  const status=String(ata.status||"INDETERMINADO");
+  const reason=Object.entries(ata.unresolved_reason_counts||{})
+   .map(([code,count])=>String(code)+": "+String(count)).join(", ");
   out.textContent+="\n\nAUDITORIA ATA / RESERVA DE SOL (SEM OPERAR)"+
    "\nChamadas ATA na mensagem: "+show(ata.top_level_ata_calls)+
    " · endereços associados verificados: "+show(ata.verified_ata_destinations)+
    " · não resolvidos: "+show(ata.unresolved_ata_calls)+"."+
-   "\nContas existentes no snapshot RPC: "+show(ata.already_existing_token_accounts)+
-   " · ausentes: "+show(ata.missing_token_accounts_at_rpc_snapshot)+"."+
+   "\nResolução das tabelas de endereços: "+
+   show(ata.lookup_resolution_status)+
+   (unresolved>0&&reason?" · motivos: "+reason:"")+
+   "."+
+   "\nContas existentes no snapshot RPC: "+
+   (checked===0&&unresolved>0?"NÃO CONSULTADAS":show(ata.already_existing_token_accounts))+
+   " · ausentes: "+
+   (checked===0&&unresolved>0?"NÃO CONSULTADAS":show(ata.missing_token_accounts_at_rpc_snapshot))+"."+
    "\nRent condicional em contas SPL tradicionais ausentes: "+
    show(ata.legacy_conditional_rent_lamports)+
    " lamports (reserva potencialmente recuperável, NÃO taxa de swap)."+
-   "\nContas Token-2022 ausentes: "+show(ata.missing_token2022_accounts)+
-   " · estado da auditoria: "+String(ata.status||"INDETERMINADO")+
+   "\nContas Token-2022 ausentes: "+
+   (checked===0&&unresolved>0?"NÃO CONSULTADAS":show(ata.missing_token2022_accounts))+
+   " · estado da auditoria: "+status+
    ". Sem prova de cobrança ou criação efetiva.";
  }
  const a=r.roundtrip_cost_audit;
