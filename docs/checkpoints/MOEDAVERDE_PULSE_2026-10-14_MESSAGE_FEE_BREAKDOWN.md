@@ -33,3 +33,9 @@
 - Diagnostic classifications `lookup_resolution_status` and `unresolved_reason_counts` disclose only standardized codes/counts, no wallets, mints, ALT addresses, private metadata or transaction bytes.
 - UI now reports **NÃO CONSULTADAS** instead of 0 when zero ATA destinations are verified and there are unresolved instructions.
 - All read-only; follow the same authenticated RLS provenance. This patch is an engineering correction, **not** a 5/5 signoff. No live fill or sell transaction is proved.
+
+## v25 investigation — unresolved second ATA
+- The user validated v24 with one ALT resolved, one verified missing legacy SPL ATA, and one unresolved ATA with `ATA_TOKEN_PROGRAM_UNEXPECTED`. No basis exists to assume the latter is a second absent ATA.
+- The parser now classifies the unresolved instruction without exposing any address or bytes: `ATA_TOKEN_PROGRAM_AT_NONSTANDARD_INDEX` if a recognized token program is found in a different account position, `ATA_TOKEN_PROGRAM_NOT_IN_INSTRUCTION` if neither known token program appears in the instruction, or `ATA_TOKEN_PROGRAM_UNEXPECTED` for ambiguous layouts.
+- This instrumentation does **not** reassign account indices and does not invent a rent cost. A future observed classification will determine if a conservative supported layout can be safely parsed.
+- The 5/5 gate remains BLOCKED by unresolved ATA details, unsigned-only entry, quote-only exit, priority/tip/MEV and lack of real fill. Still SHADOW_ONLY.

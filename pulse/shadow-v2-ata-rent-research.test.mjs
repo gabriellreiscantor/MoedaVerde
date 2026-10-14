@@ -72,3 +72,13 @@ test("ALT resolution checks program ownership and index bounds and never claims 
  assert.match(ui,/NÃO CONSULTADAS/);
  assert.match(ui,/ata\.lookup_resolution_status/);
 });
+
+test("unknown ATA token program classification remains aggregate-only and cannot expose keys",()=>{
+ const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
+ const region=edge.slice(edge.indexOf(" if(txV2Research){"),edge.indexOf(" const admission="));
+ assert.match(region,/ATA_TOKEN_PROGRAM_AT_NONSTANDARD_INDEX/);
+ assert.match(region,/ATA_TOKEN_PROGRAM_NOT_IN_INSTRUCTION/);
+ assert.match(region,/knownTokenPositions\.length===1/);
+ assert.match(region,/unresolved_reason_counts:unresolvedReasons/);
+ assert.doesNotMatch(region,/sendRawTransaction\s*\(|sendTransaction\s*\(|signTransaction\s*\(/);
+});

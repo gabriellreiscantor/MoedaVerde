@@ -564,7 +564,18 @@ Deno.serve(async(req:Request)=>{
     }
     const tokenProgram=token.toBase58();
     if(tokenProgram!==LEGACY_TOKEN_PROGRAM&&tokenProgram!==TOKEN_2022_PROGRAM){
-     flagUnresolved("ATA_TOKEN_PROGRAM_UNEXPECTED");continue;
+     // Safe classification only: never expose keys, instruction bytes or
+     // account addresses. This identifies whether Jupiter supplied an
+     // unexpected token-program account or a different ATA layout.
+     const allProgramSlots=indexes.map((i:number)=>allKeys.get(i)?.toBase58());
+     const knownTokenPositions=allProgramSlots.flatMap((pk:string|undefined,i:number)=>
+      pk===LEGACY_TOKEN_PROGRAM||pk===TOKEN_2022_PROGRAM?[i]:[]);
+     if(knownTokenPositions.length===1&&knownTokenPositions[0]!==5)
+      flagUnresolved("ATA_TOKEN_PROGRAM_AT_NONSTANDARD_INDEX");
+     else if(knownTokenPositions.length===0)
+      flagUnresolved("ATA_TOKEN_PROGRAM_NOT_IN_INSTRUCTION");
+     else flagUnresolved("ATA_TOKEN_PROGRAM_UNEXPECTED");
+     continue;
     }
     const [expected]=PublicKey.findProgramAddressSync(
      [owner.toBuffer(),token.toBuffer(),mintKey.toBuffer()],ataKey);
