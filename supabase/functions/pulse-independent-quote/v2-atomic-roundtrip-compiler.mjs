@@ -1,6 +1,16 @@
 // Injects the project's pinned Solana SDK. No Keypair, signing or submission.
 import {JUPITER_SWAP_PROGRAM,atomicCompileError} from './v2-atomic-roundtrip-research.mjs';
 const shortvecLength=n=>{let bytes=1;while(n>=128){n=Math.floor(n/128);bytes++;}return bytes;};
+function measureMessage(message){
+ const messageBytes=1+3+shortvecLength(message.staticAccountKeys.length)+32*message.staticAccountKeys.length+32+
+  shortvecLength(message.compiledInstructions.length)+message.compiledInstructions.reduce((n,x)=>n+1+
+   shortvecLength(x.accountKeyIndexes.length)+x.accountKeyIndexes.length+shortvecLength(x.data.length)+x.data.length,0)+
+  shortvecLength(message.addressTableLookups.length)+message.addressTableLookups.reduce((n,x)=>n+32+
+   shortvecLength(x.writableIndexes.length)+x.writableIndexes.length+
+   shortvecLength(x.readonlyIndexes.length)+x.readonlyIndexes.length,0);
+ return {messageBytes,wireBytes:messageBytes+shortvecLength(message.header.numRequiredSignatures)+
+  64*message.header.numRequiredSignatures};
+}
 export function createAtomicCompiler(sdk){
  const {PublicKey,TransactionInstruction,TransactionMessage,VersionedTransaction,
   ComputeBudgetProgram,AddressLookupTableAccount}=sdk;
@@ -74,24 +84,42 @@ export function createAtomicCompiler(sdk){
    if(!ata||ataCreates.has(ata)&&ix.data[0]!==1)fail('ATOMIC_REPEATED_NON_IDEMPOTENT_ATA');
    ataCreates.add(ata);
   }
-  let message;
+  // SDK drains keys from the first matching table. Overlapping tables in the
+  // provider's order can consume more wire bytes than a coverage-based order.
+  // Compare two encodings of the SAME verified keys/instructions; keep the smaller.
+  const tables=[...mapping.keys()].map(x=>cache.get(x));
+  const programs=new Set(instructions.map(x=>x.programId.toBase58()));
+  const signed=new Set([owner,...instructions.flatMap(x=>x.keys.filter(a=>a.isSigner).map(a=>a.pubkey.toBase58()))]);
+  const remaining=new Set(instructions.flatMap(x=>x.keys.map(a=>a.pubkey.toBase58()))
+   .filter(x=>!programs.has(x)&&!signed.has(x)));
+  const available=[...tables],greedy=[];
+  while(available.length){
+   let best=-1,coverage=1;
+   for(let i=0;i<available.length;i++){
+    const count=available[i].state.addresses.reduce((n,x)=>n+(remaining.has(x.toBase58())?1:0),0);
+    if(count>coverage){best=i;coverage=count;}
+   }
+   // Compressing only one key costs more than leaving its 32-byte static key.
+   if(best<0)break;
+   const [table]=available.splice(best,1);greedy.push(table);
+   for(const address of table.state.addresses)remaining.delete(address.toBase58());
+  }
+  let message,measured;
   try{
    const blockhash=new PublicKey(Uint8Array.from(sell.blockhashWithMetadata.blockhash)).toBase58();
-   message=new TransactionMessage({payerKey:key,recentBlockhash:blockhash,instructions})
-    .compileToV0Message([...mapping.keys()].map(x=>cache.get(x)));
+   const builder=new TransactionMessage({payerKey:key,recentBlockhash:blockhash,instructions});
+   for(const list of [tables,greedy]){
+    const candidate=builder.compileToV0Message(list),size=measureMessage(candidate);
+    if(!message||size.wireBytes<measured.wireBytes){message=candidate;measured=size;}
+   }
   }catch{fail('ATOMIC_SDK_COMPILE_UNAVAILABLE');}
   composition.static_accounts=message.staticAccountKeys.length;
   composition.loaded_accounts=message.addressTableLookups.reduce((n,x)=>n+x.writableIndexes.length+x.readonlyIndexes.length,0);
   composition.total_accounts=composition.static_accounts+composition.loaded_accounts;
+  composition.lookup_tables_used=message.addressTableLookups.length;
   // Measure v0 wire bytes before SDK serialization: its fixed-size buffer can
   // throw before returning bytes for the previous post-serialization guard.
-  const messageBytes=1+3+shortvecLength(message.staticAccountKeys.length)+32*message.staticAccountKeys.length+32+
-   shortvecLength(message.compiledInstructions.length)+message.compiledInstructions.reduce((n,x)=>n+1+
-    shortvecLength(x.accountKeyIndexes.length)+x.accountKeyIndexes.length+shortvecLength(x.data.length)+x.data.length,0)+
-   shortvecLength(message.addressTableLookups.length)+message.addressTableLookups.reduce((n,x)=>n+32+
-    shortvecLength(x.writableIndexes.length)+x.writableIndexes.length+
-    shortvecLength(x.readonlyIndexes.length)+x.readonlyIndexes.length,0);
-  const wireBytes=messageBytes+shortvecLength(message.header.numRequiredSignatures)+64*message.header.numRequiredSignatures;
+  const {messageBytes,wireBytes}=measured;
   composition.message_bytes=messageBytes;composition.transaction_bytes=wireBytes;
   if(composition.total_accounts>64)fail('ATOMIC_MESSAGE_ACCOUNT_LIMIT');
   if(wireBytes>1232)fail('ATOMIC_MESSAGE_SIZE_LIMIT');

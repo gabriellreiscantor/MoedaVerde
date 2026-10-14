@@ -5,7 +5,7 @@ import {classifyV2HttpFailure} from './jupiter-v2-research.mjs';
 import {inspectNativeSolBalance} from './v2-sell-inventory-research.mjs';
 import {inspectSellInventory} from './v2-sell-readiness.mjs';
 import {auditUnsignedV0Message,COMPUTE_BUDGET_ID} from './v2-message-cost-audit.mjs';
-export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V3';
+export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V4';
 export const JUPITER_SWAP_PROGRAM='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
 const compileCodes=new Set(['ATOMIC_LOOKUP_SNAPSHOTS_CONFLICT','ATOMIC_LOOKUP_TABLE_LIMIT',
  'ATOMIC_LOOKUP_RPC_UNVERIFIED','ATOMIC_LOOKUP_ACCOUNT_UNVERIFIED','ATOMIC_LOOKUP_DATA_UNVERIFIED',
@@ -15,7 +15,7 @@ const compileCodes=new Set(['ATOMIC_LOOKUP_SNAPSHOTS_CONFLICT','ATOMIC_LOOKUP_TA
  'ATOMIC_SDK_COMPILE_UNAVAILABLE','ATOMIC_MESSAGE_SERIALIZATION_UNVERIFIED']);
 const compositionFields=['lookup_tables_requested','lookup_tables_verified','instruction_count',
  'static_accounts','loaded_accounts','total_accounts','message_bytes','transaction_bytes',
- 'transaction_byte_limit','account_limit'];
+ 'transaction_byte_limit','account_limit','lookup_tables_used'];
 function safeComposition(value){
  const out={};
  for(const name of compositionFields)if(Number.isSafeInteger(value?.[name])&&
@@ -37,14 +37,23 @@ const uint=x=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x)&&x.length<=20&&
  BigInt(x)<=18446744073709551615n?BigInt(x):null;
 const positive=x=>{const n=uint(x);return n!==null&&n>0n?n:null;};
 const from64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
-export function makeAtomicBuildUrl({owner,inputMint,outputMint,amount,maxAccounts=32}={}){
+const safeDexLabel=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(x);
+export function makeAtomicBuildUrl({owner,inputMint,outputMint,amount,maxAccounts=40,dexLabel=null}={}){
  if(!validMint(owner)||!(validMint(inputMint)||inputMint===WSOL)||
     !(validMint(outputMint)||outputMint===WSOL)||inputMint===outputMint||positive(amount)===null||
-    ![32,64].includes(maxAccounts))return null;
+    ![32,40,48,64].includes(maxAccounts)||dexLabel!==null&&!safeDexLabel(dexLabel))return null;
  const u=new URL('https://api.jup.ag/swap/v2/build');
  u.search=new URLSearchParams({taker:owner,inputMint,outputMint,amount,slippageBps:'100',
   transactionVersion:'0',maxAccounts:String(maxAccounts),wrapAndUnwrapSol:'true'}).toString();
+ if(dexLabel!==null)u.searchParams.set('dexes',dexLabel);
  return u.toString();
+}
+function commonEndpointVenue(buy,sell,mint){
+ // Derive one exact case-sensitive label from both verified route plans.
+ // A venue-only request may still have multiple hops; never call it direct.
+ const labels=b=>b.raw.routePlan.filter(x=>x.swapInfo.inputMint===mint||x.swapInfo.outputMint===mint)
+  .map(x=>x.swapInfo.label).filter(safeDexLabel);
+ const sells=new Set(labels(sell));return labels(buy).find(x=>sells.has(x))??null;
 }
 // Error bodies stay internal. Only HTTP code and a fixed reason enum may leave
 // the adapter. "No routes found" can mean request constraints, not just liquidity.
@@ -150,11 +159,31 @@ function validCompiled(x,owner){
   x.messageBytes>0&&x.messageBytes<=1232&&Array.isArray(x.instructions)&&x.instructions.length<=64&&
   typeof x.transactionBase64==='string'&&typeof x.messageBase64==='string';
 }
+const instructionErrorNames=new Set(['Custom','InvalidArgument','InvalidInstructionData','InvalidAccountData',
+ 'AccountDataTooSmall','InsufficientFunds','IncorrectProgramId','MissingRequiredSignature',
+ 'AccountAlreadyInitialized','UninitializedAccount','NotEnoughAccountKeys','AccountNotRentExempt',
+ 'ComputationalBudgetExceeded','ProgramFailedToComplete','PrivilegeEscalation','InvalidSeeds',
+ 'IllegalOwner','InvalidAccountOwner','ReadonlyDataModified','ReadonlyLamportChange']);
+const transactionErrorNames=new Set(['AccountNotFound','ProgramAccountNotFound','InsufficientFundsForFee',
+ 'InvalidAccountIndex','BlockhashNotFound','TooManyAccountLocks','MaxLoadedAccountsDataSizeExceeded',
+ 'InvalidLoadedAccountsDataSizeLimit','InvalidProgramForExecution','SanitizeFailure']);
+function simulationErrorDetail(error){
+ const instruction=error?.InstructionError;
+ if(Array.isArray(instruction)&&instruction.length===2&&Number.isSafeInteger(instruction[0])&&
+    instruction[0]>=0&&instruction[0]<64){
+  const code=instruction[1]?.Custom;
+  const custom=Number.isSafeInteger(code)&&code>=0&&code<=4294967295;
+  return {kind:'INSTRUCTION_ERROR',instruction_index:instruction[0],
+   error_name:custom?'Custom':instructionErrorNames.has(instruction[1])?instruction[1]:'UNVERIFIED_INSTRUCTION_ERROR',
+   custom_code:custom?code:null};
+ }
+ return {kind:transactionErrorNames.has(error)?error:'UNCLASSIFIED_RPC_ERROR'};
+}
 function inspectSimulation(rpc){
  const r=rpc?.result,v=r?.value;
  if(rpc?.error||!Number.isSafeInteger(r?.context?.slot)||r.context.slot<=0||!v||
     !Object.hasOwn(v,'err'))return {status:'ATOMIC_SIMULATION_UNAVAILABLE',ok:false};
- if(v.err!==null)return {status:'ATOMIC_SIMULATION_RPC_ERROR',ok:false,
+ if(v.err!==null)return {status:'ATOMIC_SIMULATION_RPC_ERROR',ok:false,error_detail:simulationErrorDetail(v.err),
   failed_instruction:Number.isSafeInteger(v.err?.InstructionError?.[0])?
    v.err.InstructionError[0]:null};
  if(!Number.isSafeInteger(v.unitsConsumed)||v.unitsConsumed<1||v.unitsConsumed>1400000)
@@ -167,8 +196,9 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   provider:'JUPITER_SWAP_V2_BUILD',router:'metis',mode:'SHADOW_READ_ONLY',
   native_sol:null,initial_token_inventory:null,builds_verified:0,message_built:false,
   build_attempts:[],failed_stage:null,provider_http_status:null,provider_reason:null,
-  compiler_status:null,composition:null,
-  simulation:'NOT_ATTEMPTED',rpc_fee_lamports:null,fee_paid:false,
+  compiler_status:null,composition:null,route_search_attempts:[],selected_route_profile:null,
+  route_search_exhausted:false,
+  simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,fee_paid:false,
   standalone_sell_verified:false,order_meta_aggregator_costs_verified:false,
   token_inventory_persisted:false,gate_5_of_5:'OPEN',cost_coverage:'MISSING',
   costsComplete:false,fillVerified:false,approvedForTrading:false,trade_executed:false,
@@ -203,26 +233,28 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  if(Math.abs(report.native_sol.slot-report.initial_token_inventory.slot)>150||!fresh())
   return stop('ATOMIC_BALANCE_SNAPSHOTS_INCOMPARABLE');
  if(!key)return stop('V2_KEY_NOT_CONFIGURED');
- const build=async(stage,inputMint,outputMint,amount)=>{
-  for(const maxAccounts of [32,64]){
-   if(!fresh())return {status:'ATOMIC_BUILD_PAIR_STALE',verified:false};
+ let buildRequests=0;
+ const build=async(stage,inputMint,outputMint,amount,{maxAccounts,profile,dexLabel=null})=>{
+   if(!fresh()||buildRequests>=8)return {status:'ATOMIC_BUILD_PAIR_STALE',verified:false};
+   buildRequests++;
    let result;
    try{
-    const r=await fetcher(makeAtomicBuildUrl({owner,inputMint,outputMint,amount,maxAccounts}),
-     {method:'GET',headers:{'x-api-key':key},signal:AbortSignal.timeout(7000)});
+    const r=await fetcher(makeAtomicBuildUrl({owner,inputMint,outputMint,amount,maxAccounts,dexLabel}),
+     {method:'GET',headers:{'x-api-key':key},
+      signal:AbortSignal.timeout(Math.max(1,Math.min(7000,35000-(now()-start))))});
     if(!r.ok)result=await readBoundedBuildFailure(r);
     else{
      const raw=await r.json();
      result={...inspectAtomicBuild(raw,{owner,inputMint,outputMint,amount}),raw,
       http_status:200,provider_reason:null};
+     if(result.verified&&dexLabel!==null&&raw.routePlan.some(x=>x.swapInfo.label!==dexLabel))
+      result={...result,status:'ATOMIC_BUILD_VENUE_SCOPE_UNVERIFIED',verified:false};
     }
    }catch{result={status:'ATOMIC_BUILD_RESPONSE_UNAVAILABLE',verified:false,
     http_status:null,provider_reason:'NETWORK_OR_RESPONSE_UNAVAILABLE'};}
-   report.build_attempts.push({stage,max_accounts:maxAccounts,status:result.status,
+   report.build_attempts.push({stage,max_accounts:maxAccounts,profile,venue_restricted:dexLabel!==null,status:result.status,
     http_status:result.http_status,provider_reason:result.provider_reason});
-   if(maxAccounts===32&&result.http_status===400&&result.provider_reason==='NO_ROUTE_FOR_REQUEST')continue;
    return result;
-  }
  };
  const buildBlocked=(stage,result)=>{
   report.failed_stage=stage;report.provider_http_status=result.http_status??null;
@@ -233,26 +265,80 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   report.failed_stage=stage;report.compiler_status=failure.status;
   report.composition=failure.composition;return stop(failure.status);
  };
- const buy=await build('BUY',WSOL,mint,spend);
- report.buy_build_status=buy.status;
- if(!buy.verified)return buildBlocked('BUY_BUILD',buy);
- report.builds_verified=1;report.buy_expected_tokens_raw=buy.out_raw;
- report.buy_min_tokens_raw=buy.min_out_raw;
- // This amount is funded by the preceding BUY in the SAME simulation. Never
- // claim these tokens are held on-chain, or fabricate an initial account balance.
- const sell=await build('SELL',mint,WSOL,buy.min_out_raw);
- report.sell_build_status=sell.status;
- if(!sell.verified)return buildBlocked('SELL_BUILD',sell);
- report.builds_verified=2;report.sell_input_raw=buy.min_out_raw;
- report.sell_expected_lamports=sell.out_raw;report.sell_min_lamports=sell.min_out_raw;
- report.buy_funds_sell_scope='WITHIN_SAME_SIMULATION_ONLY';
- if(!fresh())return stop('ATOMIC_BUILD_PAIR_STALE');
- const price=BigInt(buy.price_micro_lamports)>BigInt(sell.price_micro_lamports)?
-  buy.price_micro_lamports:sell.price_micro_lamports;
- let initial;
- try{initial=await compile({owner,buy:buy.raw,sell:sell.raw,
-  computeUnitLimit:1400000,computeUnitPrice:price,rpc});}
- catch(error){return compileBlocked('MESSAGE_COMPILE',error);}
+ const selectPair=(buy,sell,profile)=>{
+  report.builds_verified=2;report.buy_build_status=buy.status;report.sell_build_status=sell.status;
+  report.buy_expected_tokens_raw=buy.out_raw;report.buy_min_tokens_raw=buy.min_out_raw;
+  report.sell_input_raw=buy.min_out_raw;report.sell_expected_lamports=sell.out_raw;
+  report.sell_min_lamports=sell.min_out_raw;report.buy_funds_sell_scope='WITHIN_SAME_SIMULATION_ONLY';
+  report.selected_route_profile=profile;
+ };
+ let buy,sell,price,initial,lastOversized=null,lastBuild=null;
+ const profiles=[40,48,64].map(maxAccounts=>({maxAccounts,profile:'ACCOUNT_BUDGET_'+maxAccounts}));
+ const appendVenueProfile=()=>{
+  if(profiles.length!==3||!lastOversized)return;
+  const dexLabel=commonEndpointVenue(lastOversized.buy,lastOversized.sell,mint);
+  if(dexLabel)profiles.push({maxAccounts:48,profile:'COMMON_VENUE_48',dexLabel});
+ };
+ for(let i=0;i<profiles.length;i++){
+  const profile=profiles[i],attempt={profile:profile.profile,max_accounts:profile.maxAccounts,
+   venue_restricted:profile.dexLabel!=null,status:'NOT_COMPLETED',builds_verified:0};
+  report.route_search_attempts.push(attempt);
+  report.selected_route_profile=null;report.compiler_status=null;report.composition=null;
+  for(const field of ['buy_build_status','sell_build_status','buy_expected_tokens_raw','buy_min_tokens_raw','sell_input_raw',
+   'sell_expected_lamports','sell_min_lamports','buy_funds_sell_scope'])delete report[field];
+  const candidateBuy=await build('BUY',WSOL,mint,spend,profile);
+  report.builds_verified=0;report.buy_build_status=candidateBuy.status;
+  if(!candidateBuy.verified){
+   attempt.status=candidateBuy.status;lastBuild={stage:'BUY_BUILD',result:candidateBuy};
+   if(candidateBuy.http_status===400&&candidateBuy.provider_reason==='NO_ROUTE_FOR_REQUEST'){
+    if(i===2)appendVenueProfile();continue;
+   }
+   return buildBlocked('BUY_BUILD',candidateBuy);
+  }
+  report.builds_verified=1;attempt.builds_verified=1;
+  report.buy_expected_tokens_raw=candidateBuy.out_raw;report.buy_min_tokens_raw=candidateBuy.min_out_raw;
+  // Always derive SELL input from THIS candidate's BUY minimum, not a previous quote.
+  const candidateSell=await build('SELL',mint,WSOL,candidateBuy.min_out_raw,profile);
+  report.sell_build_status=candidateSell.status;
+  if(!candidateSell.verified){
+   attempt.status=candidateSell.status;lastBuild={stage:'SELL_BUILD',result:candidateSell};
+   if(candidateSell.http_status===400&&candidateSell.provider_reason==='NO_ROUTE_FOR_REQUEST'){
+    if(i===2)appendVenueProfile();continue;
+   }
+   return buildBlocked('SELL_BUILD',candidateSell);
+  }
+  attempt.builds_verified=2;selectPair(candidateBuy,candidateSell,profile.profile);
+  if(!fresh())return stop('ATOMIC_BUILD_PAIR_STALE');
+  const candidatePrice=BigInt(candidateBuy.price_micro_lamports)>BigInt(candidateSell.price_micro_lamports)?
+   candidateBuy.price_micro_lamports:candidateSell.price_micro_lamports;
+  try{initial=await compile({owner,buy:candidateBuy.raw,sell:candidateSell.raw,
+   computeUnitLimit:1400000,computeUnitPrice:candidatePrice,rpc});}
+  catch(error){
+   const failure=classifyAtomicCompileFailure(error);
+   attempt.status=failure.status;attempt.composition=failure.composition;
+   if(!['ATOMIC_MESSAGE_ACCOUNT_LIMIT','ATOMIC_MESSAGE_SIZE_LIMIT'].includes(failure.status))
+    return compileBlocked('MESSAGE_COMPILE',error);
+   lastOversized={buy:candidateBuy,sell:candidateSell,profile:profile.profile,error};
+   // At most one extra restricted profile after the three account budgets.
+   if(i===2)appendVenueProfile();
+   continue;
+  }
+  if(!validCompiled(initial,owner)){
+   report.failed_stage='MESSAGE_COMPILE';return stop('ATOMIC_MESSAGE_AUTHORITY_OR_SIZE_UNVERIFIED');
+  }
+  attempt.status='ATOMIC_MESSAGE_COMPILED';attempt.composition=safeComposition(initial.composition);
+  buy=candidateBuy;sell=candidateSell;price=candidatePrice;break;
+ }
+ if(!initial){
+  if(lastOversized){
+   selectPair(lastOversized.buy,lastOversized.sell,lastOversized.profile);
+   const failure=classifyAtomicCompileFailure(lastOversized.error);
+   report.failed_stage='COMPACT_ROUTE_SEARCH';report.compiler_status=failure.status;
+   report.composition=failure.composition;report.route_search_exhausted=true;
+   return stop('ATOMIC_COMPACT_ROUTES_EXHAUSTED');
+  }
+  return lastBuild?buildBlocked(lastBuild.stage,lastBuild.result):stop('ATOMIC_BUILD_PAIR_STALE');
+ }
  if(!validCompiled(initial,owner)){
   report.failed_stage='MESSAGE_COMPILE';return stop('ATOMIC_MESSAGE_AUTHORITY_OR_SIZE_UNVERIFIED');
  }
@@ -264,6 +350,7 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  const first=inspectSimulation(await rpc('simulateTransaction',params(initial)));
  report.simulation=first.status;
  if(!first.ok){report.failed_stage='INITIAL_SIMULATION';
+  report.simulation_error=first.error_detail??null;
   report.failed_instruction=first.failed_instruction??null;return stop(first.status);}
  const limit=Math.min(1400000,Math.ceil(first.used_cu*1.2));
  let final;
@@ -280,6 +367,7 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   rpc('getFeeForMessage',[final.messageBase64,{commitment:'confirmed'}])]);
  const last=inspectSimulation(simRpc);report.simulation=last.status;
  if(!last.ok){report.failed_stage='FINAL_SIMULATION';
+  report.simulation_error=last.error_detail??null;
   report.failed_instruction=last.failed_instruction??null;return stop(last.status);}
  if(!fresh()||Math.abs(last.slot-report.native_sol.slot)>150)return stop('ATOMIC_FINAL_SNAPSHOT_STALE');
  const fee=feeRpc?.error?null:feeRpc?.result?.value,feeSlot=feeRpc?.result?.context?.slot;

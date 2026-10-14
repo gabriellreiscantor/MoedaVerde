@@ -450,7 +450,10 @@ Deno.serve(async(req:Request)=>{
    failed_stage:result.failed_stage,provider_http_status:result.provider_http_status,
    provider_reason:result.provider_reason,build_attempts:result.build_attempts,
    compiler_status:result.compiler_status,composition:result.composition,
+   route_search_attempts:result.route_search_attempts,selected_route_profile:result.selected_route_profile,
+   route_search_exhausted:result.route_search_exhausted,
    message_built:result.message_built,simulation:result.simulation,
+   failed_instruction:result.failed_instruction??null,simulation_error:result.simulation_error,
    fee_lamports:result.rpc_fee_lamports,standalone_sell_verified:false,
    costsComplete:false,signed:false,broadcast:false}));
   return reply({ok:true,...result,research_only:true,source:"OBSERVED_BUY_USER_RLS_ENABLED_REGISTRY",

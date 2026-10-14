@@ -30,11 +30,13 @@ function environment(options={}){
    const u=new URL(url);calls.push({method:'build',url:u});
    assert.equal(u.origin,'https://api.jup.ag');assert.equal(u.pathname,'/swap/v2/build');
    assert.equal(u.searchParams.get('taker'),owner);assert.equal(u.searchParams.has('tipAmount'),false);
-   if(options.http||options.reject32&&u.searchParams.get('maxAccounts')==='32')
+   const response=options.respondBuild?.(u);
+   if(response)return response;
+   if(options.http||options.rejectCompact&&['40','48'].includes(u.searchParams.get('maxAccounts')))
     return new Response(options.errorBody??JSON.stringify({error:'No routes found'}),
      {status:options.http??400,headers:options.errorHeaders??{}});
    const b=build(u.searchParams.get('inputMint'),u.searchParams.get('outputMint'),u.searchParams.get('amount'));
-   options.editBuild?.(b);
+   options.editBuild?.(b,u);
    return {ok:true,json:async()=>b};
   }
   const b=JSON.parse(opts.body);calls.push(b);
@@ -109,6 +111,8 @@ test('HTTP, stale build, malformed CU and simulation error stay classified witho
  const failed=await run({simulation:wrap({err:{InstructionError:[3,{Custom:6024}]},unitsConsumed:1})});
  assert.equal(failed.report.status,'ATOMIC_SIMULATION_RPC_ERROR');assert.equal(failed.report.failed_instruction,3);
  assert.equal(failed.report.failed_stage,'INITIAL_SIMULATION');
+ assert.deepEqual(failed.report.simulation_error,{kind:'INSTRUCTION_ERROR',instruction_index:3,
+  error_name:'Custom',custom_code:6024});
  assert.equal(failed.calls.some(x=>x.method==='getFeeForMessage'),false);
  const cu=await run({simulation:wrap({err:null,unitsConsumed:null})});
  assert.equal(cu.report.status,'ATOMIC_SIMULATION_COMPUTE_UNVERIFIED');
@@ -116,21 +120,22 @@ test('HTTP, stale build, malformed CU and simulation error stay classified witho
  assert.notEqual(stale.report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
  assert.equal(stale.report.costsComplete,false);
 });
-test('explicit 400 No routes found gets one bounded 64-account fallback per leg',async()=>{
- const {report,calls}=await run({reject32:true});
+test('explicit 400 No routes found tries intermediate budgets before the bounded 64-account profile',async()=>{
+ const {report,calls}=await run({rejectCompact:true});
  assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
  assert.deepEqual(calls.filter(x=>x.method==='build').map(x=>x.url.searchParams.get('maxAccounts')),
-  ['32','64','32','64']);
+  ['40','48','64','64']);
  assert.equal(report.build_attempts.length,4);
  assert.equal(report.build_attempts[0].provider_reason,'NO_ROUTE_FOR_REQUEST');
- assert.equal(report.build_attempts[2].stage,'SELL');
+ assert.equal(report.build_attempts[3].stage,'SELL');
+ assert.equal(report.selected_route_profile,'ACCOUNT_BUDGET_64');
  assert.equal(report.standalone_sell_verified,false);assert.equal(report.costsComplete,false);
 });
 test('persistent no-route records BUY stage and sanitized HTTP cause without simulating',async()=>{
  const {report,calls}=await run({http:400});
  assert.equal(report.status,'ATOMIC_BUILD_NO_ROUTE_FOR_REQUEST');
  assert.equal(report.failed_stage,'BUY_BUILD');assert.equal(report.provider_http_status,400);
- assert.equal(report.provider_reason,'NO_ROUTE_FOR_REQUEST');assert.equal(report.build_attempts.length,2);
+ assert.equal(report.provider_reason,'NO_ROUTE_FOR_REQUEST');assert.equal(report.build_attempts.length,3);
  assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
  assert.equal(report.builds_verified,0);
 });
@@ -151,7 +156,8 @@ test('provider classifier never returns raw addresses, keys, text or unsupported
  assert.equal(b.provider_reason,'INPUT_OR_FEE_FUNDING_REJECTED');
  const c=classifyAtomicBuildFailure(400,{error:'Token '+mint+' is not routable'});
  assert.equal(c.provider_reason,'UNVERIFIED_ERROR_BODY');
- assert.equal(makeAtomicBuildUrl({owner,inputMint:WSOL,outputMint:mint,amount:'1',maxAccounts:48}),null);
+ assert.equal(makeAtomicBuildUrl({owner,inputMint:WSOL,outputMint:mint,amount:'1',maxAccounts:63}),null);
+ assert.equal(makeAtomicBuildUrl({owner,inputMint:WSOL,outputMint:mint,amount:'1',dexLabel:'Pump.fun Amm,other'}),null);
 });
 test('oversized or malformed provider error bodies remain unknown without fallback',async()=>{
  for(const errorBody of ['x'.repeat(4097),'<html>error</html>']){
@@ -177,14 +183,11 @@ test('ALT ownership is verified by RPC, not invented from Jupiter mappings',asyn
 });
 test('real SDK resolves and reuses a valid on-chain ALT for both compilations',async()=>{
  const table=new sdk.PublicKey(new Uint8Array(32).fill(8)).toBase58();
- const bytes=Buffer.alloc(88);bytes.writeUInt32LE(1,0);
- bytes.writeBigUInt64LE(18446744073709551615n,4);bytes.writeBigUInt64LE(100n,12);
- new sdk.PublicKey(other).toBuffer().copy(bytes,56);
  const {report,calls,messages}=await run({editBuild:b=>{
-  b.addressesByLookupTableAddress={[table]:[other]};
-  b.swapInstruction.accounts.push({pubkey:other,isSigner:false,isWritable:true});
- },lookups:wrap([{owner:'AddressLookupTab1e1111111111111111111111111',executable:false,
-  data:[bytes.toString('base64'),'base64']}])});
+  b.addressesByLookupTableAddress={[table]:[other,mint]};
+  b.swapInstruction.accounts.push({pubkey:other,isSigner:false,isWritable:true},
+   {pubkey:mint,isSigner:false,isWritable:false});
+ },lookups:lookupFixture([other,mint])});
  assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
  assert.equal(calls.filter(x=>x.method==='getMultipleAccounts').length,1);
  assert.equal(messages.every(tx=>tx.message.addressTableLookups.length===1),true);
@@ -243,8 +246,9 @@ test('oversized v0 message reports calculated bytes before fixed SDK buffer seri
   b.otherInstructions=Array.from({length:5},()=>({...b.swapInstruction,programId:other,
    data:Buffer.alloc(256).toString('base64')}));
  }});
- assert.equal(report.status,'ATOMIC_MESSAGE_SIZE_LIMIT');assert.equal(report.builds_verified,2);
- assert.equal(report.failed_stage,'MESSAGE_COMPILE');assert.equal(report.composition.total_accounts,4);
+ assert.equal(report.status,'ATOMIC_COMPACT_ROUTES_EXHAUSTED');assert.equal(report.builds_verified,2);
+ assert.equal(report.compiler_status,'ATOMIC_MESSAGE_SIZE_LIMIT');
+ assert.equal(report.failed_stage,'COMPACT_ROUTE_SEARCH');assert.equal(report.composition.total_accounts,4);
  assert.ok(report.composition.transaction_bytes>1232);assert.equal(report.composition.transaction_byte_limit,1232);
  assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
  assert.equal(report.rpc_fee_lamports,null);
@@ -260,9 +264,98 @@ test('combined unique-account limit stays enforced even if ALT compression fits 
   b.swapInstruction.accounts.push(...(b.inputMint===WSOL?addresses.slice(0,35):addresses.slice(35))
    .map(pubkey=>({pubkey,isSigner:false,isWritable:true})));
  },lookups:lookupFixture(addresses)});
- assert.equal(report.status,'ATOMIC_MESSAGE_ACCOUNT_LIMIT');assert.equal(report.composition.total_accounts,68);
+ assert.equal(report.status,'ATOMIC_COMPACT_ROUTES_EXHAUSTED');assert.equal(report.composition.total_accounts,68);
+ assert.equal(report.compiler_status,'ATOMIC_MESSAGE_ACCOUNT_LIMIT');
  assert.ok(report.composition.transaction_bytes<1232);assert.equal(report.composition.account_limit,64);
  assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+});
+function oversizedInstructions(b){
+ b.otherInstructions=Array.from({length:5},()=>({...b.swapInstruction,programId:other,
+  data:Buffer.alloc(256).toString('base64')}));
+}
+test('oversized profile is replaced automatically and SELL is rebuilt from the new BUY minimum',async()=>{
+ const {report,calls,messages}=await run({editBuild:(b,u)=>{
+  if(u.searchParams.get('maxAccounts')==='40')oversizedInstructions(b);
+  else if(b.inputMint===WSOL)b.otherAmountThreshold='12345678';
+ }});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.selected_route_profile,'ACCOUNT_BUDGET_48');
+ assert.equal(report.route_search_attempts[0].status,'ATOMIC_MESSAGE_SIZE_LIMIT');
+ assert.equal(report.route_search_attempts[1].status,'ATOMIC_MESSAGE_COMPILED');
+ const builds=calls.filter(x=>x.method==='build');
+ assert.deepEqual(builds.map(x=>x.url.searchParams.get('maxAccounts')),['40','40','48','48']);
+ assert.equal(builds[3].url.searchParams.get('amount'),'12345678');
+ assert.equal(report.sell_input_raw,'12345678');assert.equal(report.buy_min_tokens_raw,'12345678');
+ assert.equal(messages.length,2);assert.ok(report.composition.transaction_bytes<=1232);
+ assert.equal(report.costsComplete,false);
+});
+test('one common venue profile is derived from verified routes and fits within eight build requests',async()=>{
+ const {report,calls}=await run({editBuild:(b,u)=>{
+  b.routePlan[0].swapInfo={ammKey:other,label:'Pump.fun Amm',inputMint:b.inputMint,outputMint:b.outputMint};
+  if(!u.searchParams.has('dexes'))oversizedInstructions(b);
+ }});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.selected_route_profile,'COMMON_VENUE_48');
+ assert.equal(report.route_search_attempts.length,4);
+ const builds=calls.filter(x=>x.method==='build');assert.equal(builds.length,8);
+ assert.equal(builds[6].url.searchParams.get('dexes'),'Pump.fun Amm');
+ assert.equal(builds[7].url.searchParams.get('dexes'),'Pump.fun Amm');
+ assert.equal(report.route_search_attempts[3].venue_restricted,true);
+ assert.equal(JSON.stringify(report).includes('Pump.fun Amm'),false);
+ assert.equal(report.standalone_sell_verified,false);assert.equal(report.signed,false);assert.equal(report.broadcast,false);
+});
+test('common venue exhaustion stops without simulation and a provider violating venue scope is rejected',async()=>{
+ for(const ignoreVenue of [false,true]){
+  const {report,calls}=await run({editBuild:(b,u)=>{
+   b.routePlan[0].swapInfo={ammKey:other,label:u.searchParams.has('dexes')&&ignoreVenue?
+    'Different Venue':'Pump.fun Amm',inputMint:b.inputMint,outputMint:b.outputMint};
+   oversizedInstructions(b);
+  }});
+  assert.equal(report.status,ignoreVenue?'ATOMIC_BUILD_VENUE_SCOPE_UNVERIFIED':'ATOMIC_COMPACT_ROUTES_EXHAUSTED');
+  assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+  assert.equal(calls.some(x=>x.method==='getFeeForMessage'),false);
+  assert.ok(calls.filter(x=>x.method==='build').length<=8);
+  assert.equal(report.costsComplete,false);assert.equal(report.approvedForTrading,false);
+ }
+});
+test('authentication error after an oversized candidate stops retries and clears stale pair fields',async()=>{
+ const {report,calls}=await run({editBuild:oversizedInstructions,respondBuild:u=>
+  u.searchParams.get('maxAccounts')==='48'?new Response('{}',{status:401}):null});
+ assert.equal(report.failed_stage,'BUY_BUILD');assert.equal(report.provider_http_status,401);
+ assert.equal(report.builds_verified,0);assert.equal(report.selected_route_profile,null);
+ assert.equal(report.composition,null);assert.equal(report.buy_min_tokens_raw,undefined);
+ assert.equal(calls.filter(x=>x.method==='build').length,3);
+ assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+});
+test('automatic route search stops at the original freshness deadline',async()=>{
+ let clock=0;
+ const {report,calls}=await run({editBuild:b=>{clock+=12000;oversizedInstructions(b);}}, {now:()=>clock});
+ assert.equal(report.status,'ATOMIC_BUILD_PAIR_STALE');
+ assert.equal(calls.filter(x=>x.method==='build').length,3);
+ assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+});
+test('ALT coverage optimization reduces bytes while preserving all instruction accounts and roles',async()=>{
+ const smallTable=new sdk.PublicKey(new Uint8Array(32).fill(8)).toBase58();
+ const fullTable=new sdk.PublicKey(new Uint8Array(32).fill(9)).toBase58();
+ const addresses=Array.from({length:6},(_,i)=>new sdk.PublicKey(new Uint8Array(32).fill(i+20)).toBase58());
+ const values=[...lookupFixture(addresses.slice(0,4)).result.value,...lookupFixture(addresses).result.value];
+ const {report,messages,calls}=await run({editBuild:b=>{
+  b.addressesByLookupTableAddress={[smallTable]:addresses.slice(0,4),[fullTable]:addresses};
+  b.swapInstruction.accounts.push(...addresses.map(pubkey=>({pubkey,isSigner:false,isWritable:true})));
+ },lookups:wrap(values)});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.composition.lookup_tables_requested,2);assert.equal(report.composition.lookup_tables_used,1);
+ assert.equal(calls.filter(x=>x.method==='getMultipleAccounts').length,1);
+ const tables=[smallTable,fullTable].map((key,i)=>new sdk.AddressLookupTableAccount({key:new sdk.PublicKey(key),
+  state:sdk.AddressLookupTableAccount.deserialize(Buffer.from(values[i].data[0],'base64'))}));
+ for(const tx of messages){
+  assert.equal(tx.message.addressTableLookups[0].accountKey.toBase58(),fullTable);
+  const decoded=sdk.TransactionMessage.decompile(tx.message,{addressLookupTableAccounts:tables});
+  assert.deepEqual(decoded.instructions[2].keys.map(x=>({key:x.pubkey.toBase58(),signer:x.isSigner,writable:x.isWritable})),
+   [owner,...addresses].map((key,i)=>({key,signer:i===0,writable:true})));
+  const baseline=new sdk.VersionedTransaction(decoded.compileToV0Message(tables));
+  assert.ok(tx.serialize().length<baseline.serialize().length);
+ }
 });
 test('compiler diagnostics never emit exception text, key material or unapproved fields',async()=>{
  const unknown=new Error(owner+' fixture-key');unknown.atomicCode='unknown '+mint;

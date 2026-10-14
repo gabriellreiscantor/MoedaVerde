@@ -1430,7 +1430,7 @@ function renderAtomicRoundtrip(){
   state.researchWallets.filter(w=>w.network==="solana"&&w.is_default===true).length===1;
  if(button){button.disabled=state.atomicBusy||!ready;button.textContent=state.atomicBusy?
   "SIMULANDO SEQUÊNCIA…":"TESTAR COMPRA → VENDA SEM OPERAR";}
- if(state.atomicBusy){out.textContent="Montando dois swaps Jupiter V2 Metis e simulando a sequência sem assinatura ou envio. Entrada de laboratório: 0,01 SOL.";return;}
+ if(state.atomicBusy){out.textContent="Buscando rotas menores, montando dois swaps Jupiter V2 Metis e simulando a sequência sem assinatura ou envio. Entrada de laboratório: 0,01 SOL.";return;}
  const d=state.atomicRoundtrip;
  if(!d){out.textContent=ready?
   "Teste encadeado ainda não consultado. A origem é o BUY selecionado de carteira A/B habilitada; a carteira usada é a de laboratório padrão salva. Sem movimentar saldo.":
@@ -1447,12 +1447,19 @@ function renderAtomicRoundtrip(){
    String(d.composition.total_accounts)+" / "+String(d.composition.account_limit):"")+
   (Number.isSafeInteger(d.composition?.transaction_bytes)?" · tamanho calculado: "+
    String(d.composition.transaction_bytes)+" / "+String(d.composition.transaction_byte_limit)+" bytes":"")+
+  (Array.isArray(d.route_search_attempts)?"\nBusca automática: "+String(d.route_search_attempts.length)+
+   " perfil(is) · "+(d.route_search_exhausted?"nenhuma mensagem coube nos limites":
+    "perfil avaliado: "+String(d.selected_route_profile||"NÃO SELECIONADO")):"")+
   "\nOrigem: BUY observado com verificação por usuário e registro de carteira habilitada."+
   "\nSOL nativo consultado: "+(d.native_sol?.balance_proven?
    String(d.native_sol.sol)+" SOL":"NÃO VERIFICADO")+
   "\nInstruções de rotas verificadas: "+String(d.builds_verified??0)+" de 2"+
   " · mensagem conjunta: "+(d.message_built?"montada sem assinatura":"não montada")+
   "\nSimulação: "+String(d.simulation||"NÃO REALIZADA")+
+  (d.simulation_error?" · erro RPC: "+String(d.simulation_error.kind)+
+   (d.simulation_error.instruction_index!=null?" · instrução "+String(d.simulation_error.instruction_index):"")+
+   (d.simulation_error.error_name?" · "+String(d.simulation_error.error_name):"")+
+   (d.simulation_error.custom_code!=null?" · código "+String(d.simulation_error.custom_code):""):"")+
   "\nTaxa RPC da mensagem CONJUNTA: "+String(d.rpc_fee_lamports??"NÃO MEDIDA")+" lamports · taxa paga: nenhuma"+
   "\nReservas e custos integrais da mensagem conjunta: ainda não comprovados."+
   "\nEsse teste usa Metis /build. Não comprova uma venda separada por /order, saldo de tokens persistido, fill ou lucro."+
