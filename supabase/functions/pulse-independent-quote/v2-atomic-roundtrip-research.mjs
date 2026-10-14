@@ -6,7 +6,7 @@ import {inspectNativeSolBalance} from './v2-sell-inventory-research.mjs';
 import {inspectSellInventory} from './v2-sell-readiness.mjs';
 import {auditUnsignedV0Message,COMPUTE_BUDGET_ID} from './v2-message-cost-audit.mjs';
 import {researchAtomicCosts} from './v2-atomic-cost-research.mjs';
-export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V5';
+export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V6';
 export const JUPITER_SWAP_PROGRAM='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
 const compileCodes=new Set(['ATOMIC_LOOKUP_SNAPSHOTS_CONFLICT','ATOMIC_LOOKUP_TABLE_LIMIT',
  'ATOMIC_LOOKUP_RPC_UNVERIFIED','ATOMIC_LOOKUP_ACCOUNT_UNVERIFIED','ATOMIC_LOOKUP_DATA_UNVERIFIED',
@@ -153,9 +153,9 @@ export function inspectAtomicBuild(build,{owner,inputMint,outputMint,amount}={})
  return {status:'ATOMIC_BUILD_VERIFIED',verified:true,out_raw:String(out),min_out_raw:String(min),
   price_micro_lamports:String(price),instructions};
 }
-function validCompiled(x,owner){
+function validCompiled(x,owner,swaps=2){
  return x?.version===0&&x.allSignaturesZero===true&&x.feePayer===owner&&
-  x.requiredSignatures===1&&x.swapCount===2&&Number.isSafeInteger(x.transactionBytes)&&
+  x.requiredSignatures===1&&x.swapCount===swaps&&Number.isSafeInteger(x.transactionBytes)&&
   x.transactionBytes>=80&&x.transactionBytes<=1232&&Number.isSafeInteger(x.messageBytes)&&
   x.messageBytes>0&&x.messageBytes<=1232&&Array.isArray(x.instructions)&&x.instructions.length<=64&&
   typeof x.transactionBase64==='string'&&typeof x.messageBase64==='string';
@@ -191,6 +191,52 @@ function inspectSimulation(rpc){
   return {status:'ATOMIC_SIMULATION_COMPUTE_UNVERIFIED',ok:false};
  return {status:'SIMULATED_WITHOUT_RPC_ERROR',ok:true,used_cu:v.unitsConsumed,slot:r.context.slot};
 }
+async function isolatedSellResearch({owner,sell,inventory,compile,rpc,limit,simulationSlot,fresh}){
+ const report={version:'ISOLATED_METIS_SELL_MESSAGE_FEE_V1',
+  status:'ISOLATED_SELL_ADAPTER_UNAVAILABLE',scope:'SINGLE_METIS_BUILD_SELL_MESSAGE_NOT_ORDER',
+  amount_basis:'MINIMUM_BUY_OUTPUT_FROM_ATOMIC_QUOTE_NOT_ONCHAIN_HOLDINGS',
+  inventory_condition:inventory?.balance_proven&&inventory.token_raw==='0'?
+   'BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY':'INVENTORY_UNVERIFIED',
+  message_built:false,simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,
+  network_and_priority_only:true,rent_assessed:false,actual_fee_paid:false,
+  compute_budget_basis:'ATOMIC_MEASURED_LIMIT_WITH_SELL_BUILD_UNIT_PRICE',
+  order_meta_aggregator_costs_verified:false,standalone_sell_verified:false,
+  approvedForTrading:false,costsComplete:false,fillVerified:false,signed:false,broadcast:false};
+ if(typeof compile?.isolatedSell!=='function')return report;
+ if(!fresh())return {...report,status:'ISOLATED_SELL_QUOTE_STALE'};
+ let message;
+ try{message=await compile.isolatedSell({owner,sell:sell.raw,computeUnitLimit:limit,
+  computeUnitPrice:sell.price_micro_lamports,rpc});}
+ catch(error){return {...report,status:classifyAtomicCompileFailure(error).status};}
+ if(!validCompiled(message,owner,1))return {...report,status:'ISOLATED_SELL_MESSAGE_UNVERIFIED'};
+ report.message_built=true;report.message_meta={transaction_bytes:message.transactionBytes,
+  message_bytes:message.messageBytes,instructions:message.instructions.length,swaps:1,
+  compute_unit_limit:limit,composition:safeComposition(message.composition)};
+ if(!fresh())return {...report,status:'ISOLATED_SELL_QUOTE_STALE'};
+ const [feeRpc,simRpc]=await Promise.all([
+  rpc('getFeeForMessage',[message.messageBase64,{commitment:'confirmed'}]),
+  rpc('simulateTransaction',[message.transactionBase64,{encoding:'base64',commitment:'confirmed',
+   sigVerify:false,replaceRecentBlockhash:true,innerInstructions:true}])]);
+ const simulation=inspectSimulation(simRpc);
+ report.simulation=simulation.status;report.simulation_error=simulation.error_detail??null;
+ const fee=feeRpc?.error?null:feeRpc?.result?.value,slot=feeRpc?.result?.context?.slot;
+ if(Number.isSafeInteger(fee)&&fee>=0&&fee<=10000000&&Number.isSafeInteger(slot)&&
+    slot>0&&Math.abs(slot-simulationSlot)<=20){
+  report.rpc_fee_lamports=String(fee);report.fee_slot=slot;
+  report.fee_breakdown=auditUnsignedV0Message({instructions:message.instructions,
+   requiredSignatures:1,feeLamports:fee,usedCu:simulation.ok?simulation.used_cu:undefined});
+ }
+ report.simulated_compute_scope=simulation.ok?'COMPLETED_VM_SIMULATION':
+  'FAILED_OR_UNAVAILABLE_SIMULATION_NOT_SUCCESSFUL_SELL_CU';
+ report.quote_still_fresh=fresh();
+ // Even an unexpected successful simulation cannot promote an initial ZERO
+ // inventory snapshot into owned tokens. No balance overrides or fabricated state.
+ report.status=simulation.ok&&report.inventory_condition==='BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY'?
+  'ISOLATED_SELL_INVENTORY_SNAPSHOTS_REQUIRE_REVIEW':
+  report.fee_breakdown?.fee_reconciled?'ISOLATED_SELL_FEE_ESTIMATED_EXECUTION_BLOCKED':
+   'ISOLATED_SELL_FEE_UNVERIFIED_EXECUTION_BLOCKED';
+ return report;
+}
 export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,compile,fetcher=fetch,now=()=>Date.now()}={}){
  const report={version:ATOMIC_VERSION,status:'ATOMIC_RESEARCH_INPUT_INVALID',
   scope:'TWO_SWAPS_IN_ONE_SIMULATED_TRANSACTION_METIS_BUILD',
@@ -199,7 +245,7 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   build_attempts:[],failed_stage:null,provider_http_status:null,provider_reason:null,
   compiler_status:null,composition:null,route_search_attempts:[],selected_route_profile:null,
   route_search_exhausted:false,
-  simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,fee_paid:false,cost_audit:null,
+  simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,fee_paid:false,cost_audit:null,isolated_sell:null,
   standalone_sell_verified:false,order_meta_aggregator_costs_verified:false,
   token_inventory_persisted:false,gate_5_of_5:'OPEN',cost_coverage:'MISSING',
   costsComplete:false,fillVerified:false,approvedForTrading:false,trade_executed:false,
@@ -219,7 +265,8 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   try{
    const r=await fetcher(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
     signal:AbortSignal.timeout(5000),body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
-   return r.ok?await r.json():null;
+   return r.ok?await r.json():{error:{http_status:Number.isSafeInteger(r.status)&&
+    r.status>=100&&r.status<=599?r.status:null}};
   }catch{return null;}
  };
  const [native,inventory]=await Promise.all([
@@ -393,13 +440,22 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  // Optional component audit runs AFTER the original simulation/fee gates have
  // passed. Missing cost RPC data must not erase an already proven simulation.
  try{
-  report.cost_audit=await researchAtomicCosts({plan:final.costPlan,rpc,simulationRpc:simRpc,
-   simulationSlot:last.slot,keyBytes:final.keyBytes});
+  const results=await Promise.allSettled([
+   researchAtomicCosts({plan:final.costPlan,rpc,simulationRpc:simRpc,
+    simulationSlot:last.slot,keyBytes:final.keyBytes}),
+   isolatedSellResearch({owner,sell,inventory:report.initial_token_inventory,compile,rpc,
+    limit,simulationSlot:last.slot,fresh})]);
+  report.cost_audit=results[0].status==='fulfilled'?results[0].value:
+   {status:'ATOMIC_COST_DATA_UNVERIFIED',costsComplete:false,actual_paid:false};
+  report.isolated_sell=results[1].status==='fulfilled'?results[1].value:
+   {status:'ISOLATED_SELL_RESEARCH_UNAVAILABLE',standalone_sell_verified:false,costsComplete:false};
  }catch{report.cost_audit={status:'ATOMIC_COST_DATA_UNVERIFIED',costsComplete:false,
   actual_paid:false,standalone_sell_verified:false,gate_5_of_5:'OPEN'};}
  if(report.cost_audit?.ata_accounts?.total_conditional_ata_reserve_lamports!=null)
   report.cost_ledger.ata_rent='CONDITIONAL_TOP_LEVEL_ATA_RESERVES_ESTIMATED_NOT_PAID';
  if(report.cost_audit?.transfer_fees?.status==='NO_TRANSFER_FEE_CONFIG_FOR_VERIFIED_ROUTE_MINTS')
   report.cost_ledger.token_transfer_fee='NO_TRANSFER_FEE_CONFIG_FOR_VERIFIED_ROUTE_MINTS';
+ if(report.isolated_sell?.fee_breakdown?.fee_reconciled)
+  report.cost_ledger.standalone_sell_fee='ISOLATED_METIS_MESSAGE_NETWORK_FEE_ESTIMATED_NOT_ORDER_OR_COMPLETE_SELL_COST';
  return stop('ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
 }

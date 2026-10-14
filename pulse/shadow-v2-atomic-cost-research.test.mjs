@@ -34,11 +34,12 @@ function ata(m,program){
 }
 function close(ix,recipient=owner){return {programId:ix.accounts[5].pubkey,data:Uint8Array.of(9),
  accounts:[ix.accounts[1].pubkey,recipient,owner].map((pubkey,i)=>({pubkey,isSigner:i===2,isWritable:i<2}))};}
-function setup({instructions=null}={}){
+function setup({instructions=null,researchOwnerIsVerifiedSigner=true}={}){
  const w=ata(WSOL,SPL_TOKEN_PROGRAM),t=ata(mint,TOKEN_2022_PROGRAM);
  const builds=[{inputMint:WSOL,outputMint:mint,routePlan:[{swapInfo:{inputMint:WSOL,outputMint:mint}}]},
   {inputMint:mint,outputMint:WSOL,routePlan:[{swapInfo:{inputMint:mint,outputMint:WSOL}}]}];
- const plan=planAtomicCosts({owner,builds,deriveAta,instructions:instructions??[w,t,close(w),w,t,close(w)]});
+ const plan=planAtomicCosts({owner,builds,deriveAta,researchOwnerIsVerifiedSigner,
+  instructions:instructions??[w,t,close(w),w,t,close(w)]});
  return {plan,builds,w,t};
 }
 function tokenAccount(d){
@@ -54,11 +55,12 @@ function environment(plan,options={}){
   if(options.unavailable)return null;
   if(method==='getEpochInfo')return options.epochError?{error:{code:429}}:
    {result:{epoch:options.epoch??100,absoluteSlot:options.slot??123}};
-  if(method==='getMinimumBalanceForRentExemption')return {result:params[0]===165?111111:222222};
+  if(method==='getMinimumBalanceForRentExemption')return options.rentError??{result:params[0]===165?111111:222222};
   if(method==='getMultipleAccounts'){
    assert.equal(params[1].minContextSlot,123);
    const isAta=params[0].every(x=>plan.destinations.some(d=>d.address===x));
-   if(isAta)return wrap(options.accounts??params[0].map(()=>null),options.slot??123);
+   if(isAta)return options.ataError??wrap(options.accounts??params[0].map(()=>null),options.slot??123);
+   if(options.mintError)return options.mintError;
    return wrap(params[0].map(m=>options.mintOverrides?.[m]??mintAccount(m===WSOL?SPL_TOKEN_PROGRAM:TOKEN_2022_PROGRAM)),options.slot??123);
   }
   throw Error('Unexpected cost RPC');
@@ -144,7 +146,7 @@ test('wrong ATA identity and payer fail closed instead of assigning rent to the 
  assert.equal(report.ata_accounts.total_conditional_ata_reserve_lamports,null);
  assert.equal(report.lifecycle,null);
  w.accounts[0].isSigner=false;
- const badPlan=setup({instructions:[w]}).plan;
+ const badPlan=setup({instructions:[w],researchOwnerIsVerifiedSigner:false}).plan;
  const other=await run({},badPlan);
  assert.equal(other.report.ata_payer.conditional_payer_attribution_complete,false);
  assert.equal(other.report.lifecycle,null);
@@ -178,4 +180,71 @@ test('post-simulation account identity is validated and absent evidence is not a
  assert.equal(report.post_simulation.status,'SIMULATION_ACCOUNTS_PARTIAL');
  assert.equal(report.post_simulation.rent_refund_paid,false);
  const missing=await run({post:[]},plan);assert.equal(missing.report.post_simulation,null);
+});
+test('message signer privilege verifies ATA payer even when duplicate instruction flags differ',async()=>{
+ const {w,t}=setup();const repeated=structuredClone(w);repeated.accounts[0].isSigner=false;
+ t.accounts[0].isSigner=false;
+ const {plan}=setup({instructions:[w,t,close(w),repeated,close(w)]});
+ assert.equal(plan.unresolved_calls,0);assert.equal(plan.duplicate_idempotent_calls,1);
+ assert.ok(plan.destinations.every(d=>d.payerRole==='RESEARCH_TAKER'));
+ const {report}=await run({},plan);
+ assert.equal(report.ata_payer.research_taker_reserve_lamports,'333333');
+ assert.equal(report.diagnostics.unverified_payer_accounts,0);
+ assert.equal(report.lifecycle.gross_rent_funding_lamports,'444444');
+});
+test('an instruction signer flag cannot replace the verified compiled-message authority',async()=>{
+ const {plan}=setup({researchOwnerIsVerifiedSigner:false});
+ const {report}=await run({},plan);
+ assert.equal(report.ata_payer.conditional_payer_attribution_complete,false);
+ assert.equal(report.diagnostics.unverified_payer_accounts,2);
+ assert.equal(report.lifecycle,null);assert.equal(report.status,'ATOMIC_COST_SCOPE_PARTIAL');
+});
+test('zero-lamport empty system accounts are absent in chain and simulated account snapshots',async()=>{
+ const absent={owner:'11111111111111111111111111111111',executable:false,lamports:0,data:['','base64']};
+ const {plan}=setup();const post=[absent,tokenAccount(plan.destinations[1])];
+ const {report}=await run({accounts:[absent,absent],post},plan);
+ assert.equal(report.ata_accounts.total_conditional_ata_reserve_lamports,'333333');
+ assert.equal(report.post_simulation.status,'SIMULATION_ACCOUNTS_OBSERVED');
+ assert.equal(report.post_simulation.closed_or_absent_accounts,1);
+ assert.equal(report.diagnostics.invalid_prestate_accounts,0);
+ const funded={...absent,lamports:1};
+ const invalid=await run({accounts:[funded,null],post:[funded,post[1]]},plan);
+ assert.equal(invalid.report.ata_accounts.total_conditional_ata_reserve_lamports,null);
+ assert.equal(invalid.report.diagnostics.invalid_prestate_accounts,1);
+ assert.equal(invalid.report.post_simulation.status,'SIMULATION_ACCOUNTS_PARTIAL');
+ assert.equal(invalid.report.lifecycle,null);
+});
+test('reserve diagnostics distinguish account RPC, mint sizing and rent failures without leaking payloads',async()=>{
+ const secret=owner+' fixture-key';
+ const rpcFailure=await run({ataError:{error:{code:429,message:secret}}});
+ assert.equal(rpcFailure.report.diagnostics.ata_rpc_status,'RPC_ERROR');
+ assert.equal(rpcFailure.report.diagnostics.ata_rpc_error_code,429);
+ assert.equal(rpcFailure.report.lifecycle,null);
+ const mintFailure=await run({mintError:{error:{code:-32005,message:secret}}});
+ assert.equal(mintFailure.report.diagnostics.mint_rpc_status,'RPC_ERROR');
+ assert.equal(mintFailure.report.diagnostics.mint_rpc_error_code,-32005);
+ assert.ok(mintFailure.report.diagnostics.mint_sizes.every(x=>x.status==='MINT_LAYOUT_UNVERIFIED'));
+ const unsupported=await run({mintOverrides:{[mint]:mintAccount(TOKEN_2022_PROGRAM,
+  {extensions:[{type:65534,bytes:Buffer.alloc(1)}]})}});
+ assert.equal(unsupported.report.diagnostics.mint_sizes[1].status,'TOKEN2022_ACCOUNT_SIZE_UNKNOWN');
+ assert.equal(unsupported.report.diagnostics.mint_sizes[1].size_bytes,null);
+ assert.equal(unsupported.report.lifecycle,null);
+ const rentFailure=await run({rentError:{error:{code:-32602,message:secret}}});
+ assert.deepEqual(rentFailure.report.diagnostics.rent_sizes_requested,[165,170]);
+ assert.deepEqual(rentFailure.report.diagnostics.rent_sizes_verified,[]);
+ assert.deepEqual(rentFailure.report.diagnostics.rent_rpc_error_codes,[-32602,-32602]);
+ assert.equal(rentFailure.report.lifecycle,null);
+ for(const x of [rpcFailure,mintFailure,unsupported,rentFailure]){
+  assert.equal(x.report.costsComplete,false);
+  for(const value of [owner,mint,'fixture-key'])assert.equal(JSON.stringify(x.report).includes(value),false);
+ }
+});
+test('unresolved ATA diagnostics use fixed reasons and do not hide an invalid PDA as zero reserve',async()=>{
+ const {w,t}=setup();w.accounts[1].pubkey=owner;t.data=Uint8Array.of(2);
+ const {plan}=setup({instructions:[w,t]});
+ const {report}=await run({},plan);
+ assert.deepEqual(report.diagnostics.unresolved_reason_counts,
+  {ATA_PDA_MISMATCH:1,ATA_INSTRUCTION_LAYOUT_UNVERIFIED:1});
+ assert.equal(report.diagnostics.unresolved_calls,2);
+ assert.equal(report.lifecycle,null);assert.equal(report.status,'ATOMIC_COST_SCOPE_PARTIAL');
 });

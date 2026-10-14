@@ -5,10 +5,13 @@ import {SPL_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from './v2-mint-research.mjs';
 import {ATA_PROGRAM,summarizeAtaAccountState} from './v2-ata-rent-research.mjs';
 import {auditAtaPayerResearch} from './v2-ata-payer-research.mjs';
 import {deriveToken2022AtaSizeFromMintBytes} from './v2-token2022-rent.mjs';
-export const ATOMIC_COST_VERSION='ATOMIC_COST_RESEARCH_V1';
+export const ATOMIC_COST_VERSION='ATOMIC_COST_RESEARCH_V2';
 const money=x=>Number.isSafeInteger(x)&&x>=0&&x<=1000000000000;
+const httpStatus=x=>Number.isSafeInteger(x)&&x>=100&&x<=599?x:null;
 const tokenProgram=x=>[SPL_TOKEN_PROGRAM,TOKEN_2022_PROGRAM].includes(x);
 const publicKey=x=>typeof x==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x);
+const emptySystemAccount=a=>a?.owner==='11111111111111111111111111111111'&&
+ a.executable===false&&a.lamports===0&&Array.isArray(a.data)&&a.data[1]==='base64'&&a.data[0]==='';
 const bytesOf=account=>{
  if(account?.executable!==false||!Array.isArray(account.data)||account.data[1]!=='base64'||
     typeof account.data[0]!=='string'||account.data[0].length>13500)return null;
@@ -18,7 +21,8 @@ const u16=(b,i)=>b[i]+256*b[i+1];
 const u64=(b,i)=>new DataView(b.buffer,b.byteOffset,b.byteLength).getBigUint64(i,true);
 export function inspectAtomicCostMint(account,{epoch=null}={}){
  const unknown={status:'COST_MINT_UNVERIFIED',verified:false,ata_size_bytes:null,
-  transfer_fee_status:'UNKNOWN',transfer_fee_verified:false,active_transfer_fee:null};
+  transfer_fee_status:'UNKNOWN',transfer_fee_verified:false,active_transfer_fee:null,
+  ata_size_status:'MINT_LAYOUT_UNVERIFIED'};
  const b=bytesOf(account);
  if(!tokenProgram(account?.owner)||!b||b.length<82||b.length>10000||b[45]!==1||b[44]>18||
     ![0,1].includes(new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(0,true))||
@@ -26,6 +30,7 @@ export function inspectAtomicCostMint(account,{epoch=null}={}){
  if(account.owner===SPL_TOKEN_PROGRAM)return b.length!==82?unknown:{...unknown,
   status:'LEGACY_MINT_COST_CONFIG_VERIFIED',verified:true,token_program:'SPL_TOKEN',
   ata_size_bytes:165,transfer_fee_status:'NO_TOKEN2022_TRANSFER_FEE_CONFIG',transfer_fee_verified:true,
+  ata_size_status:'LEGACY_165_BYTES_VERIFIED',
   extension_count:0,additional_extension_restrictions_unassessed:0};
  const extensions=new Map();
  if(b.length!==82){
@@ -41,6 +46,7 @@ export function inspectAtomicCostMint(account,{epoch=null}={}){
  const sized=deriveToken2022AtaSizeFromMintBytes(b),fee=extensions.get(1);
  const result={...unknown,status:'TOKEN2022_MINT_COST_CONFIG_INSPECTED',verified:true,
   token_program:'TOKEN_2022',ata_size_bytes:sized.verified?sized.account_size_bytes:null,
+  ata_size_status:sized.status,
   extension_count:extensions.size,
   // Hooks/confidential/nontransferable and unknown features are NOT made safe
   // by absence of TransferFeeConfig. This is a narrow fee-config assessment.
@@ -60,11 +66,13 @@ export function inspectAtomicCostMint(account,{epoch=null}={}){
   transfer_fee_verified:true,active_transfer_fee:{observed_epoch:epoch,
    activation_epoch:String(active.epoch),basis_points:active.bps,maximum_fee_raw:String(active.cap)}};
 }
-export function planAtomicCosts({owner,instructions,builds,deriveAta}={}){
+export function planAtomicCosts({owner,instructions,builds,deriveAta,researchOwnerIsVerifiedSigner=false}={}){
  const plan={verified:false,owner,destinations:[],events:[],mints:[],top_level_ata_calls:0,
-  unresolved_calls:0,duplicate_idempotent_calls:0,route_mint_coverage_complete:true};
+  unresolved_calls:0,unresolved_reason_counts:{},duplicate_idempotent_calls:0,route_mint_coverage_complete:true};
  if(!validMint(owner)||!Array.isArray(instructions)||instructions.length>64||
-    !Array.isArray(builds)||builds.length!==2||typeof deriveAta!=='function')return plan;
+    !Array.isArray(builds)||![1,2].includes(builds.length)||typeof deriveAta!=='function')return plan;
+ const unresolved=reason=>{plan.unresolved_calls++;
+  plan.unresolved_reason_counts[reason]=(plan.unresolved_reason_counts[reason]??0)+1;};
  const mints=new Set(),destinations=new Map();
  for(const b of builds){
   for(const mint of [b?.inputMint,b?.outputMint])if(publicKey(mint))mints.add(mint);
@@ -80,16 +88,18 @@ export function planAtomicCosts({owner,instructions,builds,deriveAta}={}){
    if(!(d instanceof Uint8Array)||!(d.length===0||d.length===1&&[0,1].includes(d[0]))||
       !Array.isArray(a)||a.length<6||!a.slice(0,6).every(x=>publicKey(x?.pubkey))||
       !tokenProgram(a[5].pubkey)||a[4].pubkey!=='11111111111111111111111111111111'){
-    plan.unresolved_calls++;continue;
+    unresolved('ATA_INSTRUCTION_LAYOUT_UNVERIFIED');continue;
    }
    const [payer,address,holder,mint]=a.slice(0,4).map(x=>x.pubkey),program=a[5].pubkey;
-   try{if(deriveAta(holder,program,mint)!==address){plan.unresolved_calls++;continue;}}
-   catch{plan.unresolved_calls++;continue;}
+   try{if(deriveAta(holder,program,mint)!==address){unresolved('ATA_PDA_MISMATCH');continue;}}
+   catch{unresolved('ATA_PDA_UNVERIFIED');continue;}
    const record={address,holder,mint,tokenProgram:program,
-    payerRole:payer===owner&&a[0].isSigner===true?'RESEARCH_TAKER':'OTHER_ACCOUNT_UNVERIFIED'};
+    // Signer privileges belong to the compiled message. An instruction may
+    // omit isSigner for the payer, while the message header still requires it.
+    payerRole:payer===owner&&researchOwnerIsVerifiedSigner===true?'RESEARCH_TAKER':'OTHER_ACCOUNT_UNVERIFIED'};
    const prior=destinations.get(address);
    if(prior&&(prior.mint!==mint||prior.holder!==holder||prior.tokenProgram!==program||
-      prior.payerRole!==record.payerRole)){plan.unresolved_calls++;continue;}
+      prior.payerRole!==record.payerRole)){unresolved('ATA_REPEATED_IDENTITY_CONFLICT');continue;}
    if(prior&&d[0]===1)plan.duplicate_idempotent_calls++;
    destinations.set(address,record);mints.add(mint);
    plan.events.push({kind:'CREATE',address,idempotent:d[0]===1});
@@ -163,19 +173,39 @@ export async function researchAtomicCosts({plan,rpc,simulationRpc,simulationSlot
   r.result.context.slot>=simulationSlot&&r.result.context.slot-simulationSlot<=20&&
   Array.isArray(r.result.value)&&r.result.value.length===count?r.result.value:null;
  const accountRows=destinations.length?snapshot(accountRpc,destinations.length):[];
- const accounts=accountRows?.map((a,i)=>a===null?null:tokenAccountVerified(a,destinations[i],keyBytes)?a:undefined)??null;
+ const accounts=accountRows?.map((a,i)=>a===null||emptySystemAccount(a)?null:
+  tokenAccountVerified(a,destinations[i],keyBytes)?a:undefined)??null;
  const mintRows=snapshot(mintRpc,plan.mints.length);
  report.simulation_slot=simulationSlot;
  report.account_snapshot_slot=destinations.length&&Number.isSafeInteger(accountRpc?.result?.context?.slot)?accountRpc.result.context.slot:null;
  report.mint_snapshot_slot=Number.isSafeInteger(mintRpc?.result?.context?.slot)?mintRpc.result.context.slot:null;
+ report.diagnostics={ata_calls:plan.top_level_ata_calls,unique_atas:destinations.length,
+  unresolved_calls:plan.unresolved_calls,unresolved_reason_counts:plan.unresolved_reason_counts,
+  ata_rpc_status:destinations.length===0?'NO_ATAS_REQUIRED':accountRows?'SNAPSHOT_VERIFIED':
+   accountRpc?.error?'RPC_ERROR':'SNAPSHOT_UNAVAILABLE_OR_INCOMPARABLE',
+  ata_rpc_error_code:Number.isSafeInteger(accountRpc?.error?.code)?accountRpc.error.code:null,
+  ata_rpc_http_status:httpStatus(accountRpc?.error?.http_status),
+  invalid_prestate_accounts:accounts?.filter(x=>x===undefined).length??null,
+  unverified_payer_accounts:destinations.filter(d=>d.payerRole!=='RESEARCH_TAKER').length,
+  mint_rpc_status:mintRows?'SNAPSHOT_VERIFIED':mintRpc?.error?'RPC_ERROR':'SNAPSHOT_UNAVAILABLE_OR_INCOMPARABLE',
+  mint_rpc_error_code:Number.isSafeInteger(mintRpc?.error?.code)?mintRpc.error.code:null,
+  mint_rpc_http_status:httpStatus(mintRpc?.error?.http_status)};
  const e=epochRpc?.error?null:epochRpc?.result;
  const epoch=Number.isSafeInteger(e?.epoch)&&e.epoch>=0&&Number.isSafeInteger(e.absoluteSlot)&&
   e.absoluteSlot>=simulationSlot&&e.absoluteSlot-simulationSlot<=20?e.epoch:null;
+ report.diagnostics.epoch_rpc_status=epoch!==null?'SNAPSHOT_VERIFIED':epochRpc?.error?
+  'RPC_ERROR':'SNAPSHOT_UNAVAILABLE_OR_INCOMPARABLE';
  const mintEvidence=plan.mints.map((_,i)=>inspectAtomicCostMint(mintRows?.[i],{epoch}));
  const sizes=[...new Set(mintEvidence.map(x=>x.ata_size_bytes).filter(x=>Number.isInteger(x)&&x>=165&&x<=2000))].slice(0,8);
  const rentResults=await Promise.all(sizes.map(size=>rpc('getMinimumBalanceForRentExemption',[size,{commitment:'confirmed'}])));
  const rentBySize=new Map();
  for(let i=0;i<sizes.length;i++)if(!rentResults[i]?.error&&money(rentResults[i]?.result))rentBySize.set(sizes[i],rentResults[i].result);
+ report.diagnostics.mint_sizes=mintEvidence.map((m,index)=>({index,
+  status:m.ata_size_status,size_bytes:m.ata_size_bytes}));
+ report.diagnostics.rent_sizes_requested=sizes;
+ report.diagnostics.rent_sizes_verified=[...rentBySize.keys()];
+ report.diagnostics.rent_rpc_error_codes=rentResults.map(x=>Number.isSafeInteger(x?.error?.code)?x.error.code:null);
+ report.diagnostics.rent_rpc_http_statuses=rentResults.map(x=>httpStatus(x?.error?.http_status));
  const rentByDestination=destinations.map(d=>{
   const m=mintEvidence[plan.mints.indexOf(d.mint)];
   const expected=d.tokenProgram===SPL_TOKEN_PROGRAM?'SPL_TOKEN':'TOKEN_2022';
@@ -195,7 +225,7 @@ export async function researchAtomicCosts({plan,rpc,simulationRpc,simulationSlot
   simulationRpc.result.value.accounts:null;
  if(Array.isArray(post)&&post.length===destinations.length){
   let present=0,absent=0,invalid=0;
-  for(let i=0;i<post.length;i++)if(post[i]===null)absent++;
+  for(let i=0;i<post.length;i++)if(post[i]===null||emptySystemAccount(post[i]))absent++;
   else if(tokenAccountVerified(post[i],destinations[i],keyBytes))present++;else invalid++;
   report.post_simulation={status:invalid?'SIMULATION_ACCOUNTS_PARTIAL':'SIMULATION_ACCOUNTS_OBSERVED',
    present_token_accounts:present,closed_or_absent_accounts:absent,unverified_accounts:invalid,

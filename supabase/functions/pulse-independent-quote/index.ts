@@ -462,6 +462,11 @@ Deno.serve(async(req:Request)=>{
    route_mints_inspected:result.cost_audit?.transfer_fees?.route_mints??null,
    route_mint_fees_verified:result.cost_audit?.transfer_fees?.fee_configs_verified??null,
    simulation_accounts_status:result.cost_audit?.post_simulation?.status??null,
+   cost_diagnostics:result.cost_audit?.diagnostics??null,
+   isolated_sell_status:result.isolated_sell?.status??null,
+   isolated_sell_fee_lamports:result.isolated_sell?.rpc_fee_lamports??null,
+   isolated_sell_simulation:result.isolated_sell?.simulation??null,
+   isolated_sell_simulation_error:result.isolated_sell?.simulation_error??null,
    fee_lamports:result.rpc_fee_lamports,standalone_sell_verified:false,
    costsComplete:false,signed:false,broadcast:false}));
   return reply({ok:true,...result,research_only:true,source:"OBSERVED_BUY_USER_RLS_ENABLED_REGISTRY",

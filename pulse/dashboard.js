@@ -1436,6 +1436,7 @@ function renderAtomicRoundtrip(){
   "Teste encadeado ainda não consultado. A origem é o BUY selecionado de carteira A/B habilitada; a carteira usada é a de laboratório padrão salva. Sem movimentar saldo.":
   "Aguardando BUY observado de carteira A/B habilitada e carteira de laboratório padrão da sua conta.";return;}
  out.textContent="LABORATÓRIO · COMPRA → VENDA NA MESMA SIMULAÇÃO"+
+  "\nPreço Executável: 4/5 · quinto ponto: custos e condição da venda."+
   "\nResultado: "+String(d.status||"NÃO VERIFICADO")+
   "\nEtapa bloqueada: "+String(d.failed_stage||
    (d.status==="ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR"?"NENHUMA":"NÃO IDENTIFICADA"))+
@@ -1470,6 +1471,20 @@ function renderAtomicRoundtrip(){
    " lamports · rent não devolvido na mensagem: "+String(d.cost_audit.lifecycle.rent_not_returned_to_owner_in_message_lamports):"")+
   "\nTaxas de transferência dos tokens: "+String(d.cost_audit?.transfer_fees?.status||"NÃO VERIFICADAS")+
   "\nContas após a simulação: "+String(d.cost_audit?.post_simulation?.status||"NÃO OBSERVADAS")+
+  (d.cost_audit?.diagnostics?"\nVerificação da reserva: contas="+String(d.cost_audit.diagnostics.ata_rpc_status)+
+   (d.cost_audit.diagnostics.ata_rpc_http_status?" (HTTP "+String(d.cost_audit.diagnostics.ata_rpc_http_status)+")":"")+
+   " · pendências nas instruções="+String(d.cost_audit.diagnostics.unresolved_calls)+
+   " · contas não reconhecidas="+String(d.cost_audit.diagnostics.invalid_prestate_accounts??"NÃO VERIFICADO")+
+   " · pagadores não confirmados="+String(d.cost_audit.diagnostics.unverified_payer_accounts??"NÃO VERIFICADO")+
+   " · leitura dos mints="+String(d.cost_audit.diagnostics.mint_rpc_status||"NÃO VERIFICADA")+
+   " · tamanhos de rent confirmados="+String(d.cost_audit.diagnostics.rent_sizes_verified?.join(", ")||"NENHUM"):"")+
+  "\nVenda isolada Metis: "+String(d.isolated_sell?.status||"NÃO AVALIADA")+
+  " · taxa da mensagem isolada: "+String(d.isolated_sell?.rpc_fee_lamports??"NÃO MEDIDA")+" lamports (estimada, não paga)"+
+  (d.isolated_sell?"\nCondição da venda isolada: "+String(d.isolated_sell.inventory_condition||"NÃO VERIFICADA")+
+   " · simulação: "+String(d.isolated_sell.simulation||"NÃO REALIZADA")+
+   " · escopo: Metis /build; custos de /order continuam separados":"")+
+  (d.isolated_sell?.inventory_condition==="BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY"?
+   "\nVenda isolada bloqueada: o token dessa rota não está na carteira no saldo inicial consultado.":"")+
   "\nCustos integrais: ainda não comprovados; criações internas de contas, débitos de transferências e venda separada mantêm limites próprios."+
   "\nEsse teste usa Metis /build. Não comprova uma venda separada por /order, saldo de tokens persistido, fill ou lucro."+
   "\nPonto 5/5 permanece aberto · SHADOW ONLY.";

@@ -24,7 +24,7 @@ function build(inputMint,outputMint,amount){
   blockhashWithMetadata:{blockhash:Array(32).fill(7),lastValidBlockHeight:1000}};
 }
 function environment(options={}){
- const calls=[],messages=[];
+ const calls=[],messages=[],isolatedMessages=[];
  const fetcher=async(url,opts)=>{
   if(opts.method==='GET'){
    const u=new URL(url);calls.push({method:'build',url:u});
@@ -40,6 +40,8 @@ function environment(options={}){
    return {ok:true,json:async()=>b};
   }
   const b=JSON.parse(opts.body);calls.push(b);
+  if(options.costHttp&&['getMultipleAccounts','getEpochInfo','getMinimumBalanceForRentExemption'].includes(b.method))
+   return new Response('{}',{status:options.costHttp});
   let result;
   const costResult=options.costRpc?.(b);
   if(costResult!==undefined)result=costResult;
@@ -50,14 +52,20 @@ function environment(options={}){
    const tx=sdk.VersionedTransaction.deserialize(Buffer.from(b.params[0],'base64'));
    assert.equal(tx.signatures.every(s=>s.every(n=>n===0)),true);assert.equal(tx.message.header.numRequiredSignatures,1);
    const swaps=tx.message.compiledInstructions.filter(ix=>tx.message.staticAccountKeys[ix.programIdIndex]?.toBase58()===JUPITER_SWAP_PROGRAM);
-   assert.equal(swaps.length,2);messages.push(tx);
-   result=options.simulation??wrap({err:null,unitsConsumed:200000});
-  }else if(b.method==='getFeeForMessage')result=options.fee??wrap(5480);
+   assert.ok([1,2].includes(swaps.length));
+   if(swaps.length===1){
+    isolatedMessages.push(tx);result=options.isolatedSimulation??wrap({err:{InstructionError:[2,{Custom:1}]},unitsConsumed:10000});
+   }else{messages.push(tx);result=options.simulation??wrap({err:null,unitsConsumed:200000});}
+  }else if(b.method==='getFeeForMessage'){
+   const message=sdk.VersionedMessage.deserialize(Buffer.from(b.params[0],'base64'));
+   const swaps=message.compiledInstructions.filter(ix=>message.staticAccountKeys[ix.programIdIndex]?.toBase58()===JUPITER_SWAP_PROGRAM);
+   result=swaps.length===1?(options.isolatedFee??options.fee??wrap(5480)):(options.fee??wrap(5480));
+  }
   else if(b.method==='getMultipleAccounts')result=options.lookups??{error:{code:-1}};
   else throw Error('Forbidden RPC method '+b.method);
   return {ok:true,json:async()=>result};
  };
- return {fetcher,calls,messages};
+ return {fetcher,calls,messages,isolatedMessages};
 }
 const run=async(options={},extra={})=>{
  const env=environment(options);
@@ -80,6 +88,86 @@ test('real pinned SDK composes two unsigned swaps and re-simulates with measured
  assert.equal(report.cost_ledger.ata_rent,'CONDITIONAL_TOP_LEVEL_ATA_RESERVES_ESTIMATED_NOT_PAID');
  for(const secret of [owner,mint,other,'fixture-key'])assert.equal(JSON.stringify(report).includes(secret),false);
 });
+test('isolated SELL estimates its own one-swap message fee without borrowing the atomic fee or inventory',async()=>{
+ const {report,calls,isolatedMessages}=await run({fee:wrap(5960),isolatedFee:wrap(5480),editBuild:b=>{
+  if(b.inputMint===WSOL){
+   const price=sdk.ComputeBudgetProgram.setComputeUnitPrice({microLamports:4000});
+   b.computeBudgetInstructions[0].data=Buffer.from(price.data).toString('base64');
+  }
+ }});
+ const sell=report.isolated_sell;
+ assert.equal(report.rpc_fee_lamports,'5960');assert.equal(sell.rpc_fee_lamports,'5480');
+ assert.equal(sell.status,'ISOLATED_SELL_FEE_ESTIMATED_EXECUTION_BLOCKED');
+ assert.equal(sell.inventory_condition,'BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY');
+ assert.equal(sell.scope,'SINGLE_METIS_BUILD_SELL_MESSAGE_NOT_ORDER');
+ assert.equal(sell.amount_basis,'MINIMUM_BUY_OUTPUT_FROM_ATOMIC_QUOTE_NOT_ONCHAIN_HOLDINGS');
+ assert.equal(sell.fee_breakdown.fee_reconciled,true);
+ assert.equal(sell.fee_breakdown.calculated_priority_lamports,'480');
+ assert.equal(sell.fee_breakdown.used_compute_units,null);
+ assert.equal(sell.message_meta.swaps,1);assert.equal(isolatedMessages.length,1);
+ assert.equal(sell.message_meta.compute_unit_limit,report.message_meta.compute_unit_limit);
+ assert.equal(sell.compute_budget_basis,'ATOMIC_MEASURED_LIMIT_WITH_SELL_BUILD_UNIT_PRICE');
+ assert.equal(isolatedMessages[0].message.staticAccountKeys[0].toBase58(),owner);
+ assert.equal(calls.filter(x=>x.method==='build').length,2);
+ assert.ok(report.cost_ledger.standalone_sell_fee.includes('NOT_ORDER_OR_COMPLETE_SELL_COST'));
+ for(const call of calls.filter(x=>x.method==='simulateTransaction')){
+  assert.equal(call.params.length,2);
+  assert.ok(Object.keys(call.params[1]).every(x=>['encoding','commitment','sigVerify',
+   'replaceRecentBlockhash','innerInstructions','accounts'].includes(x)));
+  assert.equal(call.params[1].sigVerify,false);
+  if(call.params[1].accounts)assert.deepEqual(Object.keys(call.params[1].accounts).sort(),['addresses','encoding']);
+ }
+ assert.equal(calls.some(x=>/send|submit|execute/i.test(x.method)),false);
+ for(const flag of ['standalone_sell_verified','order_meta_aggregator_costs_verified',
+  'approvedForTrading','costsComplete','fillVerified','signed','broadcast'])assert.equal(sell[flag],false);
+});
+test('an unexpected isolated simulation success never turns a proven zero snapshot into owned tokens',async()=>{
+ const {report}=await run({isolatedSimulation:wrap({err:null,unitsConsumed:100000})});
+ assert.equal(report.isolated_sell.status,'ISOLATED_SELL_INVENTORY_SNAPSHOTS_REQUIRE_REVIEW');
+ assert.equal(report.isolated_sell.inventory_condition,'BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY');
+ assert.equal(report.isolated_sell.standalone_sell_verified,false);
+ assert.equal(report.isolated_sell.approvedForTrading,false);
+ assert.equal(report.token_inventory_persisted,false);assert.equal(report.gate_5_of_5,'OPEN');
+});
+test('isolated SELL compiler and RPC failures preserve the proven atomic message',async()=>{
+ const compiler=createAtomicCompiler(sdk);
+ compiler.isolatedSell=async()=>{throw atomicCompileError('ATOMIC_MESSAGE_SIZE_LIMIT',{transaction_bytes:1400});};
+ const failed=await run({}, {compile:compiler});
+ assert.equal(failed.report.isolated_sell.status,'ATOMIC_MESSAGE_SIZE_LIMIT');
+ assert.equal(failed.isolatedMessages.length,0);
+ for(const options of [{isolatedFee:{error:{code:429,message:owner}}},
+  {isolatedFee:wrap(6000)},{isolatedFee:{result:{context:{slot:150},value:5480}}}]){
+  const {report}=await run(options);
+  assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+  assert.equal(report.rpc_fee_lamports,'5480');
+  assert.equal(report.isolated_sell.status,'ISOLATED_SELL_FEE_UNVERIFIED_EXECUTION_BLOCKED');
+  assert.equal(report.cost_ledger.standalone_sell_fee,'NOT_MEASURED');
+  assert.equal(report.costsComplete,false);assert.equal(JSON.stringify(report).includes(owner),false);
+ }
+ assert.equal(failed.report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+});
+test('isolated SELL error details remain sanitized and unavailable simulation is not a successful SELL',async()=>{
+ for(const err of [{InstructionError:[2,{Custom:1}]},owner]){
+  const {report}=await run({isolatedSimulation:wrap({err,unitsConsumed:10000})});
+  const sell=report.isolated_sell;
+  assert.equal(sell.simulated_compute_scope,'FAILED_OR_UNAVAILABLE_SIMULATION_NOT_SUCCESSFUL_SELL_CU');
+  assert.equal(sell.fee_breakdown.used_compute_units,null);
+  assert.equal(JSON.stringify(sell).includes(owner),false);
+  assert.equal(sell.standalone_sell_verified,false);
+ }
+ const unavailable=await run({isolatedSimulation:{error:{code:429,message:owner}}});
+ assert.equal(unavailable.report.isolated_sell.simulation,'ATOMIC_SIMULATION_UNAVAILABLE');
+ assert.equal(unavailable.report.isolated_sell.fee_breakdown.used_compute_units,null);
+});
+test('default compiler cannot be switched to single SELL through a caller option',async()=>{
+ const compile=createAtomicCompiler(sdk),buy=build(WSOL,mint,'10000000'),sell=build(mint,WSOL,'19800000');
+ const params={owner,buy,sell,computeUnitLimit:240000,computeUnitPrice:'2000',rpc:async()=>null};
+ const atomic=await compile({...params,singleSell:true});
+ const isolated=await compile.isolatedSell({...params,singleSell:false});
+ assert.equal(atomic.swapCount,2);assert.equal(isolated.swapCount,1);
+ assert.equal(atomic.allSignaturesZero,true);assert.equal(isolated.allSignaturesZero,true);
+ assert.equal(atomic.requiredSignatures,1);assert.equal(isolated.requiredSignatures,1);
+});
 test('selected SDK message drives unique ATA reserve reads and final simulated account requests',async()=>{
  const legacy='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
   token2022='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
@@ -91,7 +179,7 @@ test('selected SDK message drives unique ATA reserve reads and final simulated a
   b.routePlan[0].swapInfo={ammKey:other,inputMint:b.inputMint,outputMint:b.outputMint};
   b.setupInstructions=[[WSOL,legacy],[mint,token2022]].map(([m,p])=>({programId:ataProgram,data:'AQ==',
    accounts:[owner,derive(m,p),owner,m,'11111111111111111111111111111111',p]
-    .map((pubkey,i)=>({pubkey,isSigner:i===0,isWritable:i<2}))}));
+    .map((pubkey,i)=>({pubkey,isSigner:false,isWritable:i<2}))}));
  },costRpc:b=>{
   if(b.method==='getEpochInfo')return {result:{epoch:100,absoluteSlot:123}};
   if(b.method==='getMinimumBalanceForRentExemption')return {result:b.params[0]===165?111111:222222};
@@ -123,7 +211,24 @@ test('cost RPC unavailability preserves the already verified simulation and mess
  assert.equal(report.rpc_fee_lamports,'5480');assert.equal(report.simulation,'SIMULATED_WITHOUT_RPC_ERROR');
  assert.equal(report.cost_audit.status,'ATOMIC_COST_SCOPE_PARTIAL');
  assert.equal(report.cost_audit.transfer_fees.status,'ROUTE_MINT_FEE_COVERAGE_INCOMPLETE');
- assert.equal(report.costsComplete,false);assert.equal(calls.filter(x=>x.method==='simulateTransaction').length,2);
+ assert.equal(report.costsComplete,false);assert.equal(calls.filter(x=>x.method==='simulateTransaction').length,3);
+});
+test('RPC HTTP rejection survives sanitization as a cost diagnostic without discarding atomic proof',async()=>{
+ const ataProgram='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
+  legacy='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+ const address=sdk.PublicKey.findProgramAddressSync([new sdk.PublicKey(owner).toBytes(),
+  new sdk.PublicKey(legacy).toBytes(),new sdk.PublicKey(WSOL).toBytes()],new sdk.PublicKey(ataProgram))[0].toBase58();
+ const {report}=await run({costHttp:429,editBuild:b=>{
+  b.setupInstructions=[{programId:ataProgram,data:'AQ==',accounts:[owner,address,owner,WSOL,
+   '11111111111111111111111111111111',legacy].map((pubkey,i)=>({pubkey,isSigner:false,isWritable:i<2}))}];
+ }});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.cost_audit.diagnostics.ata_rpc_status,'RPC_ERROR');
+ assert.equal(report.cost_audit.diagnostics.ata_rpc_http_status,429);
+ assert.equal(report.cost_audit.diagnostics.mint_rpc_http_status,429);
+ assert.equal(report.cost_audit.diagnostics.ata_rpc_error_code,null);
+ assert.equal(report.cost_audit.lifecycle,null);assert.equal(report.rpc_fee_lamports,'5480');
+ for(const key of [owner,mint,address])assert.equal(JSON.stringify(report).includes(key),false);
 });
 test('invalid inputs and low or unknown SOL stop before asking Jupiter for a build',async()=>{
  for(const extra of [{owner:WSOL},{mint:WSOL},{stakeSol:0.05},{owner:mint}]){
@@ -488,6 +593,24 @@ test('UI shows local compile failure and limits without misreporting successful 
  assert.ok(shown.includes('1432 / 1232 bytes'));
  assert.equal(shown.includes('NENHUMA OU NÃO VERIFICADA'),false);
  assert.equal(shown.includes('HTTP do provider: NÃO REGISTRADO'),false);
+});
+test('UI distinguishes atomic fee, isolated fee and its explicit token-inventory block',()=>{
+ const context=uiContext(async()=>({data:{ok:true}}));
+ context.state.atomicRoundtrip={status:'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR',
+  rpc_fee_lamports:'5960',isolated_sell:{status:'ISOLATED_SELL_FEE_ESTIMATED_EXECUTION_BLOCKED',
+   inventory_condition:'BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY',rpc_fee_lamports:'5480',
+   simulation:'ATOMIC_SIMULATION_RPC_ERROR'},cost_audit:{diagnostics:{
+    ata_rpc_status:'SNAPSHOT_VERIFIED',unresolved_calls:0,invalid_prestate_accounts:0,
+    unverified_payer_accounts:0,mint_rpc_status:'SNAPSHOT_VERIFIED',rent_sizes_verified:[165,170]}}};
+ context.renderAtomicRoundtrip();
+ const shown=context.elements.atomicRoundtripResult.textContent;
+ assert.ok(shown.includes('Preço Executável: 4/5'));
+ assert.ok(shown.includes('CONJUNTA: 5960 lamports'));
+ assert.ok(shown.includes('isolada: 5480 lamports'));
+ assert.ok(shown.includes('Venda isolada bloqueada: o token dessa rota não está na carteira'));
+ assert.ok(shown.includes('pagadores não confirmados=0'));
+ assert.ok(shown.includes('tamanhos de rent confirmados=165, 170'));
+ assert.ok(shown.includes('Ponto 5/5 permanece aberto'));
 });
 test('UI waits for matching user sources and never auto-runs outside Results or with category C',async()=>{
  const calls=[],c=uiContext(async()=>{calls.push(1);return {data:{ok:true}};});

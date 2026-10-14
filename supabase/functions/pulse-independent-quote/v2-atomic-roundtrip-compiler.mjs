@@ -16,13 +16,14 @@ export function createAtomicCompiler(sdk){
  const {PublicKey,TransactionInstruction,TransactionMessage,VersionedTransaction,
   ComputeBudgetProgram,AddressLookupTableAccount}=sdk;
  const cache=new Map();
- return async function compile({owner,buy,sell,computeUnitLimit,computeUnitPrice,rpc}){
+ async function compileMessage({owner,buy,sell,computeUnitLimit,computeUnitPrice,rpc,singleSell=false}){
+  const legs=singleSell?[sell]:[buy,sell],expectedSwaps=singleSell?1:2;
   const composition={transaction_byte_limit:1232,account_limit:64,lookup_tables_verified:0};
   const fail=code=>{throw atomicCompileError(code,composition);};
   let key;
   try{key=new PublicKey(owner);}catch{fail('ATOMIC_INSTRUCTION_DECODE_UNVERIFIED');}
   const mapping=new Map();
-  for(const b of [buy,sell])for(const [address,list] of Object.entries(b.addressesByLookupTableAddress??{})){
+  for(const b of legs)for(const [address,list] of Object.entries(b.addressesByLookupTableAddress??{})){
    const previous=mapping.get(address);
    // Preserve index order if a table grew between builds. Never union address sets.
    if(previous&&previous.slice(0,Math.min(previous.length,list.length)).some((x,j)=>x!==list[j]))
@@ -69,12 +70,12 @@ export function createAtomicCompiler(sdk){
   try{
    instructions=[ComputeBudgetProgram.setComputeUnitLimit({units:computeUnitLimit}),
     ComputeBudgetProgram.setComputeUnitPrice({microLamports:BigInt(computeUnitPrice)})];
-   for(const b of [buy,sell])instructions.push(...b.setupInstructions.map(toIx),toIx(b.swapInstruction),
+   for(const b of legs)instructions.push(...b.setupInstructions.map(toIx),toIx(b.swapInstruction),
     ...b.otherInstructions.map(toIx),...(b.cleanupInstruction?[toIx(b.cleanupInstruction)]:[]));
   }catch{fail('ATOMIC_INSTRUCTION_DECODE_UNVERIFIED');}
   composition.instruction_count=instructions.length;
   if(instructions.length>64)fail('ATOMIC_INSTRUCTION_LIMIT');
-  if(instructions.filter(ix=>ix.programId.toBase58()===JUPITER_SWAP_PROGRAM).length!==2)
+  if(instructions.filter(ix=>ix.programId.toBase58()===JUPITER_SWAP_PROGRAM).length!==expectedSwaps)
    fail('ATOMIC_SWAP_COUNT_UNVERIFIED');
   // Only idempotent ATA setup can safely appear again when both provider builds
   // observed the initial chain state. A plain Create duplicated across legs is blocked.
@@ -129,7 +130,9 @@ export function createAtomicCompiler(sdk){
   catch{fail('ATOMIC_MESSAGE_SERIALIZATION_UNVERIFIED');}
   if(wire.length!==wireBytes||msg.length!==messageBytes)fail('ATOMIC_MESSAGE_SERIALIZATION_UNVERIFIED');
   const keyBytes=address=>new PublicKey(address).toBytes();
-  const costPlan=planAtomicCosts({owner,builds:[buy,sell],instructions:instructions.map(ix=>({
+  const costPlan=planAtomicCosts({owner,builds:legs,
+   researchOwnerIsVerifiedSigner:message.staticAccountKeys.slice(0,message.header.numRequiredSignatures)
+    .some(x=>x.toBase58()===owner),instructions:instructions.map(ix=>({
    programId:ix.programId.toBase58(),data:new Uint8Array(ix.data),
    accounts:ix.keys.map(a=>({pubkey:a.pubkey.toBase58(),isSigner:a.isSigner,isWritable:a.isWritable}))})),
    deriveAta:(holder,program,mint)=>PublicKey.findProgramAddressSync(
@@ -137,8 +140,12 @@ export function createAtomicCompiler(sdk){
     new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'))[0].toBase58()});
   return {version:tx.version,allSignaturesZero:tx.signatures.every(s=>s.every(n=>n===0)),
    feePayer:message.staticAccountKeys[0].toBase58(),requiredSignatures:message.header.numRequiredSignatures,
-   swapCount:2,transactionBytes:wire.length,messageBytes:msg.length,composition,costPlan,keyBytes,
+   swapCount:expectedSwaps,transactionBytes:wire.length,messageBytes:msg.length,composition,costPlan,keyBytes,
    transactionBase64:btoa(String.fromCharCode(...wire)),messageBase64:btoa(String.fromCharCode(...msg)),
    instructions:instructions.map(ix=>({programId:ix.programId.toBase58(),data:new Uint8Array(ix.data)}))};
- };
+ }
+ const compile=args=>compileMessage({...args,singleSell:false});
+ // Private SDK adapter: never selectable through an incoming action/body.
+ compile.isolatedSell=args=>compileMessage({...args,buy:undefined,singleSell:true});
+ return compile;
 }
