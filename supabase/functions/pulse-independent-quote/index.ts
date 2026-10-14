@@ -4,6 +4,7 @@ import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readine
 import {PublicKey,VersionedTransaction} from "npm:@solana/web3.js@1.98.4";
 import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch}
  from "./v2-tx-preview.mjs";
+import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
 import {buildV2TxRoundtripAudit,validateProspectiveMinimumBuyOutput}
  from "./v2-tx-roundtrip-audit.mjs";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
@@ -469,6 +470,16 @@ Deno.serve(async(req:Request)=>{
   ]);
   const preview=evaluateV2TransactionResearch({
    orderStatus:classified,txInfo,feeRpc,simulationRpc});
+  const feeBreakdown=auditUnsignedV0Message({
+   instructions:message.compiledInstructions.map((ix:any)=>({
+    programId:ix.programIdIndex<message.staticAccountKeys.length?
+     message.staticAccountKeys[ix.programIdIndex].toBase58():null,
+    data:ix.data
+   })),
+   requiredSignatures:txInfo.requiredSignatures,
+   feeLamports:feeRpc?.result?.value??null,
+   usedCu:simulationRpc?.result?.value?.unitsConsumed??null
+  });
   // A taker-specific BUY simulation is complemented with independent,
   // taker-free SELL quotes for hypothetical output tokens. Do not assemble
   // a SELL for an unfunded wallet; it would not prove future executability.
@@ -499,7 +510,8 @@ Deno.serve(async(req:Request)=>{
    simulated:preview.rpc_simulation?.status==="SIMULATED_WITHOUT_RPC_ERROR",
    exit_audit_status:roundtripCostAudit.status,
    broadcast:false}));
-  return reply({ok:true,...preview,roundtrip_cost_audit:roundtripCostAudit,
+  return reply({ok:true,...preview,message_fee_breakdown:feeBreakdown,
+   roundtrip_cost_audit:roundtripCostAudit,
    mode:"SHADOW_READ_ONLY",
    research_only:true,source_wallet_is_historical:true,
    actionable_signal:false,approvedForTrading:false});

@@ -1252,6 +1252,22 @@ function renderJupiterV2TxPreview(){
   " · simulação: "+String(sim.status||"NÃO DISPONÍVEL")+
   " · unidades computacionais: "+String(sim.compute_units_consumed??"NÃO VERIFICADAS")+
   ".\nSem assinatura, sem envio, sem saldo/fill comprovado. Isso NÃO fecha 5/5 sozinho.";
+ const detail=r.message_fee_breakdown;
+ if(detail){
+  const fmt=x=>x===null||x===undefined?"NÃO VERIFICADO":String(x);
+  out.textContent+="\n\nDECOMPOSIÇÃO DA TAXA DA COMPRA (MENSAGEM V0)"+
+   "\nEstimativa RPC: "+fmt(detail.rpc_estimated_total_lamports)+
+   " lamports · base teórica de assinaturas: "+
+   fmt(detail.signature_base_hypothesis_lamports)+" lamports."+
+   "\nPrioridade calculada: "+fmt(detail.calculated_priority_lamports)+
+   " lamports · limite de CU solicitado: "+
+   fmt(detail.requested_compute_unit_limit)+
+   " · consumo na simulação: "+fmt(detail.used_compute_units)+" CU."+
+   "\nConferência RPC × orçamento: "+
+   (detail.fee_reconciled===true?"VALORES RECONCILIADOS":"AINDA NÃO RECONCILIADA")+
+   " · chamadas ATA diretas visíveis: "+fmt(detail.ata_program_top_level_calls)+
+   ". Contas, rent, tips, chamadas internas e execução real não comprovados.";
+ }
  const a=r.roundtrip_cost_audit;
  if(a?.status==="PARTIAL_BUY_SIMULATED_SELL_INDICATIVE"){
   out.textContent+="\n\nAUDITORIA COMPRA → VENDA (HIPOTÉTICA)"+
