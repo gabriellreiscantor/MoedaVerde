@@ -4,6 +4,8 @@ import {assessQuoteReadiness,assessResearchQuoteAdmission} from "./quote-readine
 import {PublicKey,VersionedTransaction} from "npm:@solana/web3.js@1.98.4";
 import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch}
  from "./v2-tx-preview.mjs";
+import {buildV2TxRoundtripAudit,validateProspectiveMinimumBuyOutput}
+ from "./v2-tx-roundtrip-audit.mjs";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
 import {makeV2QuoteUrl,validateV2Price,evaluateV2Roundtrip,classifyV2HttpFailure} from "./jupiter-v2-research.mjs";
 import {buildV2CostResearch,auditV2ExecutionReadiness} from "./v2-cost-research.mjs";
@@ -467,13 +469,38 @@ Deno.serve(async(req:Request)=>{
   ]);
   const preview=evaluateV2TransactionResearch({
    orderStatus:classified,txInfo,feeRpc,simulationRpc});
+  // A taker-specific BUY simulation is complemented with independent,
+  // taker-free SELL quotes for hypothetical output tokens. Do not assemble
+  // a SELL for an unfunded wallet; it would not prove future executability.
+  const previewAt=new Date().toISOString();
+  const minBuyRaw=validateProspectiveMinimumBuyOutput(
+   order.otherAmountThreshold,classified.quote_out_raw);
+  const exit=await quoteV2(key,mint,WSOL,classified.quote_out_raw);
+  const exitMin=exit.ok&&minBuyRaw?
+   await quoteV2(key,mint,WSOL,minBuyRaw):null;
+  const roundtripCostAudit=exit.ok?
+   buildV2TxRoundtripAudit({
+    buyPreview:preview,buyOrderAmountRaw:txAmount,
+    buyExpectedTokensRaw:classified.quote_out_raw,
+    buyPreviewAt:previewAt,
+    sellQuote:exit.summary,sellAt:exit.at,
+    buyMinTokensRaw:minBuyRaw,
+    sellMinQuote:exitMin?.ok?exitMin.summary:null,
+    sellMinAt:exitMin?.ok?exitMin.at:null
+   }):{
+    status:"BLOCKED",reason:exit.status,phase:"HYPOTHETICAL_SELL",
+    costsComplete:false,executable:false,fillVerified:false,
+    approvedForTrading:false,trade_executed:false
+   };
   // Do not log or return taker address, assembled transaction, requestId,
   // RPC logs, raw token data, or auth credentials.
   console.info("PULSE_V2_UNSIGNED_TX_PREVIEW",JSON.stringify({
    status:preview.status,fee_checked:preview.rpc_fee_for_message?.status==="RPC_FEE_ESTIMATED_FOR_THIS_MESSAGE",
    simulated:preview.rpc_simulation?.status==="SIMULATED_WITHOUT_RPC_ERROR",
+   exit_audit_status:roundtripCostAudit.status,
    broadcast:false}));
-  return reply({ok:true,...preview,mode:"SHADOW_READ_ONLY",
+  return reply({ok:true,...preview,roundtrip_cost_audit:roundtripCostAudit,
+   mode:"SHADOW_READ_ONLY",
    research_only:true,source_wallet_is_historical:true,
    actionable_signal:false,approvedForTrading:false});
  }

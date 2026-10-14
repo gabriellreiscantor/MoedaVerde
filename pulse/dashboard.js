@@ -1252,6 +1252,31 @@ function renderJupiterV2TxPreview(){
   " · simulação: "+String(sim.status||"NÃO DISPONÍVEL")+
   " · unidades computacionais: "+String(sim.compute_units_consumed??"NÃO VERIFICADAS")+
   ".\nSem assinatura, sem envio, sem saldo/fill comprovado. Isso NÃO fecha 5/5 sozinho.";
+ const a=r.roundtrip_cost_audit;
+ if(a?.status==="PARTIAL_BUY_SIMULATED_SELL_INDICATIVE"){
+  out.textContent+="\n\nAUDITORIA COMPRA → VENDA (HIPOTÉTICA)"+
+   "\nEntrada: "+String(a.buy?.input_sol||"—")+" SOL"+
+   " · taxa da mensagem de compra estimada pelo RPC: "+
+   String(a.buy?.estimated_message_fee_sol||"—")+" SOL."+
+   "\nVenda COTADA (não executada): "+String(a.hypothetical_exit?.expected_sol||"—")+
+   " SOL · limite indicado: "+String(a.hypothetical_exit?.quote_minimum_sol||"—")+
+   " SOL · roteador: "+String(a.hypothetical_exit?.router||"—")+"."+
+   "\nDiferença após taxa estimada da compra: "+
+   String(a.indicative_spread?.after_estimated_buy_message_fee_sol||"—")+" SOL."+
+   "\nCenário ilustrativo com taxa-base de 5.000 lamports na venda: "+
+   String(a.indicative_spread?.after_buy_fee_and_hypothetical_exit_base_sol||"—")+
+   " SOL. Essa taxa de saída NÃO foi medida."+
+   "\nSaída após compra mínima: "+(a.hypothetical_exit?.min_buy_exit_status===
+    "EXPECTED_AND_MINIMUM_BUY_QUOTES"?
+    String(a.hypothetical_exit?.min_buy_exit_expected_sol||"—")+" SOL (cotação indicativa)":
+    "SEM COTAÇÃO COMPROVADA")+
+   ".\nPENDENTE: taxa/simulação de venda real, rent/ATA, prioridade, tips, "+
+   "taxa de transferência aplicável, falhas, MEV e slippage realizado."+
+   "\nCUSTO TOTAL E P/L EXECUTÁVEL: NÃO VALIDADOS.";
+ }else if(a){
+  out.textContent+="\n\nAUDITORIA DE VENDA: BLOQUEADA · "+
+   String(a.reason||"SEM ROTA ATUAL")+"; não atribuímos taxa de saída inventada.";
+ }
 }
 async function loadJupiterV2TxPreview(){
  if(!state.session?.user?.id||state.jupiterV2TxBusy)return;
