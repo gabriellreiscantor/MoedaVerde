@@ -1301,6 +1301,17 @@ function renderJupiterV2TxPreview(){
    "\nTOTAL DE RESERVA CONDICIONAL (não é taxa de swap): "+
    show(ata.total_conditional_ata_reserve_lamports)+
    " lamports · cobertura: "+show(ata.reserve_coverage)+"."+
+   (ata.payer_audit?
+    "\nPAGADOR DAS ATAS (mensagem não assinada): "+
+    show(ata.payer_audit.missing_atas_paid_by_research_taker_in_message)+
+    " conta(s) atribuída(s) à carteira de pesquisa; reserva condicional: "+
+    show(ata.payer_audit.research_taker_reserve_lamports)+" lamports."+
+    "\nOutros pagadores/signatários: "+
+    show(ata.payer_audit.missing_atas_paid_by_other_required_signer)+
+    " · pagador não verificado: "+
+    show(ata.payer_audit.missing_atas_with_unverified_payer)+
+    " · classificação: "+show(ata.payer_audit.status)+
+    ". Não comprova débito, assinatura nem financiamento.":"")+
    "\nEstado da auditoria: "+status+
    ". Sem prova de cobrança, criação efetiva, quem financiaria o rent ou recuperação.";
  }

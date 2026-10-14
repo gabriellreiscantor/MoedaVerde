@@ -7,6 +7,7 @@ import {makeV2TxPreviewUrl,classifyV2PreparedOrder,evaluateV2TransactionResearch
 import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
 import {summarizeAtaAccountState,ATA_PROGRAM,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from "./v2-ata-rent-research.mjs";
 import {deriveToken2022AtaSizeFromMintBytes} from "./v2-token2022-rent.mjs";
+import {auditAtaPayerResearch} from "./v2-ata-payer-research.mjs";
 import {buildV2TxRoundtripAudit,validateProspectiveMinimumBuyOutput}
  from "./v2-tx-roundtrip-audit.mjs";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
@@ -546,7 +547,7 @@ Deno.serve(async(req:Request)=>{
     unresolved++;
     unresolvedReasons[reason]=(unresolvedReasons[reason]||0)+1;
    };
-   const verified:{address:string,tokenProgram:string,mint:string}[]=[];
+   const verified:{address:string,tokenProgram:string,mint:string,payerRole:string}[]=[];
    for(const ix of message.compiledInstructions){
     const program=ix.programIdIndex<message.staticAccountKeys.length?
      message.staticAccountKeys[ix.programIdIndex].toBase58():null;
@@ -586,7 +587,16 @@ Deno.serve(async(req:Request)=>{
     if(verified.some(v=>v.address===dest.toBase58())){
      flagUnresolved("ATA_DUPLICATE_DESTINATION");continue;
     }
-    verified.push({address:dest.toBase58(),tokenProgram,mint:mintKey.toBase58()});
+    // The ATA Create/Idempotent instruction uses account 0 as payer.
+    // Attribute only to the public research taker or to a distinct signer;
+    // a different unsigned account is never assumed to be authorized.
+    const payerIndex=indexes[0],payer=allKeys.get(payerIndex);
+    if(!payer){flagUnresolved("ATA_PAYER_KEY_UNAVAILABLE");continue;}
+    const payerRole=payer.equals(researchPk)?"RESEARCH_TAKER":
+     payerIndex<txInfo.requiredSignatures?"OTHER_REQUIRED_SIGNER":
+     "OTHER_ACCOUNT_UNVERIFIED";
+    verified.push({address:dest.toBase58(),tokenProgram,
+     mint:mintKey.toBase58(),payerRole});
    }
    const accountResult=verified.length?
     await rpcCall("getMultipleAccounts",[
@@ -643,6 +653,13 @@ Deno.serve(async(req:Request)=>{
      }
     }
    }
+   const payerAudit=auditAtaPayerResearch({
+    destinations:verified.map(v=>({tokenProgram:v.tokenProgram,
+     payerRole:v.payerRole})),
+    accounts:Array.isArray(accounts)?accounts:null,
+    legacyRentLamports:rentResponse?.result??null,
+    token2022RentByIndex,unresolvedCalls:unresolved
+   });
    ataAccountAudit={
     ...summarizeAtaAccountState({
      topLevelAtaCalls:totalAtaCalls,unresolvedCalls:unresolved,
@@ -652,7 +669,8 @@ Deno.serve(async(req:Request)=>{
      token2022RentByIndex,token2022SizeByIndex
     }),
     lookup_resolution_status:lookupStatus,
-    unresolved_reason_counts:unresolvedReasons
+    unresolved_reason_counts:unresolvedReasons,
+    payer_audit:payerAudit
    };
   }catch{
    // No RPC / lookup evidence cannot be translated to zero account costs.
