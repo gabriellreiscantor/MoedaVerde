@@ -6,7 +6,7 @@ import * as sdk from '@solana/web3.js';
 import {researchAtomicRoundtrip,inspectAtomicBuild,makeAtomicBuildUrl,classifyAtomicBuildFailure,
  atomicCompileError,classifyAtomicCompileFailure,JUPITER_SWAP_PROGRAM}
  from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-research.mjs';
-import {createAtomicCompiler} from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-compiler.mjs';
+import {createAtomicCompiler,createToken2022SizeProbe} from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-compiler.mjs';
 import {WSOL} from '../supabase/functions/pulse-independent-quote/quote-guard.mjs';
 const owner='6AxW1qxTdgqMuBV9nksLZYbLZZNv4YRogrvZjPPDNt9v';
 const mint='BMHrH25cgc7tcKyHLBBXAyCeLkU66REXwmAKbmjspump';
@@ -167,6 +167,60 @@ test('default compiler cannot be switched to single SELL through a caller option
  assert.equal(atomic.swapCount,2);assert.equal(isolated.swapCount,1);
  assert.equal(atomic.allSignaturesZero,true);assert.equal(isolated.allSignaturesZero,true);
  assert.equal(atomic.requiredSignatures,1);assert.equal(isolated.requiredSignatures,1);
+});
+test('SDK size probe contains exactly one fixed readonly token-program getter and zero signatures',()=>{
+ const probe=createToken2022SizeProbe(sdk,{owner,mint});
+ const tx=sdk.VersionedTransaction.deserialize(Buffer.from(probe.transactionBase64,'base64'));
+ assert.equal(tx.message.compiledInstructions.length,1);
+ assert.equal(tx.message.header.numRequiredSignatures,1);
+ assert.equal(tx.signatures.every(s=>s.every(n=>n===0)),true);
+ const decoded=sdk.TransactionMessage.decompile(tx.message).instructions[0];
+ assert.equal(decoded.programId.toBase58(),'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
+ assert.deepEqual([...decoded.data],[21,7,0]);assert.equal(decoded.keys.length,1);
+ assert.equal(decoded.keys[0].pubkey.toBase58(),mint);
+ assert.equal(decoded.keys[0].isSigner,false);assert.equal(decoded.keys[0].isWritable,false);
+ assert.equal(tx.message.staticAccountKeys[0].toBase58(),owner);
+ assert.throws(()=>createToken2022SizeProbe(sdk,{owner,mint:owner}));
+});
+test('atomic SDK adapter supplies the getter only for unknown Token-2022 ATA sizes',async()=>{
+ const token='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
+  ataProgram='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+ const address=sdk.PublicKey.findProgramAddressSync([new sdk.PublicKey(owner).toBytes(),
+  new sdk.PublicKey(token).toBytes(),new sdk.PublicKey(mint).toBytes()],new sdk.PublicKey(ataProgram))[0].toBase58();
+ let probes=0;
+ const {report,calls}=await run({editBuild:b=>{
+  b.routePlan[0].swapInfo={ammKey:other,inputMint:b.inputMint,outputMint:b.outputMint};
+  b.setupInstructions=[{programId:ataProgram,data:'AQ==',accounts:[owner,address,owner,mint,
+   '11111111111111111111111111111111',token].map((pubkey,i)=>({pubkey,isSigner:false,isWritable:i<2}))}];
+ },costRpc:b=>{
+  if(b.method==='simulateTransaction'){
+   const tx=sdk.VersionedTransaction.deserialize(Buffer.from(b.params[0],'base64'));
+   if(tx.message.compiledInstructions.length!==1)return;
+   const ix=sdk.TransactionMessage.decompile(tx.message).instructions[0];
+   assert.equal(ix.programId.toBase58(),token);assert.deepEqual([...ix.data],[21,7,0]);
+   assert.equal(b.params[1].minContextSlot,123);assert.equal(b.params[1].sigVerify,false);
+   assert.equal(b.params[1].replaceRecentBlockhash,true);assert.equal(b.params[1].accounts,undefined);
+   probes++;const bytes=Buffer.alloc(8);bytes.writeBigUInt64LE(174n);
+   return wrap({err:null,unitsConsumed:1500,returnData:{programId:token,data:[bytes.toString('base64'),'base64']}});
+  }
+  if(b.method==='getEpochInfo')return {result:{epoch:100,absoluteSlot:123}};
+  if(b.method==='getMinimumBalanceForRentExemption')return {result:222222};
+  if(b.method==='getMultipleAccounts'){
+   if(b.params[0][0]===address)return wrap([null]);
+   return wrap(b.params[0].map(m=>{
+    const bytes=Buffer.alloc(m===mint?203:82);bytes[44]=6;bytes[45]=1;
+    if(m===mint){bytes[165]=1;bytes.writeUInt16LE(26,166);bytes.writeUInt16LE(33,168);}
+    return {owner:m===mint?token:'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+     executable:false,lamports:333333,data:[bytes.toString('base64'),'base64']};
+   }));
+  }
+ }});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.cost_audit.status,'ATOMIC_COST_SCOPE_ESTIMATED');assert.equal(probes,1);
+ assert.equal(report.cost_audit.ata_accounts.total_conditional_ata_reserve_lamports,'222222');
+ assert.equal(report.cost_audit.diagnostics.mint_sizes[1].size_bytes,174);
+ assert.equal(calls.filter(x=>x.method==='build').length,2);
+ assert.equal(report.costsComplete,false);assert.equal(report.approvedForTrading,false);
 });
 test('selected SDK message drives unique ATA reserve reads and final simulated account requests',async()=>{
  const legacy='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',

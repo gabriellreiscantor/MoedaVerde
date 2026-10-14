@@ -1477,7 +1477,10 @@ function renderAtomicRoundtrip(){
    " · contas não reconhecidas="+String(d.cost_audit.diagnostics.invalid_prestate_accounts??"NÃO VERIFICADO")+
    " · pagadores não confirmados="+String(d.cost_audit.diagnostics.unverified_payer_accounts??"NÃO VERIFICADO")+
    " · leitura dos mints="+String(d.cost_audit.diagnostics.mint_rpc_status||"NÃO VERIFICADA")+
-   " · tamanhos de rent confirmados="+String(d.cost_audit.diagnostics.rent_sizes_verified?.join(", ")||"NENHUM"):"")+
+   " · tamanhos de rent confirmados="+String(d.cost_audit.diagnostics.rent_sizes_verified?.join(", ")||"NENHUM")+
+   " · ATAs com rent específico="+String(d.cost_audit.diagnostics.ata_sizes_verified??"NÃO VERIFICADO")+
+   " / "+String(d.cost_audit.diagnostics.unique_atas??"NÃO VERIFICADO")+
+   (d.cost_audit.diagnostics.ata_sizes_unverified>0?" · pendência: dimensão ou rent de conta Token-2022 não confirmado":""):"")+
   "\nVenda isolada Metis: "+String(d.isolated_sell?.status||"NÃO AVALIADA")+
   " · taxa da mensagem isolada: "+String(d.isolated_sell?.rpc_fee_lamports??"NÃO MEDIDA")+" lamports (estimada, não paga)"+
   (d.isolated_sell?"\nCondição da venda isolada: "+String(d.isolated_sell.inventory_condition||"NÃO VERIFICADA")+

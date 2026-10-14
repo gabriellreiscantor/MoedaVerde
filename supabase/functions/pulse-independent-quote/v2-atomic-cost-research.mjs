@@ -5,7 +5,7 @@ import {SPL_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from './v2-mint-research.mjs';
 import {ATA_PROGRAM,summarizeAtaAccountState} from './v2-ata-rent-research.mjs';
 import {auditAtaPayerResearch} from './v2-ata-payer-research.mjs';
 import {deriveToken2022AtaSizeFromMintBytes} from './v2-token2022-rent.mjs';
-export const ATOMIC_COST_VERSION='ATOMIC_COST_RESEARCH_V2';
+export const ATOMIC_COST_VERSION='ATOMIC_COST_RESEARCH_V3';
 const money=x=>Number.isSafeInteger(x)&&x>=0&&x<=1000000000000;
 const httpStatus=x=>Number.isSafeInteger(x)&&x>=100&&x<=599?x:null;
 const tokenProgram=x=>[SPL_TOKEN_PROGRAM,TOKEN_2022_PROGRAM].includes(x);
@@ -47,6 +47,7 @@ export function inspectAtomicCostMint(account,{epoch=null}={}){
  const result={...unknown,status:'TOKEN2022_MINT_COST_CONFIG_INSPECTED',verified:true,
   token_program:'TOKEN_2022',ata_size_bytes:sized.verified?sized.account_size_bytes:null,
   ata_size_status:sized.status,
+  ata_size_reason:sized.verified?null:sized.reason,
   extension_count:extensions.size,
   // Hooks/confidential/nontransferable and unknown features are NOT made safe
   // by absence of TransferFeeConfig. This is a narrow fee-config assessment.
@@ -151,7 +152,7 @@ function conditionalLifecycle(plan,accounts,rents){
   peak_includes_stake_or_other_debits:false,actual_paid:false,
   cpi_only_creations_and_refunds_assessed:false};
 }
-export async function researchAtomicCosts({plan,rpc,simulationRpc,simulationSlot,keyBytes}={}){
+export async function researchAtomicCosts({plan,rpc,simulationRpc,simulationSlot,keyBytes,compileSizeProbe}={}){
  const report={version:ATOMIC_COST_VERSION,status:'ATOMIC_COST_DATA_UNVERIFIED',
   scope:'TOP_LEVEL_ATAS_AND_QUOTED_ROUTE_MINTS_ONLY',ata_accounts:null,ata_payer:null,
   lifecycle:null,post_simulation:null,transfer_fees:null,
@@ -196,12 +197,48 @@ export async function researchAtomicCosts({plan,rpc,simulationRpc,simulationSlot
  report.diagnostics.epoch_rpc_status=epoch!==null?'SNAPSHOT_VERIFIED':epochRpc?.error?
   'RPC_ERROR':'SNAPSHOT_UNAVAILABLE_OR_INCOMPARABLE';
  const mintEvidence=plan.mints.map((_,i)=>inspectAtomicCostMint(mintRows?.[i],{epoch}));
+ // A local extension table may lag a mint supported by the deployed token
+ // program. Ask that SAME program for the account size, including ImmutableOwner.
+ // This getter does not create accounts or inject balances into the VM.
+ const needsSize=plan.mints.map((mint,index)=>({mint,index,evidence:mintEvidence[index]})).filter(x=>
+  x.evidence.verified&&x.evidence.token_program==='TOKEN_2022'&&x.evidence.ata_size_bytes===null&&
+  destinations.some(d=>d.mint===x.mint&&d.tokenProgram===TOKEN_2022_PROGRAM));
+ for(const x of needsSize)x.evidence.size_probe_status='TOKEN2022_SIZE_PROBE_LIMIT';
+ await Promise.all(needsSize.slice(0,4).map(async({mint,evidence})=>{
+  evidence.size_probe_status='TOKEN2022_SIZE_PROBE_UNAVAILABLE';
+  if(typeof compileSizeProbe!=='function')return;
+  let probe;
+  try{probe=await compileSizeProbe(mint);}catch{return;}
+  if(probe?.version!==0||probe.feePayer!==plan.owner||probe.requiredSignatures!==1||
+     probe.allSignaturesZero!==true||probe.instructionCount!==1||
+     probe.scope!=='READ_ONLY_TOKEN2022_GET_ACCOUNT_DATA_SIZE_WITH_IMMUTABLE_OWNER'||
+     !Number.isInteger(probe.transactionBytes)||probe.transactionBytes<80||probe.transactionBytes>1232||
+     typeof probe.transactionBase64!=='string'||probe.transactionBase64.length>1644)return;
+  const result=await rpc('simulateTransaction',[probe.transactionBase64,{encoding:'base64',
+   commitment:'confirmed',sigVerify:false,replaceRecentBlockhash:true,
+   minContextSlot:Math.max(simulationSlot,mintRpc.result.context.slot)}]);
+  evidence.size_probe_http_status=httpStatus(result?.error?.http_status);
+  evidence.size_probe_status=result?.error?'TOKEN2022_SIZE_PROBE_RPC_ERROR':'TOKEN2022_SIZE_PROBE_RESULT_UNVERIFIED';
+  const slot=result?.result?.context?.slot,value=result?.result?.value,ret=value?.returnData;
+  if(result?.error||!Number.isSafeInteger(slot)||slot<mintRpc.result.context.slot||
+     slot<simulationSlot||slot-simulationSlot>20||value?.err!==null||ret?.programId!==TOKEN_2022_PROGRAM||
+     !Array.isArray(ret.data)||ret.data[1]!=='base64'||typeof ret.data[0]!=='string'||
+     !/^[A-Za-z0-9+/]{11}=$/.test(ret.data[0]))return;
+  let bytes;
+  try{bytes=Uint8Array.from(atob(ret.data[0]),x=>x.charCodeAt(0));}catch{return;}
+  if(bytes.length!==8||btoa(String.fromCharCode(...bytes))!==ret.data[0])return;
+  const size=u64(bytes,0);if(size<170n||size>2000n)return;
+  evidence.ata_size_bytes=Number(size);evidence.ata_size_status='TOKEN2022_ACCOUNT_SIZE_PROGRAM_VERIFIED';
+  evidence.size_probe_status='TOKEN2022_SIZE_PROBE_VERIFIED';evidence.size_probe_slot=slot;
+ }));
  const sizes=[...new Set(mintEvidence.map(x=>x.ata_size_bytes).filter(x=>Number.isInteger(x)&&x>=165&&x<=2000))].slice(0,8);
  const rentResults=await Promise.all(sizes.map(size=>rpc('getMinimumBalanceForRentExemption',[size,{commitment:'confirmed'}])));
  const rentBySize=new Map();
  for(let i=0;i<sizes.length;i++)if(!rentResults[i]?.error&&money(rentResults[i]?.result))rentBySize.set(sizes[i],rentResults[i].result);
  report.diagnostics.mint_sizes=mintEvidence.map((m,index)=>({index,
-  status:m.ata_size_status,size_bytes:m.ata_size_bytes}));
+  status:m.ata_size_status,size_bytes:m.ata_size_bytes,local_size_reason:m.ata_size_reason??null,
+  size_probe_status:m.size_probe_status??'NOT_NEEDED',size_probe_slot:m.size_probe_slot??null,
+  size_probe_http_status:m.size_probe_http_status??null}));
  report.diagnostics.rent_sizes_requested=sizes;
  report.diagnostics.rent_sizes_verified=[...rentBySize.keys()];
  report.diagnostics.rent_rpc_error_codes=rentResults.map(x=>Number.isSafeInteger(x?.error?.code)?x.error.code:null);
@@ -212,6 +249,8 @@ export async function researchAtomicCosts({plan,rpc,simulationRpc,simulationSlot
   return m?.verified&&m.token_program===expected?rentBySize.get(m.ata_size_bytes)??null:null;
  });
  const sizeByDestination=destinations.map(d=>mintEvidence[plan.mints.indexOf(d.mint)]?.ata_size_bytes??null);
+ report.diagnostics.ata_sizes_verified=rentByDestination.filter(x=>x!==null).length;
+ report.diagnostics.ata_sizes_unverified=destinations.length-report.diagnostics.ata_sizes_verified;
  report.ata_accounts={...summarizeAtaAccountState({topLevelAtaCalls:plan.top_level_ata_calls,
   verifiedDestinations:destinations,unresolvedCalls:plan.unresolved_calls,accounts,
   legacyRentLamports:rentBySize.get(165)??null,

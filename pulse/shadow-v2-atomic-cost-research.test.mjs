@@ -6,6 +6,7 @@ import {planAtomicCosts,researchAtomicCosts,inspectAtomicCostMint}
 import {SPL_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from '../supabase/functions/pulse-independent-quote/v2-mint-research.mjs';
 import {ATA_PROGRAM} from '../supabase/functions/pulse-independent-quote/v2-ata-rent-research.mjs';
 import {WSOL} from '../supabase/functions/pulse-independent-quote/quote-guard.mjs';
+import {createToken2022SizeProbe} from '../supabase/functions/pulse-independent-quote/v2-atomic-roundtrip-compiler.mjs';
 const owner='6AxW1qxTdgqMuBV9nksLZYbLZZNv4YRogrvZjPPDNt9v';
 const mint='BMHrH25cgc7tcKyHLBBXAyCeLkU66REXwmAKbmjspump';
 const keyBytes=x=>new sdk.PublicKey(x).toBytes();
@@ -42,8 +43,8 @@ function setup({instructions=null,researchOwnerIsVerifiedSigner=true}={}){
   instructions:instructions??[w,t,close(w),w,t,close(w)]});
  return {plan,builds,w,t};
 }
-function tokenAccount(d){
- const bytes=Buffer.alloc(d.tokenProgram===TOKEN_2022_PROGRAM?170:165);
+function tokenAccount(d,size=d.tokenProgram===TOKEN_2022_PROGRAM?170:165){
+ const bytes=Buffer.alloc(size);
  Buffer.from(keyBytes(d.mint)).copy(bytes,0);Buffer.from(keyBytes(d.holder)).copy(bytes,32);bytes[108]=1;
  if(bytes.length>165){bytes[165]=2;bytes.writeUInt16LE(7,166);}
  return envelope(bytes,d.tokenProgram);
@@ -53,9 +54,11 @@ function environment(plan,options={}){
  const rpc=async(method,params)=>{
   calls.push({method,params});
   if(options.unavailable)return null;
+  if(method==='simulateTransaction')return options.sizeProbeResponse??{error:{code:-1}};
   if(method==='getEpochInfo')return options.epochError?{error:{code:429}}:
    {result:{epoch:options.epoch??100,absoluteSlot:options.slot??123}};
-  if(method==='getMinimumBalanceForRentExemption')return options.rentError??{result:params[0]===165?111111:222222};
+  if(method==='getMinimumBalanceForRentExemption')return options.rentError??
+   {result:options.rentBySize?.[params[0]]??(params[0]===165?111111:222222)};
   if(method==='getMultipleAccounts'){
    assert.equal(params[1].minContextSlot,123);
    const isAta=params[0].every(x=>plan.destinations.some(d=>d.address===x));
@@ -71,7 +74,7 @@ async function run(options={},givenPlan=setup().plan){
  const env=environment(givenPlan,options);
  const post=givenPlan.destinations.map(d=>d.mint===WSOL?null:tokenAccount(d));
  const report=await researchAtomicCosts({plan:givenPlan,rpc:env.rpc,keyBytes,simulationSlot:123,
-  simulationRpc:wrap({err:null,accounts:options.post??post})});
+  simulationRpc:wrap({err:null,accounts:options.post??post}),compileSizeProbe:options.compileSizeProbe});
  return {report,...env};
 }
 test('actual ATA PDA verification includes wrapped SOL and de-duplicates idempotent creates',()=>{
@@ -100,7 +103,7 @@ test('rent separates unique missing reserves, repeated funding, peak and conditi
 });
 test('existing ATAs create no fresh reserve and a closed preexisting account is not new-message rent',async()=>{
  const {w,t}=setup();const {plan}=setup({instructions:[w,t,close(w)]});
- const {report}=await run({accounts:plan.destinations.map(tokenAccount)},plan);
+ const {report}=await run({accounts:plan.destinations.map(d=>tokenAccount(d))},plan);
  assert.equal(report.ata_accounts.total_conditional_ata_reserve_lamports,'0');
  assert.equal(report.lifecycle.gross_rent_funding_lamports,'0');
  assert.equal(report.lifecycle.return_to_owner_events,0);
@@ -247,4 +250,81 @@ test('unresolved ATA diagnostics use fixed reasons and do not hide an invalid PD
   {ATA_PDA_MISMATCH:1,ATA_INSTRUCTION_LAYOUT_UNVERIFIED:1});
  assert.equal(report.diagnostics.unresolved_calls,2);
  assert.equal(report.lifecycle,null);assert.equal(report.status,'ATOMIC_COST_SCOPE_PARTIAL');
+});
+function sizeResponse(size=174,options={}){
+ const bytes=Buffer.alloc(8);bytes.writeBigUInt64LE(BigInt(size));
+ return wrap({err:options.err??null,returnData:{programId:options.program??TOKEN_2022_PROGRAM,
+  data:options.data??[bytes.toString('base64'),'base64']}},options.slot??123);
+}
+const sizeOptions=(extra={})=>({mintOverrides:{[mint]:mintAccount(TOKEN_2022_PROGRAM,
+ {extensions:[{type:26,bytes:Buffer.alloc(33)}]})},
+ compileSizeProbe:m=>createToken2022SizeProbe(sdk,{owner,mint:m}),sizeProbeResponse:sizeResponse(),...extra});
+test('program getter resolves an unsupported local extension and rent for its exact account size',async()=>{
+ const {report,calls}=await run(sizeOptions());
+ assert.equal(report.status,'ATOMIC_COST_SCOPE_ESTIMATED');
+ assert.equal(report.diagnostics.mint_sizes[1].status,'TOKEN2022_ACCOUNT_SIZE_PROGRAM_VERIFIED');
+ assert.equal(report.diagnostics.mint_sizes[1].size_bytes,174);
+ assert.equal(report.diagnostics.mint_sizes[1].local_size_reason,'TOKEN2022_UNSUPPORTED_MINT_EXTENSION_26');
+ assert.equal(report.diagnostics.ata_sizes_unverified,0);
+ assert.deepEqual(report.diagnostics.rent_sizes_verified,[165,174]);
+ assert.equal(calls.filter(x=>x.method==='simulateTransaction').length,1);
+ assert.equal(report.costsComplete,false);assert.equal(report.approvedForTrading,false);
+ for(const key of [owner,mint])assert.equal(JSON.stringify(report).includes(key),false);
+});
+test('four route mints and seven ATA calls do not hide the unsupported fourth mint behind known 165/170 rents',async()=>{
+ const third=new sdk.PublicKey(new Uint8Array(32).fill(4)).toBase58(),
+  fourth=new sdk.PublicKey(new Uint8Array(32).fill(5)).toBase58();
+ const {w,t}=setup(),a3=ata(third,SPL_TOKEN_PROGRAM),a4=ata(fourth,TOKEN_2022_PROGRAM);
+ const builds=[{inputMint:WSOL,outputMint:mint,routePlan:[
+  {swapInfo:{inputMint:WSOL,outputMint:third}},{swapInfo:{inputMint:third,outputMint:mint}}]},
+  {inputMint:mint,outputMint:WSOL,routePlan:[
+   {swapInfo:{inputMint:mint,outputMint:fourth}},{swapInfo:{inputMint:fourth,outputMint:WSOL}}]}];
+ const plan=planAtomicCosts({owner,builds,deriveAta,researchOwnerIsVerifiedSigner:true,
+  instructions:[w,t,a3,a4,close(w),w,a3,a4,close(w)]});
+ const mintOverrides={[third]:mintAccount(SPL_TOKEN_PROGRAM),[fourth]:mintAccount(TOKEN_2022_PROGRAM,
+  {extensions:[{type:26,bytes:Buffer.alloc(33)}]})};
+ const before=await run({mintOverrides},plan);
+ assert.equal(before.report.ata_accounts.total_conditional_ata_reserve_lamports,null);
+ assert.deepEqual(before.report.diagnostics.rent_sizes_verified,[165,170]);
+ assert.equal(before.report.diagnostics.ata_sizes_unverified,1);
+ const after=await run({...sizeOptions(),mintOverrides,rentBySize:{165:111111,170:222222,174:333333}},plan);
+ assert.equal(after.report.diagnostics.ata_calls,7);assert.equal(after.report.diagnostics.unique_atas,4);
+ assert.equal(after.report.ata_accounts.total_conditional_ata_reserve_lamports,'777777');
+ assert.equal(after.report.lifecycle.gross_rent_funding_lamports,'888888');
+ assert.equal(after.report.lifecycle.peak_rent_only_lamports,'777777');
+ assert.equal(after.report.lifecycle.rent_not_returned_to_owner_in_message_lamports,'666666');
+ assert.equal(after.report.status,'ATOMIC_COST_SCOPE_ESTIMATED');
+});
+test('wrong program, failed getter, malformed size or incomparable slot never supply a reserve',async()=>{
+ const responses=[sizeResponse(174,{program:SPL_TOKEN_PROGRAM}),sizeResponse(174,{err:{Custom:1}}),
+  sizeResponse(174,{slot:160}),sizeResponse(174,{slot:122}),sizeResponse(165),sizeResponse(2001),
+  sizeResponse(174,{data:['AQ==','base64']}),sizeResponse(174,{data:['x'.repeat(13),'base64']}),
+  {error:{http_status:429,code:-1,message:owner}}];
+ for(const sizeProbeResponse of responses){
+  const {report}=await run(sizeOptions({sizeProbeResponse}));
+  assert.equal(report.ata_accounts.total_conditional_ata_reserve_lamports,null);
+  assert.equal(report.lifecycle,null);assert.equal(report.status,'ATOMIC_COST_SCOPE_PARTIAL');
+  assert.equal(report.diagnostics.ata_sizes_unverified,1);
+  assert.equal(JSON.stringify(report).includes(owner),false);
+ }
+});
+test('missing or unsafe size getter adapter remains partial without issuing a probe',async()=>{
+ for(const compileSizeProbe of [undefined,()=>{throw Error(owner);},()=>({version:0,
+  allSignaturesZero:false,feePayer:owner,transactionBase64:'fixture'})]){
+  const {report,calls}=await run(sizeOptions({compileSizeProbe}));
+  assert.equal(report.ata_accounts.total_conditional_ata_reserve_lamports,null);
+  assert.equal(calls.some(x=>x.method==='simulateTransaction'),false);
+ }
+});
+test('size getter calls are capped at four and an unqueried account size stays unknown',async()=>{
+ const tokens=[mint,...[10,11,12,13].map(n=>new sdk.PublicKey(new Uint8Array(32).fill(n)).toBase58())];
+ const plan=setup({instructions:tokens.map(m=>ata(m,TOKEN_2022_PROGRAM))}).plan;
+ const mintOverrides=Object.fromEntries(tokens.map(m=>[m,mintAccount(TOKEN_2022_PROGRAM,
+  {extensions:[{type:26,bytes:Buffer.alloc(33)}]})]));
+ const {report,calls}=await run({...sizeOptions(),mintOverrides},plan);
+ assert.equal(calls.filter(x=>x.method==='simulateTransaction').length,4);
+ assert.equal(report.diagnostics.ata_sizes_unverified,1);
+ assert.equal(report.diagnostics.mint_sizes.filter(x=>x.size_probe_status==='TOKEN2022_SIZE_PROBE_LIMIT').length,1);
+ assert.equal(report.ata_accounts.total_conditional_ata_reserve_lamports,null);
+ assert.equal(report.lifecycle,null);assert.equal(report.costsComplete,false);
 });

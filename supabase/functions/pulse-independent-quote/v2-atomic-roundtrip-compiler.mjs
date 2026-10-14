@@ -1,6 +1,25 @@
 // Injects the project's pinned Solana SDK. No Keypair, signing or submission.
 import {JUPITER_SWAP_PROGRAM,atomicCompileError} from './v2-atomic-roundtrip-research.mjs';
 import {planAtomicCosts} from './v2-atomic-cost-research.mjs';
+import {TOKEN_2022_PROGRAM} from './v2-mint-research.mjs';
+// Fixed read-only Token-2022 getter. No ATA creation, transfer or swap.
+// Opcode 21 + ImmutableOwner extension tag 7, matching the ATA program.
+export function createToken2022SizeProbe(sdk,{owner,mint,blockhash='11111111111111111111111111111111'}={}){
+ const {PublicKey,TransactionInstruction,TransactionMessage,VersionedTransaction}=sdk;
+ const payer=new PublicKey(owner),mintKey=new PublicKey(mint);
+ if(payer.equals(mintKey))throw Error('Invalid size probe authority');
+ const instruction=new TransactionInstruction({programId:new PublicKey(TOKEN_2022_PROGRAM),
+  keys:[{pubkey:mintKey,isSigner:false,isWritable:false}],data:Uint8Array.of(21,7,0)});
+ const message=new TransactionMessage({payerKey:payer,recentBlockhash:blockhash,
+  instructions:[instruction]}).compileToV0Message();
+ const transaction=new VersionedTransaction(message),wire=transaction.serialize();
+ return {version:transaction.version,feePayer:payer.toBase58(),
+  requiredSignatures:message.header.numRequiredSignatures,
+  allSignaturesZero:transaction.signatures.every(s=>s.every(n=>n===0)),
+  instructionCount:1,transactionBytes:wire.length,
+  scope:'READ_ONLY_TOKEN2022_GET_ACCOUNT_DATA_SIZE_WITH_IMMUTABLE_OWNER',
+  transactionBase64:btoa(String.fromCharCode(...wire))};
+}
 const shortvecLength=n=>{let bytes=1;while(n>=128){n=Math.floor(n/128);bytes++;}return bytes;};
 function measureMessage(message){
  const messageBytes=1+3+shortvecLength(message.staticAccountKeys.length)+32*message.staticAccountKeys.length+32+
@@ -141,6 +160,7 @@ export function createAtomicCompiler(sdk){
   return {version:tx.version,allSignaturesZero:tx.signatures.every(s=>s.every(n=>n===0)),
    feePayer:message.staticAccountKeys[0].toBase58(),requiredSignatures:message.header.numRequiredSignatures,
    swapCount:expectedSwaps,transactionBytes:wire.length,messageBytes:msg.length,composition,costPlan,keyBytes,
+   compileToken2022SizeProbe:mint=>createToken2022SizeProbe(sdk,{owner,mint,blockhash:message.recentBlockhash}),
    transactionBase64:btoa(String.fromCharCode(...wire)),messageBase64:btoa(String.fromCharCode(...msg)),
    instructions:instructions.map(ix=>({programId:ix.programId.toBase58(),data:new Uint8Array(ix.data)}))};
  }
