@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {auditHistoricalSellReceipt,summarizeHistoricalSellSamples}
+import {auditHistoricalSellReceipt,summarizeHistoricalSellSamples,fetchHistoricalSellReceipt}
  from "../supabase/functions/pulse-independent-quote/v2-historical-sell-evidence.mjs";
 const wallet="6AxW1qxTdgqMuBV9nksLZYbLZZNv4YRogrvZjPPDNt9v";
 const mint="BMHrH25cgc7tcKyHLBBXAyCeLkU66REXwmAKbmjspump";
@@ -69,8 +69,8 @@ test("aggregation cannot relabel historical pumpdev SELL as Jupiter future execu
 });
 test("endpoint uses RLS user and historical SELL only; no signing/broadcast",()=>{
  const edge=readFileSync(new URL("../supabase/functions/pulse-independent-quote/index.ts",import.meta.url),"utf8");
- const block=edge.slice(edge.indexOf(" if(historicalSellAudit){"),
-  edge.indexOf(" // User-scoped PostgREST",edge.indexOf(" if(historicalSellAudit){")));
+ const block=edge.slice(edge.indexOf(" if(historicalSellAudit||sellReadinessAudit){"),
+  edge.indexOf(" // User-scoped PostgREST",edge.indexOf(" if(historicalSellAudit||sellReadinessAudit){")));
  assert.match(edge,/const historicalSellAudit=body\?\.action==="audit_historical_sells"/);
  assert.match(block,/user_id:"eq\."\+user\.id/);
  assert.match(block,/provider:"eq\.pumpdev",side:"eq\.SELL"/);
@@ -86,4 +86,46 @@ test("endpoint uses RLS user and historical SELL only; no signing/broadcast",()=
  assert.match(ui,/target==="shadow"/);
  assert.match(ui,/action:"audit_historical_sells",research_only:true/);
  assert.match(ui,/NÃO são venda Jupiter V2/);
+});
+
+
+test("partial overlap must not prove an owner-wide token decrease",()=>{
+ const tx=structuredClone(receipt);
+ tx.transaction.message.accountKeys.push({pubkey:"NewAccount",signer:false});
+ tx.meta.postTokenBalances.push({...tx.meta.postTokenBalances[0],accountIndex:2,
+  uiTokenAmount:{amount:"700000"}});
+ assert.equal(auditHistoricalSellReceipt(event,tx).token_decrease_proved,false);
+});
+test("duplicate and malformed balance rows fail closed",()=>{
+ for(const mutation of [
+  tx=>tx.meta.postTokenBalances.push({...tx.meta.postTokenBalances[0]}),
+  tx=>tx.meta.postTokenBalances.push({...tx.meta.postTokenBalances[0],accountIndex:200}),
+  tx=>tx.meta.preTokenBalances.push({...tx.meta.preTokenBalances[0],uiTokenAmount:{amount:"bad"}}),
+  tx=>tx.meta.postTokenBalances[0].owner="UnknownOwner"
+ ]){
+  const tx=structuredClone(receipt);mutation(tx);
+  assert.equal(auditHistoricalSellReceipt(event,tx).token_decrease_proved,false);
+ }
+});
+test("complete matched accounts use net owner delta, not just debits",()=>{
+ const tx=structuredClone(receipt);
+ tx.transaction.message.accountKeys.push({pubkey:"SecondAccount",signer:false});
+ tx.meta.preTokenBalances.push({...tx.meta.preTokenBalances[0],accountIndex:2,uiTokenAmount:{amount:"0"}});
+ tx.meta.postTokenBalances.push({...tx.meta.postTokenBalances[0],accountIndex:2,uiTokenAmount:{amount:"700000"}});
+ assert.equal(auditHistoricalSellReceipt(event,tx).token_decrease_proved,false);
+});
+
+test("RPC transport failures are distinct from a missing historical transaction",async()=>{
+ for(const [fetcher,status] of [
+  [async()=>({ok:false,status:429}),"HISTORICAL_RPC_RATE_LIMITED"],
+  [async()=>({ok:false,status:503}),"HISTORICAL_RPC_HTTP_FAILURE"],
+  [async()=>({ok:true,json:async()=>({error:{code:-1}})}),"HISTORICAL_RPC_ERROR"],
+  [async()=>({ok:true,json:async()=>({result:null})}),"HISTORICAL_TRANSACTION_NOT_AVAILABLE"],
+  [async()=>({ok:true,json:async()=>({})}),"HISTORICAL_RPC_RECEIPT_INVALID"],
+  [async()=>{const e=new Error();e.name="TimeoutError";throw e;},"HISTORICAL_RPC_TIMEOUT"]
+ ]){
+  const x=await fetchHistoricalSellReceipt(event,{endpoint:"https://rpc.example",fetcher});
+  assert.equal(x.status,status);assert.equal(x.successful_sell_observed,false);
+  assert.equal(x.chain_fee_paid_lamports,null);
+ }
 });

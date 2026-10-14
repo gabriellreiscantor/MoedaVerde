@@ -8,7 +8,8 @@ import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
 import {summarizeAtaAccountState,ATA_PROGRAM,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from "./v2-ata-rent-research.mjs";
 import {deriveToken2022AtaSizeFromMintBytes} from "./v2-token2022-rent.mjs";
 import {auditAtaPayerResearch} from "./v2-ata-payer-research.mjs";
-import {auditHistoricalSellReceipt,summarizeHistoricalSellSamples} from "./v2-historical-sell-evidence.mjs";
+import {researchSellReadiness} from "./v2-sell-readiness.mjs";
+import {auditHistoricalSellReceipt,summarizeHistoricalSellSamples,fetchHistoricalSellReceipt} from "./v2-historical-sell-evidence.mjs";
 import {buildV2TxRoundtripAudit,validateProspectiveMinimumBuyOutput}
  from "./v2-tx-roundtrip-audit.mjs";
 import {PUMP,SWAP,SOL,TOKEN_PROGRAMS,classify,curve,pool,vault,gross} from "./venue-observation.mjs";
@@ -211,14 +212,15 @@ Deno.serve(async(req:Request)=>{
  const venueProbe=body?.action==="probe_venue";
  const quoteV2Research=body?.action==="quote_jupiter_v2";
  const txV2Research=body?.action==="preview_jupiter_v2_transaction";
+ const sellReadinessAudit=body?.action==="audit_jupiter_v2_sell_readiness";
  const historicalSellAudit=body?.action==="audit_historical_sells";
  const needsWalletProof=buyOnly||sellResearch||venueProbe||quoteV2Research||txV2Research;
  const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
- if(!statusOnly&&!providerProbe&&!needsWalletProof&&!historicalSellAudit&&body?.action!=null)
+ if(!statusOnly&&!providerProbe&&!needsWalletProof&&!historicalSellAudit&&!sellReadinessAudit&&body?.action!=null)
   return reply({ok:false,status:"INVALID_QUOTE_ACTION"},400);
  if(needsWalletProof&&(typeof wallet!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)))
   return reply({ok:false,status:"INVALID_OBSERVED_WALLET"},400);
- if(!statusOnly&&!providerProbe&&!historicalSellAudit&&(!validMint(mint)||!STAKES.includes(stakeSol)))
+ if(!statusOnly&&!providerProbe&&!historicalSellAudit&&!sellReadinessAudit&&(!validMint(mint)||!STAKES.includes(stakeSol)))
   return reply({ok:false,status:"INVALID_MINT_OR_STAKE"},400);
  const headers={apikey:anon,Authorization:auth};
  const check=await fetch(root+"/auth/v1/user",{headers}).catch(()=>null);
@@ -226,7 +228,7 @@ Deno.serve(async(req:Request)=>{
  const user=await check.json().catch(()=>null);
  if(typeof user?.id!=="string")return reply({ok:false,status:"SESSION_INVALID"},401);
 
- if(historicalSellAudit){
+ if(historicalSellAudit||sellReadinessAudit){
   if(body?.research_only!==true)return reply({
    ok:false,status:"RESEARCH_ONLY_REQUIRED",approvedForTrading:false},400);
   // Independent SELL research only. No unscoped service key: authenticated
@@ -265,25 +267,38 @@ Deno.serve(async(req:Request)=>{
   if(!endpoint.startsWith("https://"))return reply({ok:true,
    status:"HISTORICAL_SELL_RPC_UNCONFIGURED",approvedForTrading:false,
    trade_executed:false});
-  const examined=await Promise.all(chosen.map(async(event:any)=>{
-   try{
-    const response=await fetch(endpoint,{
-     method:"POST",headers:{"Content-Type":"application/json"},
-     signal:AbortSignal.timeout(7000),
-     body:JSON.stringify({jsonrpc:"2.0",id:1,method:"getTransaction",
-      params:[event.signature,{encoding:"jsonParsed",
-       commitment:"confirmed",maxSupportedTransactionVersion:0}]})
-    });
-    if(!response.ok)return auditHistoricalSellReceipt(event,null);
-    const body=await response.json();
-    if(body?.error)return auditHistoricalSellReceipt(event,null);
-    return auditHistoricalSellReceipt(event,body?.result??null);
-   }catch{return auditHistoricalSellReceipt(event,null);}
-  }));
+  if(sellReadinessAudit){
+   // Address comes only from the user's saved, default research wallet.
+   // Never substitute the observed whale as taker, or accept client inventory.
+   const q=new URLSearchParams({select:"address",user_id:"eq."+user.id,
+    network:"eq.solana",is_default:"eq.true",limit:"2"});
+   const r=await fetch(root+"/rest/v1/pulse_research_wallets?"+q,{headers,
+    signal:AbortSignal.timeout(7000)}).catch(()=>null);
+   const rows=r?.ok?await r.json().catch(()=>null):null;
+   if(!Array.isArray(rows)||rows.length!==1||!validMint(rows[0]?.address)||
+      rows[0].address===chosen[0].wallet)return reply({ok:true,
+     status:"SAVED_RESEARCH_WALLET_UNVERIFIED",approvedForTrading:false,trade_executed:false});
+   const result=await researchSellReadiness({owner:rows[0].address,
+    mint:chosen[0].mint,endpoint,key:Deno.env.get("JUPITER_API_KEY")?.trim()});
+   console.info("PULSE_V2_SELL_READINESS",JSON.stringify({
+    status:result.status,inventory_status:result.inventory?.status??null,
+    balance_proven:result.inventory?.balance_proven??false,
+    quote_status:result.quote_status,router:result.router,
+    message_built:false,cost_coverage:result.cost_coverage,broadcast:false}));
+   return reply({ok:true,...result,mode:"SHADOW_READ_ONLY",research_only:true});
+  }
+  // fetchHistoricalSellReceipt invokes method:"getTransaction" only,
+  // maxSupportedTransactionVersion:0; auditHistoricalSellReceipt fails closed.
+  const examined=await Promise.all(chosen.map((event:any)=>
+   fetchHistoricalSellReceipt(event,{endpoint})));
   const summary=summarizeHistoricalSellSamples(examined);
   console.info("PULSE_HISTORICAL_SELL_READ_ONLY",JSON.stringify({
    status:summary.status,samples:summary.historical_sell_candidates_checked,
    verified_token_decreases:summary.historical_successful_token_decreases,
+   evidence_version:summary.evidence_version,
+   fee_min_lamports:summary.measured_network_fee_min_lamports,
+   fee_max_lamports:summary.measured_network_fee_max_lamports,
+   classifications:summary.sample_classifications,
    broadcast:false,read_only:true}));
   return reply({ok:true,...summary,mode:"SHADOW_READ_ONLY",
    research_only:true,approvedForTrading:false,actionable_signal:false,
@@ -940,3 +955,4 @@ Deno.serve(async(req:Request)=>{
   source_event_at:observed[0]?.received_ts||null,
   warning:"THREE sequential quotes, not simultaneous. The minimum-buy re-quote is a stress scenario, NOT a fill, guaranteed min sell, executable PnL, or trading permission. Network fees and priority are hypothetical."});
 });
+

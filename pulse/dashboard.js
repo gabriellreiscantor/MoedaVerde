@@ -1420,6 +1420,16 @@ function renderHistoricalSellEvidence(){
   "\nFonte: eventos pumpdev + getTransaction confirmado, sem expor assinaturas ou endereços."+
   "\nATENÇÃO: esses SELLs ocorreram em outras carteiras/rotas. NÃO são venda Jupiter V2 na carteira de laboratório; não provam custo de saída ou lucro futuro do MoedaVerde."+
   "\n5/5 CONTINUA PENDENTE · SHADOW ONLY.";
+ const sell=d.sell_readiness;
+ if(sell)out.textContent+="\n\nSAÍDA JUPITER V2 · CARTEIRA DE PESQUISA"+
+  "\nDiagnóstico: "+String(sell.status||"NÃO VERIFICADO")+
+  "\nInventário do token da amostra mais recente: "+
+  String(sell.inventory?.status||"NÃO VERIFICADO")+
+  " · saldo atômico: "+String(sell.inventory?.token_raw??"DESCONHECIDO")+
+  "\nQuote: "+String(sell.quote_status||"NÃO SOLICITADA")+
+  " · rota: "+String(sell.router||"NÃO VERIFICADA")+
+  "\nMensagem SELL: não montada · taxa específica: não medida · fill: não verificado.";
+
 }
 async function loadHistoricalSellEvidence({force=false}={}){
  const userId=state.session?.user?.id;
@@ -1435,6 +1445,16 @@ async function loadHistoricalSellEvidence({force=false}={}){
   if(state.session?.user?.id!==userId)return;
   state.historicalSellEvidence=error?{status:"HISTORICAL_RPC_SERVICE_UNAVAILABLE"}:
    data?.ok===true?data:{status:String(data?.status||"HISTORICAL_RESEARCH_FAILED")};
+  // Separate read-only inventory/SELL preflight, never reruns the BUY preview.
+  if(!error&&data?.ok===true){
+   const sell=await sb.functions.invoke("pulse-independent-quote",{
+    body:{action:"audit_jupiter_v2_sell_readiness",research_only:true}})
+    .catch(()=>({error:true,data:null}));
+   if(state.session?.user?.id!==userId)return;
+   state.historicalSellEvidence.sell_readiness=sell.error?
+    {status:"SELL_READINESS_SERVICE_UNAVAILABLE"}:sell.data;
+  }
+
  }catch{
   if(state.session?.user?.id===userId)
    state.historicalSellEvidence={status:"HISTORICAL_RPC_SERVICE_UNAVAILABLE"};
@@ -2588,3 +2608,4 @@ async function runExitWindow(){
     state.probeBusy=null;btn.disabled=false; btn.textContent="RODAR EXIT V2 · 30S";
   }
 }
+
