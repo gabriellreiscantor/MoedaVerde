@@ -31,6 +31,8 @@ Fontes primárias conferidas: `solana-program/token-2022/interface/src/instructi
 
 ## Publicar e interpretar
 
-Publicar em main e Edge preservando as 20 fontes completas/JWT=true. Conferir igualdade de fontes, CI/Vercel, JS servido e HTTP 401 para chamada anônima. Atualizar Resultados carrega a nova coleta automaticamente na sessão do usuário; não repetir o antigo teste de BUY.
+Código publicado em main no commit `1e14d92452ebae2e1f7d70c5ff0e93d2ea85b09f`. Edge **v39 ACTIVE**, publicada às **23:46:49.296 UTC** (19:46:49 de Cuiabá), JWT=true, 20 fontes integralmente iguais ao payload conferido. GitHub Actions `Pulse Phase 1` e `Pulse SHADOW tests` concluídos com sucesso nesse SHA; Vercel success. JS público HTTP 200, **174647 bytes**, idêntico ao validado, SHA-256 `edac4d81b75ea72032be47dc292ad337e8011c59a5eca3cfa2f3b51685598657`; chamada anônima HTTP 401.
+
+Consulta pontual dos logs após a publicação não retornou nova coleta do laboratório. Isso não prova ausência de interação do usuário. Atualizar Resultados carrega a nova coleta automaticamente na sessão do usuário; não repetir o antigo teste de BUY.
 
 O mecanismo de consulta foi validado no RPC real, mas a primeira coleta protegida LAB_V7 sobre uma rota selecionada ainda precisa ser observada. Não afirmar reserva numérica completa antes desse retorno. Mesmo com a reserva calculada, criação/funding/refund somente via CPI, custos /order, fill e execução futura mantêm seus escopos próprios. `costsComplete=false`, `standalone_sell_verified=false`, `approvedForTrading=false`, `signed=false`, `broadcast=false`; Preço Executável **4/5**.
