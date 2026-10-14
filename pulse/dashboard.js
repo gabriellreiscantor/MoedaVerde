@@ -1421,14 +1421,24 @@ function renderHistoricalSellEvidence(){
   "\nATENÇÃO: esses SELLs ocorreram em outras carteiras/rotas. NÃO são venda Jupiter V2 na carteira de laboratório; não provam custo de saída ou lucro futuro do MoedaVerde."+
   "\n5/5 CONTINUA PENDENTE · SHADOW ONLY.";
  const sell=d.sell_readiness;
- if(sell)out.textContent+="\n\nSAÍDA JUPITER V2 · CARTEIRA DE PESQUISA"+
-  "\nDiagnóstico: "+String(sell.status||"NÃO VERIFICADO")+
-  "\nInventário do token da amostra mais recente: "+
-  String(sell.inventory?.status||"NÃO VERIFICADO")+
-  " · saldo atômico: "+String(sell.inventory?.token_raw??"DESCONHECIDO")+
-  "\nQuote: "+String(sell.quote_status||"NÃO SOLICITADA")+
-  " · rota: "+String(sell.router||"NÃO VERIFICADA")+
-  "\nMensagem SELL: não montada · taxa específica: não medida · fill: não verificado.";
+ if(sell){
+  const discovery=sell.inventory_discovery,preview=sell.sell_preview;
+  out.textContent+="\n\nSAÍDA JUPITER V2 · CARTEIRA DE PESQUISA"+
+   "\nDiagnóstico: "+String(sell.status||"NÃO VERIFICADO")+
+   "\nPesquisa de inventário SPL + Token-2022: "+
+   (discovery?.program_reads_complete?"duas leituras completas":"INCOMPLETA")+
+   " · contas observadas: "+String(discovery?.accounts_observed??"DESCONHECIDO")+
+   " · contas com saldo positivo: "+String(discovery?.positive_token_accounts??"DESCONHECIDO")+
+   "\nTokens observados pesquisados: "+String(discovery?.observed_mints_checked??"DESCONHECIDO")+
+   " · tokens elegíveis com inventário: "+String(discovery?.eligible_mints??"DESCONHECIDO")+
+   "\nQuote: "+String(sell.quote_status||"NÃO SOLICITADA")+
+   " · rota: "+String(sell.router||"NÃO VERIFICADA");
+  if(preview)out.textContent+="\nMensagem SELL: "+(preview.message_built?"preparada sem assinatura":"NÃO MONTADA")+
+   " · taxa RPC estimada: "+String(preview.rpc_fee_lamports??"NÃO MEDIDA")+" lamports"+
+   "\nSimulação SELL: "+String(preview.simulation||"NÃO DISPONÍVEL")+
+   " · custos completos: NÃO · fill: não verificado.";
+  else out.textContent+="\nMensagem SELL: não montada · taxa específica: não medida · fill: não verificado.";
+ }
 
 }
 async function loadHistoricalSellEvidence({force=false}={}){
@@ -1453,6 +1463,15 @@ async function loadHistoricalSellEvidence({force=false}={}){
    if(state.session?.user?.id!==userId)return;
    state.historicalSellEvidence.sell_readiness=sell.error?
     {status:"SELL_READINESS_SERVICE_UNAVAILABLE"}:sell.data;
+   if(!sell.error&&sell.data?.inventory_discovery?.eligible_mints>0){
+    const preview=await sb.functions.invoke("pulse-independent-quote",{
+     body:{action:"preview_jupiter_v2_sell_transaction",research_only:true}})
+      .catch(()=>({error:true,data:null}));
+    if(state.session?.user?.id!==userId)return;
+    state.historicalSellEvidence.sell_readiness.sell_preview=preview.error?
+     {status:"SELL_PREVIEW_SERVICE_UNAVAILABLE"}:preview.data;
+   }
+
   }
 
  }catch{

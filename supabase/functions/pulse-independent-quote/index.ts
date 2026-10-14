@@ -8,6 +8,8 @@ import {auditUnsignedV0Message} from "./v2-message-cost-audit.mjs";
 import {summarizeAtaAccountState,ATA_PROGRAM,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from "./v2-ata-rent-research.mjs";
 import {deriveToken2022AtaSizeFromMintBytes} from "./v2-token2022-rent.mjs";
 import {auditAtaPayerResearch} from "./v2-ata-payer-research.mjs";
+import {discoverSellInventory} from "./v2-sell-inventory-research.mjs";
+import {researchSellTransaction} from "./v2-sell-transaction-research.mjs";
 import {researchSellReadiness} from "./v2-sell-readiness.mjs";
 import {auditHistoricalSellReceipt,summarizeHistoricalSellSamples,fetchHistoricalSellReceipt} from "./v2-historical-sell-evidence.mjs";
 import {buildV2TxRoundtripAudit,validateProspectiveMinimumBuyOutput}
@@ -212,7 +214,8 @@ Deno.serve(async(req:Request)=>{
  const venueProbe=body?.action==="probe_venue";
  const quoteV2Research=body?.action==="quote_jupiter_v2";
  const txV2Research=body?.action==="preview_jupiter_v2_transaction";
- const sellReadinessAudit=body?.action==="audit_jupiter_v2_sell_readiness";
+ const sellTransactionResearch=body?.action==="preview_jupiter_v2_sell_transaction";
+ const sellReadinessAudit=body?.action==="audit_jupiter_v2_sell_readiness"||sellTransactionResearch;
  const historicalSellAudit=body?.action==="audit_historical_sells";
  const needsWalletProof=buyOnly||sellResearch||venueProbe||quoteV2Research||txV2Research;
  const mint=body?.mint,stakeSol=body?.stake_sol,wallet=body?.wallet;
@@ -235,7 +238,7 @@ Deno.serve(async(req:Request)=>{
   // user's PostgREST RLS is used for the actual SELL event provenance.
   const search=new URLSearchParams({select:"signature,wallet,mint,side,provider,received_ts",
    user_id:"eq."+user.id,provider:"eq.pumpdev",side:"eq.SELL",
-   order:"received_ts.desc",limit:"20"});
+   order:"received_ts.desc",limit:sellReadinessAudit?"200":"20"});
   const lookup=await fetch(root+"/rest/v1/pulse_events?"+search,{headers,
    signal:AbortSignal.timeout(7000)}).catch(()=>null);
   if(!lookup?.ok)return reply({ok:true,status:"SELL_EVENT_SOURCE_UNAVAILABLE",
@@ -256,7 +259,7 @@ Deno.serve(async(req:Request)=>{
    const pair=event.wallet+":"+event.mint;
    if(seen.has(pair))continue;
    seen.add(pair);chosen.push(event);
-   if(chosen.length>=4)break;
+   if(chosen.length>=(sellReadinessAudit?64:4))break;
   }
   if(!chosen.length)return reply({ok:true,
    status:"NO_VALID_HISTORICAL_SELL_EVENTS",approvedForTrading:false,
@@ -278,13 +281,62 @@ Deno.serve(async(req:Request)=>{
    if(!Array.isArray(rows)||rows.length!==1||!validMint(rows[0]?.address)||
       rows[0].address===chosen[0].wallet)return reply({ok:true,
      status:"SAVED_RESEARCH_WALLET_UNVERIFIED",approvedForTrading:false,trade_executed:false});
-   const result=await researchSellReadiness({owner:rows[0].address,
-    mint:chosen[0].mint,endpoint,key:Deno.env.get("JUPITER_API_KEY")?.trim()});
+   let researchOwner:PublicKey;
+   try{
+    researchOwner=new PublicKey(rows[0].address);
+    if(!PublicKey.isOnCurve(researchOwner.toBytes()))throw Error("owner is off curve");
+   }catch{return reply({ok:true,status:"SAVED_RESEARCH_WALLET_UNVERIFIED",
+    approvedForTrading:false,trade_executed:false});}
+   const observedMints=[...new Set(chosen.filter((event:any)=>
+    event.wallet!==rows[0].address).map((event:any)=>event.mint))] as string[];
+   const discovered=await discoverSellInventory({owner:rows[0].address,
+    observedMints,endpoint});
+   let result:any;
+   const candidate=discovered.candidates[0];
+   if(!candidate){
+    result={status:discovered.report.status,inventory_discovery:discovered.report,
+     quote_status:"NOT_REQUESTED",message_built:false,rpc_fee_lamports:null,
+     simulation:"NOT_ATTEMPTED",cost_coverage:"MISSING",gate_5_of_5:"OPEN",
+     blockers:[discovered.report.status,"SELL_MESSAGE_NOT_BUILT","SELL_COSTS_UNMEASURED"],
+     costsComplete:false,fillVerified:false,approvedForTrading:false,trade_executed:false,
+     executable:false,signed:false,broadcast:false};
+   }else{
+    const params={owner:rows[0].address,mint:candidate.mint,endpoint,
+     key:Deno.env.get("JUPITER_API_KEY")?.trim()};
+    result=sellTransactionResearch?await researchSellTransaction({...params,
+     decodeOrder:(order:any,owner:string)=>{
+      // Same pinned SDK as BUY. No keypair or signer is created.
+      const bytes=Uint8Array.from(atob(order.transaction),(c:string)=>c.charCodeAt(0));
+      if(bytes.length<80||bytes.length>1232)throw Error("transaction bounds");
+      const tx=VersionedTransaction.deserialize(bytes),message=tx.message;
+      if(tx.version!==0)throw Error("unsupported transaction version");
+      const required=message.header.numRequiredSignatures;
+      const serialized=message.serialize();
+      return {version:0,requiredSignatures:required,messageBytes:serialized.length,
+       serializedMessage:btoa(String.fromCharCode(...serialized)),
+       allSignaturesZero:tx.signatures.length===required&&
+        tx.signatures.every((sig:Uint8Array)=>sig.every((b:number)=>b===0)),
+       researchOwnerIsSigner:message.staticAccountKeys.slice(0,required)
+        .some((pk:PublicKey)=>pk.toBase58()===owner),
+       feePayerIsResearchOwner:message.staticAccountKeys[0]?.toBase58()===owner,
+       instructions:message.compiledInstructions.map((ix:any)=>({
+        programId:ix.programIdIndex<message.staticAccountKeys.length?
+         message.staticAccountKeys[ix.programIdIndex].toBase58():null,data:ix.data}))};
+     }}):await researchSellReadiness(params);
+    result.inventory_discovery=discovered.report;
+   }
    console.info("PULSE_V2_SELL_READINESS",JSON.stringify({
-    status:result.status,inventory_status:result.inventory?.status??null,
-    balance_proven:result.inventory?.balance_proven??false,
-    quote_status:result.quote_status,router:result.router,
-    message_built:false,cost_coverage:result.cost_coverage,broadcast:false}));
+    status:result.status,inventory_version:discovered.report.version,
+    inventory_status:discovered.report.status,
+    program_reads_complete:discovered.report.program_reads_complete,
+    accounts_observed:discovered.report.accounts_observed,
+    positive_token_accounts:discovered.report.positive_token_accounts,
+    observed_mints_checked:discovered.report.observed_mints_checked,
+    eligible_mints:discovered.report.eligible_mints,
+    quote_status:result.quote_status,router:result.router??null,
+    message_built:result.message_built===true,
+    fee_lamports:result.rpc_fee_lamports??null,simulation:result.simulation??null,
+    cost_coverage:result.cost_coverage,broadcast:false}));
    return reply({ok:true,...result,mode:"SHADOW_READ_ONLY",research_only:true});
   }
   // fetchHistoricalSellReceipt invokes method:"getTransaction" only,
