@@ -5,7 +5,8 @@ import {classifyV2HttpFailure} from './jupiter-v2-research.mjs';
 import {inspectNativeSolBalance} from './v2-sell-inventory-research.mjs';
 import {inspectSellInventory} from './v2-sell-readiness.mjs';
 import {auditUnsignedV0Message,COMPUTE_BUDGET_ID} from './v2-message-cost-audit.mjs';
-export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V4';
+import {researchAtomicCosts} from './v2-atomic-cost-research.mjs';
+export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V5';
 export const JUPITER_SWAP_PROGRAM='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
 const compileCodes=new Set(['ATOMIC_LOOKUP_SNAPSHOTS_CONFLICT','ATOMIC_LOOKUP_TABLE_LIMIT',
  'ATOMIC_LOOKUP_RPC_UNVERIFIED','ATOMIC_LOOKUP_ACCOUNT_UNVERIFIED','ATOMIC_LOOKUP_DATA_UNVERIFIED',
@@ -198,7 +199,7 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   build_attempts:[],failed_stage:null,provider_http_status:null,provider_reason:null,
   compiler_status:null,composition:null,route_search_attempts:[],selected_route_profile:null,
   route_search_exhausted:false,
-  simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,fee_paid:false,
+  simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,fee_paid:false,cost_audit:null,
   standalone_sell_verified:false,order_meta_aggregator_costs_verified:false,
   token_inventory_persisted:false,gate_5_of_5:'OPEN',cost_coverage:'MISSING',
   costsComplete:false,fillVerified:false,approvedForTrading:false,trade_executed:false,
@@ -213,7 +214,8 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
     typeof endpoint!=='string'||!endpoint.startsWith('https://')||typeof compile!=='function')return report;
  const start=now(),fresh=()=>now()>=start&&now()-start<=35000;
  const rpc=async(method,params)=>{
-  if(!['getBalance','getTokenAccountsByOwner','getMultipleAccounts','simulateTransaction','getFeeForMessage'].includes(method))return null;
+  if(!['getBalance','getTokenAccountsByOwner','getMultipleAccounts','simulateTransaction','getFeeForMessage',
+   'getMinimumBalanceForRentExemption','getEpochInfo'].includes(method))return null;
   try{
    const r=await fetcher(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
     signal:AbortSignal.timeout(5000),body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
@@ -345,8 +347,10 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  report.compiler_status='ATOMIC_MESSAGE_COMPILED';report.composition=safeComposition(initial.composition);
  report.message_built=true;
  if(!fresh())return stop('ATOMIC_MESSAGE_STALE');
- const params=x=>[x.transactionBase64,{encoding:'base64',commitment:'confirmed',
-  sigVerify:false,replaceRecentBlockhash:true,innerInstructions:true}];
+ const params=(x,withAccounts=false)=>[x.transactionBase64,{encoding:'base64',commitment:'confirmed',
+  sigVerify:false,replaceRecentBlockhash:true,innerInstructions:true,
+  ...(withAccounts&&x.costPlan?.verified&&x.costPlan.destinations.length>0&&x.costPlan.destinations.length<=16?
+   {accounts:{encoding:'base64',addresses:x.costPlan.destinations.map(d=>d.address)}}:{})}];
  const first=inspectSimulation(await rpc('simulateTransaction',params(initial)));
  report.simulation=first.status;
  if(!first.ok){report.failed_stage='INITIAL_SIMULATION';
@@ -363,7 +367,7 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  report.composition=safeComposition(final.composition);
  if(!fresh())return stop('ATOMIC_MESSAGE_STALE');
  const [simRpc,feeRpc]=await Promise.all([
-  rpc('simulateTransaction',params(final)),
+  rpc('simulateTransaction',params(final,true)),
   rpc('getFeeForMessage',[final.messageBase64,{commitment:'confirmed'}])]);
  const last=inspectSimulation(simRpc);report.simulation=last.status;
  if(!last.ok){report.failed_stage='FINAL_SIMULATION';
@@ -386,5 +390,16 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  report.simulation_slot=last.slot;report.fee_slot=feeSlot;report.checked_at=new Date(now()).toISOString();
  if(!audit.fee_reconciled)return stop('ATOMIC_MESSAGE_FEE_NOT_RECONCILED');
  if(!report.native_covers_stake_and_network_fee)return stop('ATOMIC_NATIVE_BELOW_STAKE_AND_MESSAGE_FEE');
+ // Optional component audit runs AFTER the original simulation/fee gates have
+ // passed. Missing cost RPC data must not erase an already proven simulation.
+ try{
+  report.cost_audit=await researchAtomicCosts({plan:final.costPlan,rpc,simulationRpc:simRpc,
+   simulationSlot:last.slot,keyBytes:final.keyBytes});
+ }catch{report.cost_audit={status:'ATOMIC_COST_DATA_UNVERIFIED',costsComplete:false,
+  actual_paid:false,standalone_sell_verified:false,gate_5_of_5:'OPEN'};}
+ if(report.cost_audit?.ata_accounts?.total_conditional_ata_reserve_lamports!=null)
+  report.cost_ledger.ata_rent='CONDITIONAL_TOP_LEVEL_ATA_RESERVES_ESTIMATED_NOT_PAID';
+ if(report.cost_audit?.transfer_fees?.status==='NO_TRANSFER_FEE_CONFIG_FOR_VERIFIED_ROUTE_MINTS')
+  report.cost_ledger.token_transfer_fee='NO_TRANSFER_FEE_CONFIG_FOR_VERIFIED_ROUTE_MINTS';
  return stop('ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
 }

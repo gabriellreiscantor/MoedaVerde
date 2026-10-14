@@ -1,5 +1,6 @@
 // Injects the project's pinned Solana SDK. No Keypair, signing or submission.
 import {JUPITER_SWAP_PROGRAM,atomicCompileError} from './v2-atomic-roundtrip-research.mjs';
+import {planAtomicCosts} from './v2-atomic-cost-research.mjs';
 const shortvecLength=n=>{let bytes=1;while(n>=128){n=Math.floor(n/128);bytes++;}return bytes;};
 function measureMessage(message){
  const messageBytes=1+3+shortvecLength(message.staticAccountKeys.length)+32*message.staticAccountKeys.length+32+
@@ -127,9 +128,16 @@ export function createAtomicCompiler(sdk){
   try{tx=new VersionedTransaction(message);wire=tx.serialize();msg=message.serialize();}
   catch{fail('ATOMIC_MESSAGE_SERIALIZATION_UNVERIFIED');}
   if(wire.length!==wireBytes||msg.length!==messageBytes)fail('ATOMIC_MESSAGE_SERIALIZATION_UNVERIFIED');
+  const keyBytes=address=>new PublicKey(address).toBytes();
+  const costPlan=planAtomicCosts({owner,builds:[buy,sell],instructions:instructions.map(ix=>({
+   programId:ix.programId.toBase58(),data:new Uint8Array(ix.data),
+   accounts:ix.keys.map(a=>({pubkey:a.pubkey.toBase58(),isSigner:a.isSigner,isWritable:a.isWritable}))})),
+   deriveAta:(holder,program,mint)=>PublicKey.findProgramAddressSync(
+    [new PublicKey(holder).toBytes(),new PublicKey(program).toBytes(),new PublicKey(mint).toBytes()],
+    new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'))[0].toBase58()});
   return {version:tx.version,allSignaturesZero:tx.signatures.every(s=>s.every(n=>n===0)),
    feePayer:message.staticAccountKeys[0].toBase58(),requiredSignatures:message.header.numRequiredSignatures,
-   swapCount:2,transactionBytes:wire.length,messageBytes:msg.length,composition,
+   swapCount:2,transactionBytes:wire.length,messageBytes:msg.length,composition,costPlan,keyBytes,
    transactionBase64:btoa(String.fromCharCode(...wire)),messageBase64:btoa(String.fromCharCode(...msg)),
    instructions:instructions.map(ix=>({programId:ix.programId.toBase58(),data:new Uint8Array(ix.data)}))};
  };

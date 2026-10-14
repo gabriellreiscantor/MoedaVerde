@@ -1461,7 +1461,16 @@ function renderAtomicRoundtrip(){
    (d.simulation_error.error_name?" · "+String(d.simulation_error.error_name):"")+
    (d.simulation_error.custom_code!=null?" · código "+String(d.simulation_error.custom_code):""):"")+
   "\nTaxa RPC da mensagem CONJUNTA: "+String(d.rpc_fee_lamports??"NÃO MEDIDA")+" lamports · taxa paga: nenhuma"+
-  "\nReservas e custos integrais da mensagem conjunta: ainda não comprovados."+
+  "\nAuditoria de custos da mensagem: "+String(d.cost_audit?.status||"NÃO COLETADA")+
+  "\nReserva condicional para ATAs ausentes: "+
+   String(d.cost_audit?.ata_accounts?.total_conditional_ata_reserve_lamports??"NÃO VERIFICADA")+" lamports · reserva, não taxa paga"+
+  (d.cost_audit?.lifecycle?"\nSequência de contas: "+String(d.cost_audit.lifecycle.creation_funding_events)+
+   " criação(ões) com financiamento · "+String(d.cost_audit.lifecycle.return_to_owner_events)+
+   " devolução(ões) condicional(is) · pico só de rent: "+String(d.cost_audit.lifecycle.peak_rent_only_lamports)+
+   " lamports · rent não devolvido na mensagem: "+String(d.cost_audit.lifecycle.rent_not_returned_to_owner_in_message_lamports):"")+
+  "\nTaxas de transferência dos tokens: "+String(d.cost_audit?.transfer_fees?.status||"NÃO VERIFICADAS")+
+  "\nContas após a simulação: "+String(d.cost_audit?.post_simulation?.status||"NÃO OBSERVADAS")+
+  "\nCustos integrais: ainda não comprovados; criações internas de contas, débitos de transferências e venda separada mantêm limites próprios."+
   "\nEsse teste usa Metis /build. Não comprova uma venda separada por /order, saldo de tokens persistido, fill ou lucro."+
   "\nPonto 5/5 permanece aberto · SHADOW ONLY.";
 }

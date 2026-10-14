@@ -41,7 +41,9 @@ function environment(options={}){
   }
   const b=JSON.parse(opts.body);calls.push(b);
   let result;
-  if(b.method==='getBalance')result=options.native??wrap(50000000);
+  const costResult=options.costRpc?.(b);
+  if(costResult!==undefined)result=costResult;
+  else if(b.method==='getBalance')result=options.native??wrap(50000000);
   else if(b.method==='getTokenAccountsByOwner')result=options.inventory??wrap([]);
   else if(b.method==='simulateTransaction'){
    assert.equal(b.params[1].sigVerify,false);assert.equal(b.params[1].replaceRecentBlockhash,true);
@@ -75,8 +77,53 @@ test('real pinned SDK composes two unsigned swaps and re-simulates with measured
  for(const flag of ['standalone_sell_verified','order_meta_aggregator_costs_verified','token_inventory_persisted',
   'costsComplete','fillVerified','approvedForTrading','trade_executed','signed','broadcast','executable'])assert.equal(report[flag],false);
  assert.equal(report.gate_5_of_5,'OPEN');assert.equal(report.cost_coverage,'PARTIAL');
- assert.equal(report.cost_ledger.ata_rent,'NOT_ASSESSED_FOR_THIS_COMPOSED_MESSAGE');
+ assert.equal(report.cost_ledger.ata_rent,'CONDITIONAL_TOP_LEVEL_ATA_RESERVES_ESTIMATED_NOT_PAID');
  for(const secret of [owner,mint,other,'fixture-key'])assert.equal(JSON.stringify(report).includes(secret),false);
+});
+test('selected SDK message drives unique ATA reserve reads and final simulated account requests',async()=>{
+ const legacy='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+  token2022='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
+  ataProgram='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+ const derive=(m,p)=>sdk.PublicKey.findProgramAddressSync([new sdk.PublicKey(owner).toBytes(),
+  new sdk.PublicKey(p).toBytes(),new sdk.PublicKey(m).toBytes()],new sdk.PublicKey(ataProgram))[0].toBase58();
+ const addresses=[derive(WSOL,legacy),derive(mint,token2022)];
+ const {report,calls}=await run({editBuild:b=>{
+  b.routePlan[0].swapInfo={ammKey:other,inputMint:b.inputMint,outputMint:b.outputMint};
+  b.setupInstructions=[[WSOL,legacy],[mint,token2022]].map(([m,p])=>({programId:ataProgram,data:'AQ==',
+   accounts:[owner,derive(m,p),owner,m,'11111111111111111111111111111111',p]
+    .map((pubkey,i)=>({pubkey,isSigner:i===0,isWritable:i<2}))}));
+ },costRpc:b=>{
+  if(b.method==='getEpochInfo')return {result:{epoch:100,absoluteSlot:123}};
+  if(b.method==='getMinimumBalanceForRentExemption')return {result:b.params[0]===165?111111:222222};
+  if(b.method==='getMultipleAccounts'){
+   if(b.params[0].includes(addresses[0]))return wrap([null,null]);
+   return wrap(b.params[0].map(m=>{
+    const bytes=Buffer.alloc(82);bytes[44]=6;bytes[45]=1;
+    return {owner:m===WSOL?legacy:token2022,executable:false,lamports:333333,
+     data:[bytes.toString('base64'),'base64']};
+   }));
+  }
+ }});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.cost_audit.status,'ATOMIC_COST_SCOPE_ESTIMATED');
+ assert.equal(report.cost_audit.ata_accounts.total_conditional_ata_reserve_lamports,'333333');
+ assert.equal(report.cost_audit.ata_accounts.duplicate_idempotent_calls,2);
+ assert.equal(report.cost_audit.lifecycle.gross_rent_funding_lamports,'333333');
+ assert.equal(report.cost_audit.transfer_fees.status,'NO_TRANSFER_FEE_CONFIG_FOR_VERIFIED_ROUTE_MINTS');
+ const simulations=calls.filter(x=>x.method==='simulateTransaction');
+ assert.equal(simulations[0].params[1].accounts,undefined);
+ assert.deepEqual(simulations[1].params[1].accounts.addresses,addresses);
+ assert.equal(report.rpc_fee_lamports,'5480');assert.equal(report.costsComplete,false);
+ for(const key of [owner,mint,WSOL,...addresses])assert.equal(JSON.stringify(report).includes(key),false);
+});
+test('cost RPC unavailability preserves the already verified simulation and message fee',async()=>{
+ const {report,calls}=await run({costRpc:b=>['getMultipleAccounts','getEpochInfo',
+  'getMinimumBalanceForRentExemption'].includes(b.method)?{error:{code:429}}:undefined});
+ assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.rpc_fee_lamports,'5480');assert.equal(report.simulation,'SIMULATED_WITHOUT_RPC_ERROR');
+ assert.equal(report.cost_audit.status,'ATOMIC_COST_SCOPE_PARTIAL');
+ assert.equal(report.cost_audit.transfer_fees.status,'ROUTE_MINT_FEE_COVERAGE_INCOMPLETE');
+ assert.equal(report.costsComplete,false);assert.equal(calls.filter(x=>x.method==='simulateTransaction').length,2);
 });
 test('invalid inputs and low or unknown SOL stop before asking Jupiter for a build',async()=>{
  for(const extra of [{owner:WSOL},{mint:WSOL},{stakeSol:0.05},{owner:mint}]){
@@ -189,7 +236,7 @@ test('real SDK resolves and reuses a valid on-chain ALT for both compilations',a
    {pubkey:mint,isSigner:false,isWritable:false});
  },lookups:lookupFixture([other,mint])});
  assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
- assert.equal(calls.filter(x=>x.method==='getMultipleAccounts').length,1);
+ assert.equal(calls.filter(x=>x.method==='getMultipleAccounts'&&x.params[0].includes(table)).length,1);
  assert.equal(messages.every(tx=>tx.message.addressTableLookups.length===1),true);
  assert.equal(report.composition.transaction_bytes,Buffer.from(messages[1].serialize()).length);
 });
@@ -219,7 +266,7 @@ test('compatible ALT prefix growth is reconciled against the real RPC account an
  },lookups:lookupFixture([other,mint])});
  assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
  assert.equal(report.composition.lookup_tables_verified,1);
- assert.equal(calls.filter(x=>x.method==='getMultipleAccounts').length,1);
+ assert.equal(calls.filter(x=>x.method==='getMultipleAccounts'&&x.params[0].includes(table)).length,1);
  assert.equal(messages.every(x=>x.message.addressTableLookups[0].readonlyIndexes.includes(1)),true);
 });
 test('conflicting ALT indexes, missing data, deactivation and warming state keep distinct failures',async()=>{
@@ -345,7 +392,7 @@ test('ALT coverage optimization reduces bytes while preserving all instruction a
  },lookups:wrap(values)});
  assert.equal(report.status,'ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
  assert.equal(report.composition.lookup_tables_requested,2);assert.equal(report.composition.lookup_tables_used,1);
- assert.equal(calls.filter(x=>x.method==='getMultipleAccounts').length,1);
+ assert.equal(calls.filter(x=>x.method==='getMultipleAccounts'&&x.params[0].includes(smallTable)).length,1);
  const tables=[smallTable,fullTable].map((key,i)=>new sdk.AddressLookupTableAccount({key:new sdk.PublicKey(key),
   state:sdk.AddressLookupTableAccount.deserialize(Buffer.from(values[i].data[0],'base64'))}));
  for(const tx of messages){
