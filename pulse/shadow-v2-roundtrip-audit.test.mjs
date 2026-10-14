@@ -70,5 +70,5 @@ test("No signing, transaction broadcast, or sell transaction assembly in audit",
  assert.match(marker,/roundtrip_cost_audit:roundtripCostAudit/);
  assert.doesNotMatch(marker,/sendRawTransaction\(|sendTransaction\(|\.sign\(|\/execute/);
  assert.match(ui,/CUSTO TOTAL E P\/L EXECUTÁVEL: NÃO VALIDADOS/);
- assert.match(ui,/a\.roundtrip_cost_audit/);
+ assert.match(ui,/r\.roundtrip_cost_audit/);
 });
