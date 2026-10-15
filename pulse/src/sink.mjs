@@ -107,7 +107,7 @@ export class AsyncColdSink {
 
     if (eventRows.length) {
       const res = await fetch(`${supabaseUrl}/rest/v1/pulse_events`, {
-        method: "POST", headers, body: JSON.stringify(eventRows)
+        method: "POST", headers, body: JSON.stringify(eventRows),signal:AbortSignal.timeout(5000)
       });
       if (!res.ok) throw new Error(`pulse_events HTTP ${res.status}`);
       this.stats.remoteWritten += eventRows.length;
@@ -115,7 +115,7 @@ export class AsyncColdSink {
 
     if (signalRows.length) {
       const res = await fetch(`${supabaseUrl}/rest/v1/pulse_signals`, {
-        method: "POST", headers, body: JSON.stringify(signalRows)
+        method: "POST", headers, body: JSON.stringify(signalRows),signal:AbortSignal.timeout(5000)
       });
       if (!res.ok) throw new Error(`pulse_signals HTTP ${res.status}`);
       this.stats.remoteWritten += signalRows.length;
@@ -141,3 +141,4 @@ export class AsyncColdSink {
     if (this.queue.length) console.error("[pulse:cold-sink] shutdown with pending remote records:", this.queue.length);
   }
 }
+

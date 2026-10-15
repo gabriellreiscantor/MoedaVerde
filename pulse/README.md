@@ -1,5 +1,9 @@
 # MoedaVerde Pulse
 
+## Captura Contínua — serviço permanente
+
+O pacote do observer agora inclui checagem de ambiente sem expor credenciais, healthchecks HTTP, encerramento controlado e build Docker com lockfile. Preparação, implantação e limites: [OBSERVER_DEPLOYMENT.md](OBSERVER_DEPLOYMENT.md). Isso não comprova implantação nem cobertura 24h. O observer permanece SHADOW, sem ordens reais.
+
 Subprojeto independente do MoedaVerde para **copy-flow scalping ultrarrápido de memecoins na Solana**.
 
 > **Não confundir com o MoedaVerde Quant (+5m).**
@@ -350,3 +354,4 @@ Uma função SHADOW de saída que utiliza service role **não confia** no `sub` 
 O núcleo de avaliação V2 rejeita `txType` explicitamente não-BUY/SELL, assinatura da própria entrada e assinaturas recentes repetidas, mesmo que sejam entregues duas vezes com timestamps diferentes pelo feed. Se o feed declarar `tokenDecimals` diferente dos seis assumidos pelo modelo, rejeita o tick. Marcas válidas registram primeiro tick, maior intervalo sem preço, atraso do primeiro tick e atraso observado do time stop. Tapes e marcas continuam esparsos; número de gaps >5s é um alerta de cobertura, **não prova stop atingido nem preenchimento on-chain**. A regra de time stop segue em 20s, só reage quando um tick posterior observado apresenta preço válido.
 
 Fechamento técnico NÃO significa experiência contínua 24/7, nem lucro líquido comprovado. O gate de evidência exige novas saídas `EXIT_V2_EXP` efetivamente persistidas com reservas e marcas e não opera dinheiro real. 
+

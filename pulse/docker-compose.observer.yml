@@ -11,6 +11,8 @@ services:
       PULSE_MODE: shadow
       PULSE_PROVIDER: pumpdev
       PULSE_CONTINUOUS_SHADOW_ENABLED: "true"
+      PULSE_REQUIRE_REMOTE_PERSISTENCE: "true"
+      PULSE_HEALTH_PORT: "8080"
       PULSE_EVENT_LOG: ./data/pulse-events.jsonl
     volumes:
       - pulse_observer_data:/app/pulse/data
@@ -25,3 +27,4 @@ services:
 
 volumes:
   pulse_observer_data:
+

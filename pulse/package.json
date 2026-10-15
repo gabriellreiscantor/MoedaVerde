@@ -9,6 +9,7 @@
     "mock": "node src/index.mjs --mock",
     "test": "node --test",
     "observer": "node --env-file=.env src/observer.mjs",
+    "observer:check": "node src/observer.mjs --check",
     "observer:mock": "node src/observer.mjs --mock"
   },
   "engines": {
@@ -21,3 +22,4 @@
     "@solana/web3.js": "1.98.4"
   }
 }
+

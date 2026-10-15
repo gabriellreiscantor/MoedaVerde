@@ -8,8 +8,16 @@ import { PumpDevListener } from "./pumpdev-listener.mjs";
 import { MockListener } from "./mock-listener.mjs";
 import { PulseRegistrySync } from "./registry-sync.mjs";
 import { selectProbeWallets } from "../../supabase/functions/pulse-benchmark-feeds/probe-rotation.mjs";
+import {inspectObserverDeployment,prepareObserverStorage,startObserverHealth} from "./observer-service.mjs";
 
-const config=loadConfig();
+const deployment=inspectObserverDeployment(process.env,{mock:process.argv.includes("--mock")});
+if(process.argv.includes("--check")){
+  console.log(JSON.stringify(deployment));
+  process.exit(deployment.ready_to_start?0:1);
+}
+if(!deployment.ready_to_start){console.error(JSON.stringify(deployment));process.exit(1);}
+let config;
+try{config=loadConfig();}catch{console.error("OBSERVER_CORE_CONFIG_INVALID");process.exit(1);}
 if (!config.mock && config.provider !== "pumpdev") throw new Error("Observer requires PULSE_PROVIDER=pumpdev");
 if (!config.mock && process.env.PULSE_CONTINUOUS_SHADOW_ENABLED !== "true")
   throw new Error("Set PULSE_CONTINUOUS_SHADOW_ENABLED=true to explicitly run SHADOW observer");
@@ -25,15 +33,17 @@ const engine=new HotDecisionEngine(config);
 const counters={events:0,pass:0,skip:0};
 let shuttingDown=false,registry=null,syncBusy=false,lastRegistryState=null;
 let listener;
+await prepareObserverStorage(config.eventLogPath);
 
 function onTrade(event, receivedMonoNs) {
   // Per-event hot path does not fetch registry or database.
   if (shuttingDown || !config.walletMap.has(event.wallet)) return;
   counters.events++;
-  sink.enqueue({kind:"event",event});
+  sink.enqueue({kind:"event",event,mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"});
   const decision=engine.decide(event,receivedMonoNs);
   if(decision.decision==="PASS")counters.pass++;else counters.skip++;
-  sink.enqueue({kind:"signal",signature:event.signature,wallet:event.wallet,mint:event.mint,decision});
+  sink.enqueue({kind:"signal",signature:event.signature,wallet:event.wallet,mint:event.mint,decision,
+    mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"});
 }
 
 listener=config.mock?new MockListener(config,onTrade):new PumpDevListener(config,onTrade);
@@ -83,15 +93,26 @@ async function synchronize() {
   }finally{syncBusy=false;}
 }
 
+let refreshInterval,healthInterval;
+const health=await startObserverHealth({...deployment.health,snapshot:()=>({
+  stopping:shuttingDown,mock:config.mock,remoteConfigured,
+  registryHealthy:lastRegistryState?.healthy===true,connected:listener.stats.connected,
+  watchedWallets:config.walletMap.size,remoteAcceptedWrites:sink.stats.remoteWritten,
+  remoteRetrying:sink.retryAttempt>0
+})});
+console.log(JSON.stringify({component:"pulse-observer-http",status:"HEALTH_LISTENING",port:health.port,
+  mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY",real_orders_enabled:false}));
+process.on("SIGTERM",()=>{shutdown("SIGTERM").then(()=>process.exit(0)).catch(()=>process.exit(1))});
+process.on("SIGINT",()=>{shutdown("SIGINT").then(()=>process.exit(0)).catch(()=>process.exit(1))});
 if(!config.mock)await synchronize();
+if(!shuttingDown){
 listener.start();
 console.log("[pulse-observer] SHADOW event/signal collection started; no real trades or continuous exits");
-
-const refreshInterval=setInterval(synchronize,60000);
-const healthInterval=setInterval(()=>{
+refreshInterval=setInterval(synchronize,60000);
+healthInterval=setInterval(()=>{
   console.log(JSON.stringify({
     component:"pulse-continuous-observer",
-    mode:"SHADOW_EVENTS_ONLY",
+    mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY",
     feed:config.mock?"mock":"pumpdev",
     connected:listener.stats.connected,
     watched_wallets:config.walletMap.size,
@@ -106,12 +127,14 @@ const healthInterval=setInterval(()=>{
     cold_queue:sink.queue.length,
     cold_written:sink.stats.written,
     cold_remote_written:sink.stats.remoteWritten,
+    remote_write_scope:"ACCEPTED_ROW_SUBMISSIONS_NOT_CONFIRMED_INSERT_COUNT",
     cold_errors:sink.stats.errors,
     persistence:remoteConfigured?"LOCAL_AND_SUPABASE":"LOCAL_ONLY",
     no_real_orders:true,
     ts:new Date().toISOString()
   }));
 },config.healthIntervalMs);
+}
 
 async function shutdown(signal) {
   if(shuttingDown)return;
@@ -119,7 +142,7 @@ async function shutdown(signal) {
   clearInterval(refreshInterval);clearInterval(healthInterval);
   listener.close();
   console.log("[pulse-observer] shutdown "+signal);
+  await health.close();
   await sink.close();
 }
-process.on("SIGTERM",()=>{shutdown("SIGTERM").then(()=>process.exit(0)).catch(()=>process.exit(1))});
-process.on("SIGINT",()=>{shutdown("SIGINT").then(()=>process.exit(0)).catch(()=>process.exit(1))});
+

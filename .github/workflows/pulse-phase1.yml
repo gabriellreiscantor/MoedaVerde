@@ -12,6 +12,15 @@ permissions:
   contents: read
 
 jobs:
+  observer-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the independent SHADOW observer image
+        run: docker build --file pulse/Dockerfile.observer --tag pulse-observer:ci .
+      - name: Exercise isolated mock liveness, persistence and shutdown without network
+        run: python3 pulse/scripts/observer-container-smoke.py pulse-observer:ci
   test:
     runs-on: ubuntu-latest
     defaults:
@@ -29,3 +38,4 @@ jobs:
           PULSE_WALLETS_JSON: '[{"address":"AArPXm8JatJiuyEffuC1un2Sc835SULa4uQqDcaGpAjV","alias":"fixture","category":"A","enabled":true,"maxCopyLatencyMs":1500}]'
           PULSE_HEALTH_INTERVAL_MS: "1000"
         run: timeout 4s npm run mock || test $? -eq 124
+
