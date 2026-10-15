@@ -1,0 +1,39 @@
+# Pulse — Railway conectado, serviço preparado, runtime pendente
+
+## Escopo autorizado
+
+O usuário aceitou avançar com a captura contínua após discutir teste gratuito e estimativa de hospedagem, e informou “conectad”. Continuamos na fase 2/5, bloco do serviço permanente, SHADOW ONLY. Não comprar, vender, assinar ou transmitir transações. A pesquisa de preço anterior não deve ser reaberta nem confundida com esta fase.
+
+## Conta e recursos conferidos
+
+Railway OAuth autenticado, conta nova registrada em 15/10/2026, um workspace pessoal e nenhum projeto prévio. Criados e relidos:
+
+| Recurso | Referência |
+|---|---|
+| Workspace | `81f7815b-2913-4090-9d50-24ed3b48c61f` |
+| Projeto privado MoedaVerde | `5a788a72-3a27-462e-92ec-1779d915c621` |
+| Ambiente production | `2b5b493e-90d5-42a9-974f-f0c7b196b189` |
+| Serviço pulse-shadow-observer | `4a646e0d-3d53-48a3-be13-25931227df36` |
+| Volume pulse-observer-data | `481f9ad2-108d-4921-a6b1-5d7c7ab8be48` |
+
+Uma réplica iad, volume 500 MB em `/app/pulse/data`, limite 0,25 GB e 0,25 vCPU; Dockerfile `pulse/Dockerfile.observer`, comando `node src/observer-launcher.mjs`, healthcheck `/health/live`, timeout 120s, sem suspensão/cron, retry de falha 3, overlap 0s e drenagem 15s. O pedido inicial de 512 MB foi recusado porque o plano atual limita 500 MB; inventário confirmou ausência de volume antes de criar o de 500 MB. Nenhum upgrade ou plano pago foi contratado. Limites de recursos não constituem teto monetário da conta.
+
+Aplicadas somente nove variáveis não sensíveis, com deploys ignorados: PORT, PULSE_CONTINUOUS_SHADOW_ENABLED, PULSE_EVENT_LOG, PULSE_HEALTH_INTERVAL_MS, PULSE_HEALTH_PORT, PULSE_MODE, PULSE_PROVIDER, PULSE_REQUIRE_REMOTE_PERSISTENCE e PULSE_SUPABASE_URL. A listagem OAuth retorna nomes, sem valores. Nenhum JWT, API key, private key ou segredo existente foi recuperado.
+
+Consulta read-only ao projeto Supabase existente confirmou um proprietário de registry, seis carteiras: uma B e cinco C habilitadas. O UUID não é incluído neste documento. Não houve alteração de schema, RLS, categorias ou regras financeiras.
+
+## Bloqueio por revisão automática
+
+Uma tentativa de configuração com `PULSE_USER_ID` do registry e `RAILWAY_RUN_UID=0` foi rejeitada. Motivo declarado: transferência do identificador privado do Supabase para Railway sem autorização explícita desse payload/destino, agravada pelo início como root. Nenhum dos dois campos foi aplicado. Não repetir nem transferir por CLI, arquivo, referência ou outro caminho até autorização clara ou alternativa materialmente mais segura que resolva o motivo.
+
+`PULSE_SUPABASE_BACKEND_KEY` está ausente no serviço novo. O plugin Supabase não fornece uma referência secreta utilizável pelo servidor Railway; não recuperar a chave existente nem pedir que seja enviada pelo chat. A configuração privada precisa ocorrer por mecanismo seguro aceito pelo usuário. Não relaxar persistência obrigatória para fazer um deploy parecer saudável.
+
+## Ajuste de implantação
+
+Railway monta volumes como root. Adicionado um launcher Node restrito ao diretório fixo, sem chown recursivo, que limpa grupos e muda GID/UID para 1000 antes de importar o observer. USER node permanece padrão da imagem. Root sem sinalização explícita/mount esperado é recusado. O smoke Docker foi ampliado para verificar PID1 UID/GID e escrita/encerramento nos dois cenários: usuário padrão e mount inicialmente root. Isso prepara uma configuração concreta para revisão; não contorna a rejeição dos campos de ambiente.
+
+Validação local após mudança: 25 testes do observer/registry/sink aprovados; JS e Python analisados sem erro sintático. Build e smoke do novo launcher ainda aguardam CI. HEAD inicial confirmado: `e50dee5dadc770ab07e9d37c01e4cdb0268a3307`. Não modificar o manifesto root do Kronos. Não declarar deploy SUCCESS, feed ativo, gravação remota, 24h medidas, execução ou lucro nesta preparação.
+
+## Próximo passo
+
+Concluir publicação e CI do launcher, conferir acesso da Railway ao repositório privado, e registrar o estado observado. Antes de iniciar: resolver autorização do UUID e bootstrap, e configurar a credencial backend diretamente no ambiente seguro. Só depois observar deployment SUCCESS, mount, liveness, registry/feed, primeira submissão aceita e inserção confirmada no banco; então registrar o horário real do início do piloto, preservando limites de cobertura e recuperação dos blocos seguintes.

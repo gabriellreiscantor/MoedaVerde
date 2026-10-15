@@ -10,5 +10,5 @@ USER node
 ENV PULSE_MODE=shadow PULSE_PROVIDER=pumpdev PULSE_REQUIRE_REMOTE_PERSISTENCE=true PULSE_HEALTH_PORT=8080
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 CMD ["node", "src/observer-healthcheck.mjs"]
-CMD ["node", "src/observer.mjs"]
+CMD ["node", "src/observer-launcher.mjs"]
 

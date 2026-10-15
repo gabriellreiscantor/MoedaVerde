@@ -28,12 +28,18 @@ O escape `PULSE_REQUIRE_REMOTE_PERSISTENCE=false` existe para investigação loc
 - Serviço independente: `pulse-shadow-observer`, **uma réplica** nesta etapa.
 - Contexto de build: raiz do repositório.
 - Dockerfile: `pulse/Dockerfile.observer`.
-- Comando padrão da imagem: `node src/observer.mjs`, diretório `/app/pulse`.
+- Comando padrão da imagem: `node src/observer-launcher.mjs`, diretório `/app/pulse`. O launcher carrega o observer somente depois de confirmar UID/GID 1000.
 - Volume persistente: `/app/pulse/data`, com permissão de escrita para o usuário `node` (UID 1000). Verificar a montagem e as permissões na hospedagem; o diretório criado na imagem não prova permissões de um volume montado.
 - Healthcheck de implantação/liveness: `/health/live`.
 - Readiness diagnóstico: `/health/ready`.
 - Keep-alive/always-on: habilitado na hospedagem; não usar suspensão por inatividade.
 - Encerramento: SIGTERM com período de drenagem de pelo menos 15 segundos.
+
+### Volume Railway e identidade do processo
+
+A documentação Railway informa que volumes são montados como root. Nesta imagem, o usuário padrão continua `node`; o processo de captura deve executar como UID/GID 1000. Para Railway, o bootstrap proposto usa `RAILWAY_RUN_UID=0` somente para verificar que `/app/pulse/data` é um diretório real, ajustar o proprietário desse diretório, remover grupos suplementares e mudar GID/UID para 1000, no mesmo PID, antes de importar o observer ou ler suas credenciais. Não faz chown recursivo, não lê arquivos do volume, não inicia feed como root e recusa root sem a combinação explícita de plataforma e mount esperado. SIGTERM continua chegando ao mesmo processo Node.
+
+O smoke Docker testa tanto o usuário padrão quanto um mount temporário inicialmente root. Em ambos exige que PID1 tenha UID/GID 1000, que o volume seja gravável pelo coletor, readiness continue negativo em MOCK e SIGTERM finalize com exit 0. Esses testes simulam as permissões da plataforma; só o runtime hospedado poderá confirmar a montagem real.
 
 No Docker Compose, o volume nomeado, o usuário não root, restart, filesystem somente leitura, tmpfs e limites já estão descritos em `pulse/docker-compose.observer.yml`. Esse arquivo requer um host Docker permanentemente disponível. Não executar o coletor permanente no workspace temporário e chamá-lo de hospedagem 24h.
 
@@ -49,6 +55,10 @@ O observer usa o registry B/C já existente e o limite de cinco carteiras por co
 
 ## Acesso à hospedagem
 
-A busca de integrações em 15/10 encontrou Railway e Render disponíveis, mas não instalados/conectados. A conexão à conta de hospedagem é necessária para criar o serviço e verificar domínio, volume, variáveis e logs. Nenhum serviço pago, chave, compra ou conta foi criado nesta entrega. Após conectar, inspecionar primeiro o projeto existente e preparar um serviço separado do Kronos; não migrar nem sobrescrever sua configuração.
+Em 15/10 o usuário conectou Railway. Foram criados o projeto privado [MoedaVerde](https://railway.com/project/5a788a72-3a27-462e-92ec-1779d915c621), ambiente production, serviço independente `pulse-shadow-observer` e volume de 500 MB em `/app/pulse/data`. Configuração preparada: uma réplica em iad, limite de 0,25 GB de memória e 0,25 vCPU, healthcheck `/health/live`, sem suspensão ou cron, drenagem de 15 segundos. Nove variáveis não sensíveis foram aplicadas. Não houve alteração do Kronos, criação de assinatura paga ou consulta ao valor de segredos.
+
+A revisão automática rejeitou aplicar `PULSE_USER_ID` obtido do Supabase junto de `RAILWAY_RUN_UID=0`: apontou ausência de autorização explícita para enviar o identificador privado a esse destino e o aumento de sensibilidade por root. Esses dois campos NÃO foram aplicados e não foram transferidos por outro caminho. O bootstrap descrito acima reduz a duração dos privilégios e está em validação, mas não representa aprovação para aplicar os campos bloqueados.
+
+`PULSE_SUPABASE_BACKEND_KEY` também não está definido. O OAuth do chat não transfere credenciais do Supabase para o runtime. Não solicitar que o usuário cole segredos no chat; eventual configuração privada deve ocorrer diretamente no ambiente seguro da hospedagem. Não declarar coleta iniciada, feed conectado, escrita remota ou piloto de 24h sem prova desses estados.
 
 Documentação primária consultada em 15/10/2026: [Railway healthchecks](https://docs.railway.com/deployments/healthchecks), [volumes](https://docs.railway.com/volumes/reference), [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code). A documentação atual de Railway informa que novos serviços não devem usar os manifests legados `railway.toml`/`railway.json`; a configuração antiga do Kronos foi preservada. Configurar o novo serviço pela integração suportada ou por IaC própria após identificar o projeto correto.
