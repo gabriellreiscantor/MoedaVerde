@@ -6,7 +6,8 @@ import {inspectNativeSolBalance} from './v2-sell-inventory-research.mjs';
 import {inspectSellInventory} from './v2-sell-readiness.mjs';
 import {auditUnsignedV0Message,COMPUTE_BUDGET_ID} from './v2-message-cost-audit.mjs';
 import {researchAtomicCosts} from './v2-atomic-cost-research.mjs';
-export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V7';
+import {auditSimulationCash,summarizeMessageCosts} from './v2-simulation-cash-audit.mjs';
+export const ATOMIC_VERSION='JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V8';
 export const JUPITER_SWAP_PROGRAM='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
 const compileCodes=new Set(['ATOMIC_LOOKUP_SNAPSHOTS_CONFLICT','ATOMIC_LOOKUP_TABLE_LIMIT',
  'ATOMIC_LOOKUP_RPC_UNVERIFIED','ATOMIC_LOOKUP_ACCOUNT_UNVERIFIED','ATOMIC_LOOKUP_DATA_UNVERIFIED',
@@ -191,14 +192,15 @@ function inspectSimulation(rpc){
   return {status:'ATOMIC_SIMULATION_COMPUTE_UNVERIFIED',ok:false};
  return {status:'SIMULATED_WITHOUT_RPC_ERROR',ok:true,used_cu:v.unitsConsumed,slot:r.context.slot};
 }
-async function isolatedSellResearch({owner,sell,inventory,compile,rpc,limit,simulationSlot,fresh}){
- const report={version:'ISOLATED_METIS_SELL_MESSAGE_FEE_V1',
+async function isolatedSellResearch({owner,sell,inventory,nativeLamports,compile,rpc,costRpc,limit,simulationSlot,fresh}){
+ const report={version:'ISOLATED_METIS_SELL_MESSAGE_FEE_V2',
   status:'ISOLATED_SELL_ADAPTER_UNAVAILABLE',scope:'SINGLE_METIS_BUILD_SELL_MESSAGE_NOT_ORDER',
   amount_basis:'MINIMUM_BUY_OUTPUT_FROM_ATOMIC_QUOTE_NOT_ONCHAIN_HOLDINGS',
   inventory_condition:inventory?.balance_proven&&inventory.token_raw==='0'?
    'BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY':'INVENTORY_UNVERIFIED',
   message_built:false,simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,
-  network_and_priority_only:true,rent_assessed:false,actual_fee_paid:false,
+  cost_audit:null,cash_audit:null,cost_summary:null,
+  network_and_priority_only:true,rpc_fee_scope:'NETWORK_AND_PRIORITY_ONLY',rent_assessed:false,actual_fee_paid:false,
   compute_budget_basis:'ATOMIC_MEASURED_LIMIT_WITH_SELL_BUILD_UNIT_PRICE',
   order_meta_aggregator_costs_verified:false,standalone_sell_verified:false,
   approvedForTrading:false,costsComplete:false,fillVerified:false,signed:false,broadcast:false};
@@ -229,6 +231,23 @@ async function isolatedSellResearch({owner,sell,inventory,compile,rpc,limit,simu
  report.simulated_compute_scope=simulation.ok?'COMPLETED_VM_SIMULATION':
   'FAILED_OR_UNAVAILABLE_SIMULATION_NOT_SUCCESSFUL_SELL_CU';
  report.quote_still_fresh=fresh();
+ // Failed SELL simulation must never supply a completed execution ledger.
+ // Its own ATA requirements can still be estimated from conditional chain state.
+ const anchor=Number.isSafeInteger(simRpc?.result?.context?.slot)&&simRpc.result.context.slot>0?
+  simRpc.result.context.slot:simulationSlot;
+ try{report.cost_audit=await researchAtomicCosts({plan:message.costPlan,rpc:costRpc,
+   simulationRpc:simRpc,simulationSlot:anchor,keyBytes:message.keyBytes,
+   compileSizeProbe:message.compileToken2022SizeProbe});}
+ catch{report.cost_audit={status:'ATOMIC_COST_DATA_UNVERIFIED',costsComplete:false,actual_paid:false};}
+ report.rent_assessed=report.cost_audit?.ata_accounts?.total_conditional_ata_reserve_lamports!=null;
+ report.reserve_scope='CONDITIONAL_CHAIN_ATAS_FOR_THIS_SINGLE_SELL_NOT_SUCCESSFUL_EXECUTION';
+ report.cash_audit=auditSimulationCash({context:message.cashContext,simulationRpc:simRpc,
+  feeLamports:report.fee_breakdown?.fee_reconciled?report.rpc_fee_lamports:null});
+ report.cost_summary=summarizeMessageCosts({feeLamports:report.fee_breakdown?.fee_reconciled?
+  report.rpc_fee_lamports:null,costAudit:report.cost_audit,cashAudit:report.cash_audit,
+  stakeLamports:'0',nativeLamports});
+ report.cost_summary.required_token_input_is_excluded_from_native_budget=true;
+ report.quote_still_fresh=fresh();
  // Even an unexpected successful simulation cannot promote an initial ZERO
  // inventory snapshot into owned tokens. No balance overrides or fabricated state.
  report.status=simulation.ok&&report.inventory_condition==='BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY'?
@@ -245,7 +264,8 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   build_attempts:[],failed_stage:null,provider_http_status:null,provider_reason:null,
   compiler_status:null,composition:null,route_search_attempts:[],selected_route_profile:null,
   route_search_exhausted:false,
-  simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,fee_paid:false,cost_audit:null,isolated_sell:null,
+  simulation:'NOT_ATTEMPTED',simulation_error:null,rpc_fee_lamports:null,fee_paid:false,
+  cost_audit:null,cash_audit:null,cost_summary:null,isolated_sell:null,
   standalone_sell_verified:false,order_meta_aggregator_costs_verified:false,
   token_inventory_persisted:false,gate_5_of_5:'OPEN',cost_coverage:'MISSING',
   costsComplete:false,fillVerified:false,approvedForTrading:false,trade_executed:false,
@@ -437,13 +457,23 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
  report.simulation_slot=last.slot;report.fee_slot=feeSlot;report.checked_at=new Date(now()).toISOString();
  if(!audit.fee_reconciled)return stop('ATOMIC_MESSAGE_FEE_NOT_RECONCILED');
  if(!report.native_covers_stake_and_network_fee)return stop('ATOMIC_NATIVE_BELOW_STAKE_AND_MESSAGE_FEE');
+ const costCache=new Map();
+ const costRpc=(method,args)=>{
+  const cacheKey=JSON.stringify([method,args]);
+  if(!costCache.has(cacheKey)){
+   if(costCache.size>=32)return Promise.resolve({error:{kind:'COST_RESEARCH_RPC_BUDGET_EXHAUSTED'}});
+   costCache.set(cacheKey,rpc(method,args));
+  }
+  return costCache.get(cacheKey);
+ };
+ report.cash_audit=auditSimulationCash({context:final.cashContext,simulationRpc:simRpc,feeLamports:fee});
  // Optional component audit runs AFTER the original simulation/fee gates have
  // passed. Missing cost RPC data must not erase an already proven simulation.
  try{
   const results=await Promise.allSettled([
-   researchAtomicCosts({plan:final.costPlan,rpc,simulationRpc:simRpc,
+   researchAtomicCosts({plan:final.costPlan,rpc:costRpc,simulationRpc:simRpc,
     simulationSlot:last.slot,keyBytes:final.keyBytes,compileSizeProbe:final.compileToken2022SizeProbe}),
-   isolatedSellResearch({owner,sell,inventory:report.initial_token_inventory,compile,rpc,
+   isolatedSellResearch({owner,sell,inventory:report.initial_token_inventory,nativeLamports:report.native_sol.lamports,compile,rpc,costRpc,
     limit,simulationSlot:last.slot,fresh})]);
   report.cost_audit=results[0].status==='fulfilled'?results[0].value:
    {status:'ATOMIC_COST_DATA_UNVERIFIED',costsComplete:false,actual_paid:false};
@@ -457,5 +487,12 @@ export async function researchAtomicRoundtrip({owner,mint,stakeSol,endpoint,key,
   report.cost_ledger.token_transfer_fee='NO_TRANSFER_FEE_CONFIG_FOR_VERIFIED_ROUTE_MINTS';
  if(report.isolated_sell?.fee_breakdown?.fee_reconciled)
   report.cost_ledger.standalone_sell_fee='ISOLATED_METIS_MESSAGE_NETWORK_FEE_ESTIMATED_NOT_ORDER_OR_COMPLETE_SELL_COST';
+ report.cost_summary=summarizeMessageCosts({feeLamports:fee,costAudit:report.cost_audit,
+  cashAudit:report.cash_audit,stakeLamports:spend,nativeLamports:report.native_sol.lamports});
+ report.cost_research_rpc_requests=costCache.size;
+ report.cost_ledger.native_vm_cash=report.cash_audit?.balances_reconciled?
+  'SAME_VM_NATIVE_BALANCE_CHANGE_RECONCILED':'VM_BALANCE_EVIDENCE_UNAVAILABLE';
+ report.cost_ledger.inner_native_movements=report.cash_audit?.trace_reconciled?
+  'KNOWN_NATIVE_MOVEMENTS_RECONCILE_TO_VM':'INNER_MOVEMENT_TRACE_PARTIAL_OR_UNAVAILABLE';
  return stop('ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR');
 }

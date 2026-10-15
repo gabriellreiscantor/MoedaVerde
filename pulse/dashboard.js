@@ -1471,6 +1471,18 @@ function renderAtomicRoundtrip(){
    " lamports · rent não devolvido na mensagem: "+String(d.cost_audit.lifecycle.rent_not_returned_to_owner_in_message_lamports):"")+
   "\nTaxas de transferência dos tokens: "+String(d.cost_audit?.transfer_fees?.status||"NÃO VERIFICADAS")+
   "\nContas após a simulação: "+String(d.cost_audit?.post_simulation?.status||"NÃO OBSERVADAS")+
+  "\nConciliação de SOL na mesma VM: "+String(d.cash_audit?.status||"NÃO COLETADA")+
+  " · movimentos internos: "+String(d.cash_audit?.trace_status||"NÃO COLETADOS")+
+  (d.cash_audit?.balances_reconciled?"\nDébito de caixa na VM: "+String(d.cash_audit.owner_native_cash_debit_lamports)+
+   " lamports · variação nas ATAs verificadas: "+String(d.cash_audit.owned_ata_address_lamports_delta??"NÃO VERIFICADA")+
+   " · restante após taxa e variação das ATAs: "+String(d.cash_audit.owner_cash_debit_less_fee_and_ata_delta??"NÃO VERIFICADO")+
+   " (não é lucro; tokens residuais não avaliados)":"")+
+  (d.cash_audit?.known_movements?"\nFinanciamento de ATAs identificado nas instruções: "+
+   String(d.cash_audit.known_movements.owner_ata_funding_lamports)+" lamports · devolução desse financiamento na VM: "+
+   String(d.cash_audit.known_movements.owner_message_funded_ata_returns_lamports??"NÃO CONCILIADA"):"")+
+  (d.cost_summary?.stake_plus_network_and_conditional_rent_lamports!=null?
+   "\nEntrada + rede + pico condicional de rent: "+String(d.cost_summary.stake_plus_network_and_conditional_rent_lamports)+
+   " lamports · soma dos componentes conhecidos, não custo integral":"")+
   (d.cost_audit?.diagnostics?"\nVerificação da reserva: contas="+String(d.cost_audit.diagnostics.ata_rpc_status)+
    (d.cost_audit.diagnostics.ata_rpc_http_status?" (HTTP "+String(d.cost_audit.diagnostics.ata_rpc_http_status)+")":"")+
    " · pendências nas instruções="+String(d.cost_audit.diagnostics.unresolved_calls)+
@@ -1483,6 +1495,11 @@ function renderAtomicRoundtrip(){
    (d.cost_audit.diagnostics.ata_sizes_unverified>0?" · pendência: dimensão ou rent de conta Token-2022 não confirmado":""):"")+
   "\nVenda isolada Metis: "+String(d.isolated_sell?.status||"NÃO AVALIADA")+
   " · taxa da mensagem isolada: "+String(d.isolated_sell?.rpc_fee_lamports??"NÃO MEDIDA")+" lamports (estimada, não paga)"+
+  "\nReserva de ATAs da mensagem SELL isolada: "+String(d.isolated_sell?.cost_audit?.ata_accounts?.total_conditional_ata_reserve_lamports??"NÃO VERIFICADA")+
+   " lamports · condicional, sem persistência de tokens"+
+  (d.isolated_sell?.cost_summary?.stake_plus_network_and_conditional_rent_lamports!=null?
+   "\nRede + pico condicional de contas da saída: "+String(d.isolated_sell.cost_summary.stake_plus_network_and_conditional_rent_lamports)+
+   " lamports · exige também o inventário do token; não é custo integral":"")+
   (d.isolated_sell?"\nCondição da venda isolada: "+String(d.isolated_sell.inventory_condition||"NÃO VERIFICADA")+
    " · simulação: "+String(d.isolated_sell.simulation||"NÃO REALIZADA")+
    " · escopo: Metis /build; custos de /order continuam separados":"")+

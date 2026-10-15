@@ -54,8 +54,8 @@ function environment(options={}){
    const swaps=tx.message.compiledInstructions.filter(ix=>tx.message.staticAccountKeys[ix.programIdIndex]?.toBase58()===JUPITER_SWAP_PROGRAM);
    assert.ok([1,2].includes(swaps.length));
    if(swaps.length===1){
-    isolatedMessages.push(tx);result=options.isolatedSimulation??wrap({err:{InstructionError:[2,{Custom:1}]},unitsConsumed:10000});
-   }else{messages.push(tx);result=options.simulation??wrap({err:null,unitsConsumed:200000});}
+    isolatedMessages.push(tx);result=options.isolatedSimulation??options.simulationForMessage?.(tx,1)??wrap({err:{InstructionError:[2,{Custom:1}]},unitsConsumed:10000});
+   }else{messages.push(tx);result=options.simulation??options.simulationForMessage?.(tx,2)??wrap({err:null,unitsConsumed:200000});}
   }else if(b.method==='getFeeForMessage'){
    const message=sdk.VersionedMessage.deserialize(Buffer.from(b.params[0],'base64'));
    const swaps=message.compiledInstructions.filter(ix=>message.staticAccountKeys[ix.programIdIndex]?.toBase58()===JUPITER_SWAP_PROGRAM);
@@ -252,6 +252,14 @@ test('selected SDK message drives unique ATA reserve reads and final simulated a
  assert.equal(report.cost_audit.ata_accounts.duplicate_idempotent_calls,2);
  assert.equal(report.cost_audit.lifecycle.gross_rent_funding_lamports,'333333');
  assert.equal(report.cost_audit.transfer_fees.status,'NO_TRANSFER_FEE_CONFIG_FOR_VERIFIED_ROUTE_MINTS');
+ assert.equal(report.isolated_sell.rent_assessed,true);
+ assert.equal(report.isolated_sell.cost_audit.ata_accounts.total_conditional_ata_reserve_lamports,'333333');
+ assert.equal(report.isolated_sell.cost_summary.stake_plus_network_and_conditional_rent_lamports,'338813');
+ assert.equal(report.isolated_sell.cost_summary.required_token_input_is_excluded_from_native_budget,true);
+ assert.equal(report.isolated_sell.cash_audit.status,'VM_CASH_FAILED_SIMULATION_NOT_A_COMPLETED_SELL');
+ assert.equal(report.isolated_sell.standalone_sell_verified,false);
+ assert.equal(calls.filter(x=>x.method==='getMinimumBalanceForRentExemption').length,2);
+ assert.equal(calls.filter(x=>x.method==='getEpochInfo').length,1);
  const simulations=calls.filter(x=>x.method==='simulateTransaction');
  assert.equal(simulations[0].params[1].accounts,undefined);
  assert.deepEqual(simulations[1].params[1].accounts.addresses,addresses);
@@ -266,6 +274,28 @@ test('cost RPC unavailability preserves the already verified simulation and mess
  assert.equal(report.cost_audit.status,'ATOMIC_COST_SCOPE_PARTIAL');
  assert.equal(report.cost_audit.transfer_fees.status,'ROUTE_MINT_FEE_COVERAGE_INCOMPLETE');
  assert.equal(report.costsComplete,false);assert.equal(calls.filter(x=>x.method==='simulateTransaction').length,3);
+ assert.equal(report.isolated_sell.cost_audit.status,'ATOMIC_COST_SCOPE_PARTIAL');
+ assert.equal(report.isolated_sell.rpc_fee_lamports,'5480');
+ assert.equal(report.isolated_sell.rent_assessed,true); // this fixture has no explicit ATA calls
+ assert.equal(report.isolated_sell.cost_audit.ata_accounts.total_conditional_ata_reserve_lamports,'0');
+});
+test('root laboratory uses same-VM balances and keeps failed isolated SELL outside the execution ledger',async()=>{
+ const {report}=await run({simulationForMessage:(tx,swaps)=>{
+  if(swaps===1)return wrap({err:{InstructionError:[2,{Custom:6025}]},unitsConsumed:10000});
+  const instructions=sdk.TransactionMessage.decompile(tx.message).instructions;
+  const limit=instructions.find(x=>x.programId.toBase58()==='ComputeBudget111111111111111111111111111111'&&x.data[0]===2).data.readUInt32LE(1);
+  const fee=5000+Math.ceil(limit*2000/1000000);
+  const pre=tx.message.staticAccountKeys.map((x,i)=>i===0?50000000:1),post=[...pre];post[0]-=fee;
+  return wrap({err:null,unitsConsumed:200000,fee,preBalances:pre,postBalances:post,
+   preTokenBalances:[],postTokenBalances:[],innerInstructions:[],loadedAddresses:{writable:[],readonly:[]}});
+ }});
+ assert.equal(report.cash_audit.balances_reconciled,true);assert.equal(report.cash_audit.trace_reconciled,true);
+ assert.equal(report.cost_summary.vm_owner_cash_debit_lamports,'5480');
+ assert.equal(report.cost_summary.stake_plus_network_and_conditional_rent_lamports,'10005480');
+ assert.equal(report.cost_summary.isolated_sell_fee_added_to_atomic_fee,false);
+ assert.equal(report.isolated_sell.cash_audit.balances_reconciled,false);
+ assert.equal(report.isolated_sell.cash_audit.owner_native_cash_debit_lamports,null);
+ assert.equal(report.gate_5_of_5,'OPEN');assert.equal(report.costsComplete,false);
 });
 test('RPC HTTP rejection survives sanitization as a cost diagnostic without discarding atomic proof',async()=>{
  const ataProgram='ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',

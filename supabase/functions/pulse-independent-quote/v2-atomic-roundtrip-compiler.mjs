@@ -2,6 +2,21 @@
 import {JUPITER_SWAP_PROGRAM,atomicCompileError} from './v2-atomic-roundtrip-research.mjs';
 import {planAtomicCosts} from './v2-atomic-cost-research.mjs';
 import {TOKEN_2022_PROGRAM} from './v2-mint-research.mjs';
+export function createSimulationCashContext(sdk,{owner,transaction,lookupTables=[]}={}){
+ const message=transaction.message,keys=message.getAccountKeys({addressLookupTableAccounts:lookupTables});
+ const decoded=sdk.TransactionMessage.decompile(message,{addressLookupTableAccounts:lookupTables});
+ const accountKeys=Array.from({length:keys.length},(_,i)=>keys.get(i).toBase58());
+ const loaded=keys.accountKeysFromLookups??{writable:[],readonly:[]};
+ return {verified:transaction.version===0&&message.header.numRequiredSignatures===1&&
+   accountKeys[0]===owner&&transaction.signatures.every(s=>s.every(n=>n===0)),owner,accountKeys,
+  writable:accountKeys.map((_,i)=>message.isAccountWritable(i)),
+  loadedAddresses:{writable:loaded.writable.map(x=>x.toBase58()),readonly:loaded.readonly.map(x=>x.toBase58())},
+  instructions:decoded.instructions.map(ix=>({programId:ix.programId.toBase58(),
+   accounts:ix.keys.map(x=>x.pubkey.toBase58()),data:new Uint8Array(ix.data)})),
+  deriveAta:(holder,program,mint)=>sdk.PublicKey.findProgramAddressSync(
+   [holder,program,mint].map(x=>new sdk.PublicKey(x).toBytes()),
+   new sdk.PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'))[0].toBase58()};
+}
 // Fixed read-only Token-2022 getter. No ATA creation, transfer or swap.
 // Opcode 21 + ImmutableOwner extension tag 7, matching the ATA program.
 export function createToken2022SizeProbe(sdk,{owner,mint,blockhash='11111111111111111111111111111111'}={}){
@@ -160,6 +175,7 @@ export function createAtomicCompiler(sdk){
   return {version:tx.version,allSignaturesZero:tx.signatures.every(s=>s.every(n=>n===0)),
    feePayer:message.staticAccountKeys[0].toBase58(),requiredSignatures:message.header.numRequiredSignatures,
    swapCount:expectedSwaps,transactionBytes:wire.length,messageBytes:msg.length,composition,costPlan,keyBytes,
+   cashContext:createSimulationCashContext(sdk,{owner,transaction:tx,lookupTables:tables}),
    compileToken2022SizeProbe:mint=>createToken2022SizeProbe(sdk,{owner,mint,blockhash:message.recentBlockhash}),
    transactionBase64:btoa(String.fromCharCode(...wire)),messageBase64:btoa(String.fromCharCode(...msg)),
    instructions:instructions.map(ix=>({programId:ix.programId.toBase58(),data:new Uint8Array(ix.data)}))};
