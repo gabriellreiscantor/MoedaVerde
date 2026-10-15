@@ -108,3 +108,42 @@ Publicado no commit de código **`357b3aaaef1b60414d5e4adf7fa682d8f49a6bfe`**. E
 A resposta RPC real de ATA create/close do slot 457105046, já coletada no ciclo anterior, também foi reprocessada pelo novo auditor: caixa e trace conciliados, débito 5000 e todos os diagnósticos inválidos/divergentes zero. **Reprocessamento da mesma amostra, não nova simulação, nova rota Jupiter nem nova coleta do usuário.**
 
 A coleta autenticada **LAB_V9 sobre a rota Jupiter ainda não está verificada** neste checkpoint. A sessão protegida do usuário em Resultados executa a coleta ao atualizar; não acessar JWT, reduzir auth, comprar inventário ou repetir o BUY antigo para contornar isso. Não anunciar 5/5 por correção, teste ou deploy. Próxima análise: comparar `vm_trace_diagnostics` e `vm_native_movements`, distinguir falha de leitura de alteração de saldo realmente não modelada, e manter o quinto ponto aberto enquanto houver atribuição pendente.
+
+## LAB_V9 confirmado — conciliação interna concluída
+
+Usuário informou nova atualização. Coleta autenticada `PULSE_V2_ATOMIC_ROUNDTRIP` em **2026-10-15 04:57:10.901 UTC / 00:57:10.901 de Cuiabá**, LAB_V9. Edge viva reverificada: **v41 ACTIVE, JWT=true, 21 fontes**. Nenhum novo deploy, teste manual de BUY, assinatura ou envio foi necessário para esta confirmação.
+
+**Resultado:** mensagem conjunta Metis BUY→SELL compilada, 38 contas e 1083 bytes; dois builds HTTP 200, simulação sem erro. `VM_NATIVE_BALANCES_RECONCILED` e **`KNOWN_NATIVE_MOVEMENTS_RECONCILE_TO_VM`**. Quarenta e seis instruções internas, onze movimentos conhecidos e dois CloseAccount. Todas as contagens inválidas e todos os saldos divergentes são **zero**; catorze instruções opacas preservadas sem interpretar seus eventos como transferências. A nova coleta comprova que o trace passou; não isola qual limitação causou a coleta V8 anterior, pois mensagens/tempo/estado podem variar.
+
+| Evidência desta coleta | Lamports |
+|---|---:|
+| Taxa conjunta VM/RPC, estimada e não paga | 8136 |
+| Reserva condicional de ATAs únicas, quatro dimensões verificadas | 6050280 |
+| Financiamento de ATAs identificado nas instruções, incluindo recriações | 7538720 |
+| Devolução ao owner do financiamento dessas ATAs | 2976880 |
+| Lamports retidos nos endereços de ATAs verificados | 4561840 |
+| Criação de outros endereços financiada pelo owner | 1346200 |
+| Variação final nesses outros endereços financiados | 1346200 |
+| Saídas brutas conhecidas do owner | 18884920 |
+| Entradas brutas conhecidas no owner, por CloseAccount | 12649781 |
+| Parte do CloseAccount além do financiamento de ATA desta mensagem | 9672901 |
+| Débito nativo final do owner na mesma VM | 6243275 |
+| Restante de caixa após rede e deltas dos endereços financiados | 327099 |
+| Pico reconstruído dos movimentos conhecidos, com taxa | 17404616 |
+| Taxa própria estimada da mensagem SELL isolada | 8136 |
+| Reserva condicional própria do SELL isolado | 4536440 |
+
+Quatro identidades verificadas por aritmética BigInt sobre os valores do log:
+
+- Caixa: 18884920 − 12649781 + 8136 = **6243275**.
+- ATAs: 7538720 − 2976880 = **4561840**.
+- Decomposição nativa: 8136 + 4561840 + 1346200 + 327099 = **6243275**.
+- Pico conhecido desta amostra: entrada 10000000 + taxa 8136 + rent 6050280 + criação não-ATA 1346200 = **17404616**.
+
+O quadro conservador anterior de entrada+rede+rent, **16058416**, exclui explicitamente a criação não-ATA; não o chamar de capital integral. O pico acima cobre somente movimentos conhecidos e não prova ausência de escritas diretas intermediárias que se anulem. O financiamento não-ATA não é chamado de taxa nem de capital recuperável; o restante 327099 não é lucro, pois tokens residuais não foram avaliados. Não contar de novo prioridade, taxas já incluídas nas quotes ou a taxa de uma mensagem SELL separada.
+
+As três verificações técnicas desta rodada estão confirmadas no escopo observado: **(1)** movimentos internos conhecidos conciliados, **(2)** fee e reserva condicionais próprias da venda isolada, **(3)** quadro final de caixa reconciliado. Essa conclusão **não** significa custos integrais ou execução comprovada.
+
+**Bloqueio remanescente do Preço Executável:** venda independente da carteira de laboratório sem inventário inicial positivo do token. O SELL isolado permanece `ISOLATED_SELL_FEE_ESTIMATED_EXECUTION_BLOCKED`, com `BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY`; simulação própria InstructionError(5, Custom6025), sem ledger de execução admitido. Não interpretar o código Custom como motivo comprovado além do diagnóstico explícito de inventário. A ausência de token é distinta do saldo nativo de SOL. Metis /build não passa a ser /order, venda isolada concluída ou fill.
+
+**Preço Executável permanece 4/5 no critério estrito atual; a auditoria desta simulação terminou.** Não reabrir a pendência do parser sem nova evidência nem pedir que o usuário repita o BUY antigo. Não renomear silenciosamente o objetivo para afirmar 5/5 de execução. O possível fechamento de 5/5 exclusivamente como pesquisa/readiness exige escopo explícito; não equivale à comprovação de uma venda independente. Todos os indicadores de custos integrais, fill, aprovação para negociação, assinatura e broadcast permanecem false. A etapa operacional depende de inventário real autorizado; não criar esse inventário, comprar tokens ou recuperar credenciais por conta própria.
