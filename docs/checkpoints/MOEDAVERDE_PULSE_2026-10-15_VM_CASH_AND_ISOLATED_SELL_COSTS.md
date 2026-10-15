@@ -62,6 +62,8 @@ Fontes primárias: documentação oficial Solana `simulateTransaction` (incluind
 
 ## Publicação e limite atual
 
-Publicar main e Edge com **21 fontes**, incluindo o novo módulo, preservando JWT=true. Conferir igualdade de fontes, CI/Vercel, JavaScript público e rejeição anônima HTTP 401.
+Publicado no commit de código **`5588516d8a1df6fe97c816e1d8212b1e58809310`**. Edge **v40 ACTIVE**, publicada em **2026-10-15 04:36:28.833 UTC / 00:36:28 de Cuiabá**, JWT=true, **21 fontes integralmente iguais** ao payload conferido. GitHub Actions `Pulse Phase 1` e `Pulse SHADOW tests` concluídos com sucesso nesse SHA; Vercel success. JavaScript público HTTP 200, **176389 bytes**, idêntico ao arquivo validado, SHA-256 `e7c0a90cb59edae4bfe18f275000ed3e6581978a1757dc5d0babcf2f5e467710`. Chamada anônima HTTP 401.
+
+Consulta pontual de logs entre a publicação e **04:37:49 UTC** não retornou nova coleta do laboratório. Isso não prova ausência de interação do usuário. A coleta protegida usa a sessão do painel ao atualizar Resultados e executa os novos campos automaticamente.
 
 As três verificações estão implementadas e o mecanismo de caixa tem prova RPC real independente. **A primeira coleta autenticada LAB_V8 sobre uma rota Jupiter selecionada ainda precisa ser conferida**; não atribuir números fictícios ao novo quadro. O quinto ponto não é encerrado por código/testes/deploy. O escopo de custos pesquisados e os limites da venda bloqueada continuam explícitos; `costsComplete=false`, `approvedForTrading=false`, `signed=false`, `broadcast=false`, sem fill ou lucro.
