@@ -45,3 +45,15 @@ A origem repo/branch/SHA foi somente preparada no Railway, patch `dd77f7ef-530e-
 ## Próximo passo
 
 Publicação e CI do launcher concluídos; evidências registradas. Antes de iniciar: resolver autorização do UUID e bootstrap, e configurar a credencial backend diretamente no ambiente seguro. Depois aplicar a origem preparada e confirmar acesso da Railway ao repositório privado. Só então observar deployment SUCCESS, mount, liveness, registry/feed, primeira submissão aceita e inserção confirmada no banco; registrar o horário real do início do piloto, preservando limites de cobertura e recuperação dos blocos seguintes. Nenhuma coleta deste novo serviço começou nesta entrega.
+
+## Atualização após autorização específica do usuário
+
+O usuário respondeu **“sim”** em 15/10/2026 às 04:16:10 America/Cuiaba à pergunta que descrevia o envio do identificador interno Supabase para este serviço Railway e o preparo inicial do disco como root seguido de queda de privilégios. Essa autorização resolveu o motivo da rejeição anterior. `PULSE_USER_ID` e `RAILWAY_RUN_UID` foram aplicados com deploys ignorados e sua presença foi confirmada por nova listagem OAuth, sem expor valores. A mesma listagem confirmou que `PULSE_SUPABASE_BACKEND_KEY` continua ausente. Não solicitar a autorização dos dois campos novamente.
+
+O serviço tem agora onze variáveis configuradas, além das variáveis fornecidas pela plataforma. Origem ainda apenas preparada e deployment inexistente. Não iniciar um deploy conhecido como incompleto, não simular saúde com MOCK em produção e não trocar a persistência obrigatória por modo local.
+
+Ao conferir a instrução de configuração privada, a documentação primária atual do Supabase confirmou que as chaves Secret modernas não são JWTs e devem ser enviadas em `apikey`, não Bearer. Adicionado helper compartilhado entre registry e sink: `sb_secret_...` somente em apikey; backend legado preservado; Publishable explicitamente recusada. Nenhuma chave real foi lida, gerada, rotacionada ou copiada; testes usam somente fixtures. Não houve mudança no JWT das funções, RLS, schema, categorias ou modo financeiro.
+
+Validação local desse ajuste: **28 testes aprovados**, zero falhas ou cancelamentos. Inclui três novos contratos de integração de headers nas leituras do registry e nos dois POSTs do sink, com transporte mock e recusa de chave pública antes de qualquer request. Código preparado para publicação e CI; a evidência final será registrada após a execução.
+
+Pendência atual: configurar a credencial backend diretamente nas Variables do serviço Railway, pelo usuário, sem passá-la no chat. A conexão OAuth não disponibiliza essa credencial ao servidor. Depois conferir apenas sua presença, aplicar a origem testada e observar o primeiro deployment/registro reais antes de marcar o piloto iniciado. A autorização já obtida não permite recuperar um segredo antigo nem ampliar o escopo para trades.

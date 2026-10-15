@@ -1,5 +1,6 @@
 import { mkdir, appendFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import {supabaseBackendHeaders} from './supabase-backend-headers.mjs';
 
 export class AsyncColdSink {
   constructor(config) {
@@ -100,8 +101,7 @@ export class AsyncColdSink {
 
     const headers = {
       "Content-Type": "application/json",
-      apikey: supabaseBackendKey,
-      Authorization: `Bearer ${supabaseBackendKey}`,
+      ...supabaseBackendHeaders(supabaseBackendKey),
       Prefer: "resolution=ignore-duplicates,return=minimal"
     };
 

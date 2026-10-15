@@ -1,4 +1,5 @@
 import { selectProbeWallets, MAX_PROBE_WALLETS } from "../../supabase/functions/pulse-benchmark-feeds/probe-rotation.mjs";
+import {supabaseBackendHeaders} from './supabase-backend-headers.mjs';
 
 // Cold-path registry sync: no DB read is performed during websocket callbacks.
 // On extended database failure, fail closed by unsubscribing ALL wallets.
@@ -37,7 +38,7 @@ export class PulseRegistrySync {
     try {
       const res = await this.request(this.url+"/rest/v1/pulse_wallets?"+q, {
         method:"GET",
-        headers:{apikey:this.key,Authorization:"Bearer "+this.key},
+        headers:supabaseBackendHeaders(this.key),
         signal:AbortSignal.timeout(8000),
       });
       if (!res?.ok) throw new Error("WALLET_REGISTRY_HTTP_"+(res?.status||"NO_RESPONSE"));
@@ -64,3 +65,4 @@ export class PulseRegistrySync {
       lastError:this.lastError,totalFetched:this.lastCount,fetchErrors:this.errors };
   }
 }
+
