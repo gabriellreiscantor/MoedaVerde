@@ -28,7 +28,15 @@ function normalize(ix,keys){
  if(!Array.isArray(accounts)||accounts.length>256)return null;
  const resolved=accounts.map(x=>Number.isInteger(x)?keys[x]:x);
  if(resolved.some(x=>!key(x)||!keys.includes(x)))return null;
- const data=ix.data instanceof Uint8Array?ix.data:base58(ix.data);
+ // CPI event payloads can exceed the small System/Token instruction layouts.
+ // Keep foreign instructions opaque and bounded; never decode event bytes as
+ // native transfers. Any unmodeled net lamport write still fails reconciliation.
+ if(programId!==SYSTEM&&!token(programId)&&programId!==ATA_PROGRAM){
+  const bounded=ix.data instanceof Uint8Array?ix.data.length<=8192:
+   typeof ix.data==='string'&&ix.data.length<=11200&&/^[1-9A-HJ-NP-Za-km-z]*$/.test(ix.data);
+  return bounded?{programId,accounts:resolved,data:null,opaque:true}:null;
+ }
+ const data=ix.data instanceof Uint8Array?(ix.data.length<=256?ix.data:null):base58(ix.data);
  return data?{programId,accounts:resolved,data}:null;
 }
 function ata(ix,derive){
@@ -79,7 +87,7 @@ function movement(ix,native){
  return {kind:'NONE'};
 }
 function auditSimulationCashUnchecked({context,simulationRpc,feeLamports}={}){
- const report={version:'SIMULATION_CASH_AUDIT_V1',status:'VM_CASH_DATA_UNVERIFIED',
+ const report={version:'SIMULATION_CASH_AUDIT_V2',status:'VM_CASH_DATA_UNVERIFIED',
   scope:'SINGLE_VM_NATIVE_LAMPORTS_NOT_REALIZED_PNL',balances_reconciled:false,trace_reconciled:false,
   network_fee_lamports:null,owner_native_cash_debit_lamports:null,
   owned_ata_address_lamports_delta:null,owner_cash_debit_less_fee_and_ata_delta:null,
@@ -108,11 +116,14 @@ function auditSimulationCashUnchecked({context,simulationRpc,feeLamports}={}){
  const debit=before[0]-after[0];report.owner_native_cash_debit_lamports=String(debit);
  report.owner_native_cash_debit_excluding_network_lamports=String(debit-fee);
  const top=c.instructions.map(x=>normalize(x,keys));let valid=top.every(Boolean),innerCount=0;
+ const diagnostics={invalid_top_instructions:top.filter(x=>!x).length,
+  invalid_inner_instructions:0,invalid_inner_groups:0,invalid_stack_heights:0,
+  invalid_ata_calls:0,token_identity_conflicts:0,opaque_program_instructions:0};
  const groups=new Map();
- if(!Array.isArray(v.innerInstructions)||v.innerInstructions.length>64)valid=false;
+ if(!Array.isArray(v.innerInstructions)||v.innerInstructions.length>64){valid=false;diagnostics.invalid_inner_groups++;}
  else for(const group of v.innerInstructions){
   if(!Number.isInteger(group?.index)||group.index<0||group.index>=top.length||groups.has(group.index)||
-     !Array.isArray(group.instructions)||innerCount+group.instructions.length>512){valid=false;continue;}
+     !Array.isArray(group.instructions)||innerCount+group.instructions.length>512){valid=false;diagnostics.invalid_inner_groups++;continue;}
   innerCount+=group.instructions.length;
   groups.set(group.index,group.instructions.map(x=>({...normalize(x,keys),stackHeight:x.stackHeight})));
  }
@@ -122,11 +133,11 @@ function auditSimulationCashUnchecked({context,simulationRpc,feeLamports}={}){
    if(!Number.isInteger(row?.accountIndex)||row.accountIndex<0||row.accountIndex>=keys.length||
       !key(row.mint)||amount(row.uiTokenAmount?.amount)===null)continue;
    const address=keys[row.accountIndex],priorMint=tokenMints.get(address);
-   if(priorMint&&priorMint!==row.mint){valid=false;ambiguousTokens.add(address);}
+   if(priorMint&&priorMint!==row.mint){valid=false;ambiguousTokens.add(address);diagnostics.token_identity_conflicts++;}
    tokenMints.set(address,row.mint);
    if(row.mint===WSOL&&row.uiTokenAmount.decimals===9&&(!row.programId||row.programId===SPL_TOKEN_PROGRAM))native.add(address);
    if(rows===v.postTokenBalances){
-    if(postTokens.has(address)){valid=false;ambiguousTokens.add(address);}
+    if(postTokens.has(address)){valid=false;ambiguousTokens.add(address);diagnostics.token_identity_conflicts++;}
     postTokens.set(address,row);
    }
   }
@@ -135,17 +146,24 @@ function auditSimulationCashUnchecked({context,simulationRpc,feeLamports}={}){
   const ix=top[j];if(!ix){valid=false;continue;}
   sequence.push({ix,ancestors:[]});const stack=new Map([[1,ix]]);
   for(const child of groups.get(j)??[]){
-   if(!child.programId){valid=false;continue;}
+   if(!child.programId){valid=false;diagnostics.invalid_inner_instructions++;continue;}
    const height=child.stackHeight;
-   if(!Number.isInteger(height)||height<2||height>64){valid=false;continue;}
+   if(!Number.isInteger(height)||height<2||height>64){valid=false;diagnostics.invalid_stack_heights++;continue;}
    for(const h of stack.keys())if(h>=height)stack.delete(h);
-   if(!stack.has(height-1)){valid=false;continue;}
+   if(!stack.has(height-1)){valid=false;diagnostics.invalid_stack_heights++;continue;}
    sequence.push({ix:child,ancestors:[...stack.values()]});stack.set(height,child);
   }
  }
  for(const {ix} of sequence)if(ix.programId===ATA_PROGRAM){
-  const d=ata(ix,c.deriveAta);if(d&&[d.payer,d.address,d.holder,d.mint].every(x=>keys.includes(x)))atas.set(d.address,d);
-  else valid=false;
+  const d=ata(ix,c.deriveAta);if(d&&[d.payer,d.address,d.holder,d.mint].every(x=>keys.includes(x))){
+   atas.set(d.address,d);
+   if(tokenMints.has(d.address)&&tokenMints.get(d.address)!==d.mint){
+    valid=false;ambiguousTokens.add(d.address);native.delete(d.address);diagnostics.token_identity_conflicts++;
+   }
+   // An ATA created and closed within this VM has no pre/post token row.
+   // Its verified PDA and successful ATA instruction still establish the mint.
+   if(d.mint===WSOL&&d.tokenProgram===SPL_TOKEN_PROGRAM&&!ambiguousTokens.has(d.address))native.add(d.address);
+  }else{valid=false;diagnostics.invalid_ata_calls++;}
  }
  let capital=0n,capitalKnown=true;
  for(const d of atas.values())if(d.holder===c.owner){
@@ -156,9 +174,10 @@ function auditSimulationCashUnchecked({context,simulationRpc,feeLamports}={}){
  if(capitalKnown){report.owned_ata_address_lamports_delta=String(capital);
   report.owner_cash_debit_less_fee_and_ata_delta=String(debit-fee-capital);}
  const current=[...before];current[0]-=fee;
- const funded=new Map();let outgoing=0n,incoming=0n,ataFunding=0n,otherCreate=0n,closeReturn=0n,fundedReturn=0n;
+ const funded=new Map(),otherFunded=new Set();let outgoing=0n,incoming=0n,ataFunding=0n,otherCreate=0n,closeReturn=0n,fundedReturn=0n;
  let movements=0,closes=0,unknown=0,minimumOwner=current[0];
  for(const {ix,ancestors} of sequence){
+  if(ix.opaque)diagnostics.opaque_program_instructions++;
   const m=movement(ix,native);if(!m){valid=false;unknown++;continue;}if(m.kind==='NONE')continue;
   const from=keys.indexOf(m.from),to=keys.indexOf(m.to);
   if(from<0||to<0||from===to||!c.writable[from]||!c.writable[to]){valid=false;unknown++;continue;}
@@ -170,7 +189,7 @@ function auditSimulationCashUnchecked({context,simulationRpc,feeLamports}={}){
   const ataCall=ancestors.some(x=>x.programId===ATA_PROGRAM);
   if((m.kind==='CREATE'||m.kind==='TRANSFER'&&ataCall)&&atas.has(m.to)&&from===0){
    ataFunding+=n;funded.set(m.to,(funded.get(m.to)??0n)+n);
-  }else if(m.kind==='CREATE'&&from===0)otherCreate+=n;
+  }else if(m.kind==='CREATE'&&from===0){otherCreate+=n;otherFunded.add(m.to);}
   if(m.kind==='CLOSE'){
    closes++;const capitalReturn=funded.get(m.from)??0n;
    if(capitalReturn>n)valid=false;
@@ -179,10 +198,24 @@ function auditSimulationCashUnchecked({context,simulationRpc,feeLamports}={}){
   }
  }
  const unmatched=current.filter((n,i)=>n!==after[i]).length;
+ const otherCapital=[...otherFunded].reduce((n,address)=>{
+  const i=keys.indexOf(address);return n+after[i]-before[i];
+ },0n);
+ report.owner_funded_other_account_address_lamports_delta=String(otherCapital);
+ report.owner_cash_debit_less_fee_and_funded_address_deltas=capitalKnown?String(debit-fee-capital-otherCapital):null;
+ report.other_funded_address_scope='NET_LAMPORT_CHANGE_AT_OWNER_FUNDED_NON_ATA_ADDRESSES_NOT_PROOF_OF_RECOVERABILITY';
  report.trace_reconciled=valid&&unmatched===0;
  report.trace_status=report.trace_reconciled?'KNOWN_NATIVE_MOVEMENTS_RECONCILE_TO_VM':
   !Array.isArray(v.innerInstructions)?'VM_INNER_INSTRUCTIONS_UNAVAILABLE':'NATIVE_MOVEMENT_TRACE_PARTIAL';
  report.unmatched_balance_accounts=unmatched;
+ // Anonymous message indexes and deltas allow diagnosis without logging keys,
+ // raw instructions, token identities or the user's absolute balances.
+ report.trace_diagnostics={...diagnostics,unmatched_balance_accounts:unmatched,
+  unmatched_accounts:keys.flatMap((address,i)=>current[i]===after[i]?[]:[{
+   account_index:i,role:i===0?'FEE_PAYER':atas.has(address)?'VERIFIED_ATA':
+    otherFunded.has(address)?'OWNER_FUNDED_OTHER_ADDRESS':'OTHER_MESSAGE_ACCOUNT',
+   unexplained_net_delta_lamports:String(after[i]-current[i]),
+   vm_net_delta_lamports:String(after[i]-before[i])}])};
  report.known_movements={inner_instructions:innerCount,verified_atas:atas.size,movements,close_calls:closes,
   unsupported_or_invalid_movements:unknown,
   owner_ata_funding_lamports:String(ataFunding),owner_other_account_creation_lamports:String(otherCreate),
@@ -198,7 +231,7 @@ function auditSimulationCashUnchecked({context,simulationRpc,feeLamports}={}){
 }
 export function auditSimulationCash(args){
  try{return auditSimulationCashUnchecked(args);}
- catch{return {version:'SIMULATION_CASH_AUDIT_V1',status:'VM_CASH_AUDIT_UNAVAILABLE',
+ catch{return {version:'SIMULATION_CASH_AUDIT_V2',status:'VM_CASH_AUDIT_UNAVAILABLE',
   balances_reconciled:false,trace_reconciled:false,costsComplete:false,fillVerified:false,
   approvedForTrading:false,actual_paid:false,signed:false,broadcast:false};}
 }

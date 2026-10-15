@@ -89,7 +89,43 @@ test('unchecked native token transfers require WSOL identity and decoded raw tra
   accounts:[pool,wrapped,owner],data:bs58.encode(bytes),stackHeight:2};
  assert.equal(f.audit().trace_reconciled,true);
  f.value.preTokenBalances=[];f.value.postTokenBalances=f.value.postTokenBalances.filter(x=>x.mint!==WSOL);
+ // The transient owner's WSOL ATA was verified by the successful create call.
+ assert.equal(f.audit().trace_reconciled,true);
+});
+test('unchecked transfers between transient WSOL ATAs use verified create provenance without token snapshot rows',()=>{
+ const f=fixture();f.value.preTokenBalances=[];f.value.postTokenBalances=f.value.postTokenBalances.filter(x=>x.mint!==WSOL);
+ f.value.innerInstructions[2].instructions[0]=parsed(SPL_TOKEN_PROGRAM,'transfer',
+  {source:wrapped,destination:pool,amount:'10000000'});
+ f.value.innerInstructions[4].instructions[0]=parsed(SPL_TOKEN_PROGRAM,'transfer',
+  {source:pool,destination:wrapped,amount:'9700000'});
+ const r=f.audit();assert.equal(r.trace_reconciled,true);
+ assert.equal(r.known_movements.owner_message_funded_ata_returns_lamports,'3000000');
+ assert.equal(r.known_movements.owner_close_return_beyond_message_ata_funding_lamports,'9700000');
+});
+test('an unchecked transfer without verified account mint provenance stays unclassified',()=>{
+ const c=context([swap()]),pre=c.accountKeys.map(x=>x===owner?100000000:1000000),post=[...pre];
+ post[0]-=5000;post[c.accountKeys.indexOf(wrapped)]-=1000;post[c.accountKeys.indexOf(pool)]+=1000;
+ const simulationRpc={result:{context:{slot:123},value:{err:null,fee:5000,preBalances:pre,postBalances:post,
+  innerInstructions:[{index:0,instructions:[parsed(SPL_TOKEN_PROGRAM,'transfer',
+   {source:wrapped,destination:pool,amount:'1000'})]}]}}};
+ const r=auditSimulationCash({context:c,simulationRpc,feeLamports:5000});
+ assert.equal(r.balances_reconciled,true);assert.equal(r.trace_reconciled,false);
+ assert.equal(r.unmatched_balance_accounts,2);
+});
+test('large opaque CPI events do not count as decoded financial instructions or erase otherwise reconciled movements',()=>{
+ const f=fixture(),event={programId:JUPITER_SWAP_PROGRAM,accounts:[],data:bs58.encode(new Uint8Array(500).fill(17)),stackHeight:2};
+ f.value.innerInstructions[2].instructions.push(event);
+ const r=f.audit();assert.equal(r.trace_reconciled,true);
+ assert.ok(r.trace_diagnostics.opaque_program_instructions>=1);
+ assert.equal(r.known_movements.movements,fixture().audit().known_movements.movements);
+ assert.equal(r.trace_diagnostics.invalid_inner_instructions,0);
+ f.value.postBalances[0]-=1000;f.value.postBalances[f.c.accountKeys.indexOf(pool)]+=1000;
  assert.equal(f.audit().trace_reconciled,false);
+ assert.equal(f.audit().trace_diagnostics.unmatched_balance_accounts,2);
+ f.value.postBalances[0]+=1000;f.value.postBalances[f.c.accountKeys.indexOf(pool)]-=1000;
+ event.data='0invalid';assert.equal(f.audit().trace_reconciled,false);
+ assert.equal(f.audit().trace_diagnostics.invalid_inner_instructions,1);
+ event.data='1'.repeat(11201);assert.equal(f.audit().trace_reconciled,false);
 });
 test('verified ALTs preserve the balance index order and an RPC lookup-order mismatch is rejected',()=>{
  const f=fixture({lookup:true});assert.equal(f.audit().trace_reconciled,true);
@@ -134,6 +170,21 @@ test('unmodeled direct native debit remains visible in same-bank cash and preven
  const r=f.audit();assert.equal(r.balances_reconciled,true);assert.equal(r.trace_reconciled,false);
  assert.equal(r.owner_native_cash_debit_lamports,'1906000');assert.equal(r.unmatched_balance_accounts,2);
  assert.equal(r.known_movements.owner_close_account_returns_lamports,null);
+ assert.equal(r.trace_diagnostics.unmatched_accounts.find(x=>x.role==='FEE_PAYER').unexplained_net_delta_lamports,'-1000');
+ assert.equal(r.trace_diagnostics.unmatched_accounts.reduce((n,x)=>n+BigInt(x.unexplained_net_delta_lamports),0n),0n);
+ assert.equal(JSON.stringify(r.trace_diagnostics).includes(owner),false);
+});
+test('native funding of a non-ATA address stays separate from ATA capital and does not imply recoverable rent',()=>{
+ const c=context([swap()]),n=1346200,pre=c.accountKeys.map(x=>x===owner?100000000:0),post=[...pre];
+ post[0]-=n+5000;post[c.accountKeys.indexOf(pool)]=n;
+ const simulationRpc={result:{context:{slot:123},value:{err:null,fee:5000,preBalances:pre,postBalances:post,
+  innerInstructions:[{index:0,instructions:[parsed(sdk.SystemProgram.programId.toBase58(),'createAccount',
+   {source:owner,newAccount:pool,lamports:n,space:137,owner:JUPITER_SWAP_PROGRAM})]}]}}};
+ const r=auditSimulationCash({context:c,simulationRpc,feeLamports:5000});assert.equal(r.trace_reconciled,true);
+ assert.equal(r.known_movements.owner_other_account_creation_lamports,String(n));
+ assert.equal(r.owner_funded_other_account_address_lamports_delta,String(n));
+ assert.equal(r.owner_cash_debit_less_fee_and_funded_address_deltas,'0');
+ assert.match(r.other_funded_address_scope,/NOT_PROOF_OF_RECOVERABILITY/);
 });
 test('failed SELL simulation never supplies an execution cash ledger from rolled-back balances',()=>{
  const f=fixture();f.value.err={InstructionError:[3,{Custom:6025}]};const r=f.audit();

@@ -1480,6 +1480,17 @@ function renderAtomicRoundtrip(){
   (d.cash_audit?.known_movements?"\nFinanciamento de ATAs identificado nas instruções: "+
    String(d.cash_audit.known_movements.owner_ata_funding_lamports)+" lamports · devolução desse financiamento na VM: "+
    String(d.cash_audit.known_movements.owner_message_funded_ata_returns_lamports??"NÃO CONCILIADA"):"")+
+  (d.cash_audit?.known_movements?"\nCriação de outras contas financiada pela carteira: "+
+   String(d.cash_audit.known_movements.owner_other_account_creation_lamports)+
+   " lamports · variação final nesses endereços: "+String(d.cash_audit.owner_funded_other_account_address_lamports_delta??"NÃO MEDIDA")+
+   " (não comprova valor recuperável)":"")+
+  (d.cash_audit?.trace_diagnostics&&!d.cash_audit.trace_reconciled?
+   "\nPendência dos movimentos: "+String(d.cash_audit.trace_diagnostics.unmatched_balance_accounts)+
+   " saldo(s) sem atribuição · instruções sem leitura: "+String(
+    d.cash_audit.trace_diagnostics.invalid_top_instructions+d.cash_audit.trace_diagnostics.invalid_inner_instructions)+
+   " · grupos/pilha/identidades inválidos: "+String(d.cash_audit.trace_diagnostics.invalid_inner_groups+
+    d.cash_audit.trace_diagnostics.invalid_stack_heights+d.cash_audit.trace_diagnostics.invalid_ata_calls+
+    d.cash_audit.trace_diagnostics.token_identity_conflicts):"")+
   (d.cost_summary?.stake_plus_network_and_conditional_rent_lamports!=null?
    "\nEntrada + rede + pico condicional de rent: "+String(d.cost_summary.stake_plus_network_and_conditional_rent_lamports)+
    " lamports · soma dos componentes conhecidos, não custo integral":"")+

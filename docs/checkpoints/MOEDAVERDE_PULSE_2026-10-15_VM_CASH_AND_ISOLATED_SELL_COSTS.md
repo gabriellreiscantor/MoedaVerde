@@ -67,3 +67,40 @@ Publicado no commit de código **`5588516d8a1df6fe97c816e1d8212b1e58809310`**. E
 Consulta pontual de logs entre a publicação e **04:37:49 UTC** não retornou nova coleta do laboratório. Isso não prova ausência de interação do usuário. A coleta protegida usa a sessão do painel ao atualizar Resultados e executa os novos campos automaticamente.
 
 As três verificações estão implementadas e o mecanismo de caixa tem prova RPC real independente. **A primeira coleta autenticada LAB_V8 sobre uma rota Jupiter selecionada ainda precisa ser conferida**; não atribuir números fictícios ao novo quadro. O quinto ponto não é encerrado por código/testes/deploy. O escopo de custos pesquisados e os limites da venda bloqueada continuam explícitos; `costsComplete=false`, `approvedForTrading=false`, `signed=false`, `broadcast=false`, sem fill ou lucro.
+
+## Coleta LAB_V8 recebida após a atualização do usuário
+
+Log autenticado `PULSE_V2_ATOMIC_ROUNDTRIP` de **2026-10-15 04:42:43.906 UTC / 00:42:43.906 de Cuiabá**, Edge v40. BUY e SELL Metis HTTP 200, perfil ACCOUNT_BUDGET_48, 38 contas, 1083 bytes, simulação conjunta sem erro. A primeira tentativa de BUY com orçamento 40 recebeu HTTP 400, motivo exato NO_ROUTE_FOR_REQUEST; o perfil seguinte foi validado normalmente.
+
+| Evidência da mensagem desta coleta | Resultado |
+|---|---:|
+| Taxa conjunta VM/RPC, estimada e não paga | 8211 lamports |
+| Reserva condicional de quatro ATAs, 4/4 dimensões verificadas | 6050280 lamports |
+| Rent condicional não devolvido na mensagem | 4561840 lamports |
+| Débito nativo final do owner na mesma VM | 6244765 lamports |
+| Variação de lamports nas ATAs verificadas da mesma VM | 4561840 lamports |
+| Restante após taxa e variação de ATAs, sem avaliação de tokens residuais | 1674714 lamports |
+| Financiamento de ATAs identificado nas instruções, incluindo repetições | 7538720 lamports |
+| Criação de outras contas financiada pelo owner | 1346200 lamports |
+| Taxa própria estimada do SELL isolado | 8211 lamports |
+| Reserva condicional própria do SELL isolado | 4536440 lamports |
+
+**Caixa final conciliado:** 6244765 = 8211 + 4561840 + 1674714. Conservação de lamports de todas as contas confirmada pela mesma resposta VM. Esse restante não é taxa nem lucro. Não inferir dele um refund, seu destino ou o custo líquido de uma futura venda.
+
+**Trace ainda parcial em LAB_V8:** 45 instruções internas, 11 movimentos identificados, dois CloseAccount e nenhum movimento classificado como inválido pela função de movimentos. Devoluções brutas e pico reconstruído continuam nulos. O logger V8 não expunha o contador de saldos divergentes nem as rejeições anteriores à função de movimentos; por isso esse log **não permite determinar** se houve movimento direto não modelado, instrução fora do limite de leitura ou outra divergência. Não inventar essa causa.
+
+SELL isolado: mensagem própria com fee e reserva estimadas, execução bloqueada por inventário inicial zero; simulação com InstructionError(5, Custom6025). Não usar o saldo pós-falha como prova de venda concluída. Transfer fee dos quatro mints de rota verificada sem configuração de taxa. Onze consultas distintas no cache de pesquisa de custos, sem novos limites relaxados.
+
+Resultado do ciclo: reserva e quadro de caixa final comprovados no runtime; **atribuição dos movimentos internos ainda é a pendência do quinto ponto. Preço Executável permanece 4/5.**
+
+## Correção e diagnóstico LAB_V9
+
+Encontradas duas limitações reproduzidas por testes: (1) o identificador de WSOL usava apenas pre/postTokenBalances e perdia contas temporárias criadas e fechadas dentro da VM; (2) payloads opacos de eventos CPI podiam ultrapassar o limite pequeno das instruções financeiras e invalidar o trace antes da contagem de movimentos desconhecidos. Não atribuir a elas a causa exata da coleta acima sem o novo runtime.
+
+O auditor V2 aceita proveniência de WSOL por criação de ATA bem-sucedida com PDA/mint/token program verificados, inclusive sem linha de token inicial/final. Identidades contraditórias continuam bloqueadas. Payloads de programas externos são mantidos opacos, com limite de 8192 bytes ou 11200 caracteres base58, sem interpretá-los como transferências; layouts System/Token/ATA continuam com limite de 256 bytes. Uma alteração de saldo não explicada continua deixando o trace parcial mesmo com eventos opacos válidos. Isso não prova ausência de escritas diretas intermediárias que se anulem.
+
+Novo diagnóstico agregado distingue instruções sem leitura, grupos/pilhas inválidos, conflitos de identidade e saldos sem atribuição. Lista somente índices anônimos da mensagem, papel e deltas; não endereços, assinatura, payload nem saldo absoluto. Há no máximo 64 linhas. Contas que o owner financiou fora de ATA têm a variação final de lamports separada, sem afirmar que esse capital é recuperável. A nova subtração contábil é apenas um restante de caixa, não P&L.
+
+**172 testes Jupiter V2 aprovados em 15 arquivos**, TAP integral, zero falhas/cancelamentos; sintaxe do dashboard aprovada. Novos casos: WSOL temporário sem token snapshots, transferências sem identidade continuam bloqueadas, evento CPI grande sem movimento não cria falso erro, evento opaco com débito não explicado continua parcial, limites e dados inválidos, diagnóstico sem chaves e criação não-ATA separada. Sem nova dependência, alteração de auth/RLS, assinatura, envio ou compra de inventário.
+
+Publicação LAB_V9 em andamento. Sua coleta autenticada ainda não está verificada neste checkpoint. Não anunciar 5/5 por correção, teste ou deploy.
