@@ -1435,8 +1435,16 @@ function renderAtomicRoundtrip(){
  if(!d){out.textContent=ready?
   "Teste encadeado ainda não consultado. A origem é o BUY selecionado de carteira A/B habilitada; a carteira usada é a de laboratório padrão salva. Sem movimentar saldo.":
   "Aguardando BUY observado de carteira A/B habilitada e carteira de laboratório padrão da sua conta.";return;}
+ const gate=d.research_gate,researchComplete=gate?.version==="SHADOW_COST_READINESS_GATE_V1"&&
+  gate.status==="SHADOW_COST_READINESS_VALIDATED"&&gate.scope==="METIS_BUILD_OBSERVED_ROUTE_AT_SIMULATION_TIME"&&
+  gate.research_points===5&&gate.fifth_point_validated===true&&gate.passed_checks===5&&gate.total_checks===5&&
+  Array.isArray(gate.pending_checks)&&gate.pending_checks.length===0&&
+  ["approvedForTrading","execution_proven","costsComplete","fillVerified","actual_paid","signed","broadcast"].every(k=>gate[k]===false);
  out.textContent="LABORATÓRIO · COMPRA → VENDA NA MESMA SIMULAÇÃO"+
-  "\nPreço Executável: 4/5 · quinto ponto: custos e condição da venda."+
+  (researchComplete?"\nPreço Executável · pesquisa SHADOW: 5/5 — custos e condições da venda validados nesta amostra.":
+   "\nPreço Executável · pesquisa SHADOW: 4/5 · quinto ponto: custos e condição da venda.")+
+  (researchComplete?"\n✅ Origem e rotas verificadas · ✅ Mensagem e taxa · ✅ Reservas e mints · ✅ Caixa e movimentos · ✅ Custos próprios e bloqueio da venda isolada.":"")+
+  (gate?.sample_observed_at?"\nEvidência da amostra: "+String(gate.sample_observed_at)+" · Metis /build, sem execução real.":"")+
   "\nResultado: "+String(d.status||"NÃO VERIFICADO")+
   "\nEtapa bloqueada: "+String(d.failed_stage||
    (d.status==="ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR"?"NENHUMA":"NÃO IDENTIFICADA"))+
@@ -1484,6 +1492,10 @@ function renderAtomicRoundtrip(){
    String(d.cash_audit.known_movements.owner_other_account_creation_lamports)+
    " lamports · variação final nesses endereços: "+String(d.cash_audit.owner_funded_other_account_address_lamports_delta??"NÃO MEDIDA")+
    " (não comprova valor recuperável)":"")+
+  (d.cash_audit?.trace_reconciled&&d.cash_audit.known_movements?.reconstructed_owner_peak_debit_lamports!=null?
+   "\nPico reconstruído dos movimentos conhecidos, incluindo outras criações: "+
+   String(d.cash_audit.known_movements.reconstructed_owner_peak_debit_lamports)+
+   " lamports · não mede escritas diretas intermediárias que se anulem.":"")+
   (d.cash_audit?.trace_diagnostics&&!d.cash_audit.trace_reconciled?
    "\nPendência dos movimentos: "+String(d.cash_audit.trace_diagnostics.unmatched_balance_accounts)+
    " saldo(s) sem atribuição · instruções sem leitura: "+String(
@@ -1516,9 +1528,11 @@ function renderAtomicRoundtrip(){
    " · escopo: Metis /build; custos de /order continuam separados":"")+
   (d.isolated_sell?.inventory_condition==="BLOCKED_NO_ONCHAIN_TOKEN_INVENTORY"?
    "\nVenda isolada bloqueada: o token dessa rota não está na carteira no saldo inicial consultado.":"")+
-  "\nCustos integrais: ainda não comprovados; criações internas de contas, débitos de transferências e venda separada mantêm limites próprios."+
+  (researchComplete?"\nPesquisa de custos e condições concluída para a rota observada. Custos de execução futura, fill e lucro continuam sem comprovação.":
+   "\nCustos integrais: ainda não comprovados; criações internas de contas, débitos de transferências e venda separada mantêm limites próprios.")+
   "\nEsse teste usa Metis /build. Não comprova uma venda separada por /order, saldo de tokens persistido, fill ou lucro."+
-  "\nPonto 5/5 permanece aberto · SHADOW ONLY.";
+  (researchComplete?"\n5/5 PESQUISA DE CUSTO/READINESS · SHADOW ONLY. Operação real bloqueada.":
+   "\nPonto 5/5 de pesquisa permanece aberto · SHADOW ONLY.");
 }
 async function loadAtomicRoundtripResearch({automatic=false}={}){
  const userId=state.session?.user?.id,target=atomicSelectedBuy();
@@ -1575,7 +1589,7 @@ function renderHistoricalSellEvidence(){
   String(d.measured_network_fee_max_lamports??"NÃO VERIFICADO")+" lamports."+
   "\nFonte: eventos pumpdev + getTransaction confirmado, sem expor assinaturas ou endereços."+
   "\nATENÇÃO: esses SELLs ocorreram em outras carteiras/rotas. NÃO são venda Jupiter V2 na carteira de laboratório; não provam custo de saída ou lucro futuro do MoedaVerde."+
-  "\n5/5 CONTINUA PENDENTE · SHADOW ONLY.";
+  "\nEvidência histórica complementar · não comprova venda da carteira de laboratório · SHADOW ONLY.";
  const sell=d.sell_readiness;
  if(sell){
   const discovery=sell.inventory_discovery,preview=sell.sell_preview,

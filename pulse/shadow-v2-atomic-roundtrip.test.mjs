@@ -688,13 +688,13 @@ test('UI distinguishes atomic fee, isolated fee and its explicit token-inventory
     unverified_payer_accounts:0,mint_rpc_status:'SNAPSHOT_VERIFIED',rent_sizes_verified:[165,170]}}};
  context.renderAtomicRoundtrip();
  const shown=context.elements.atomicRoundtripResult.textContent;
- assert.ok(shown.includes('Preço Executável: 4/5'));
+ assert.ok(shown.includes('Preço Executável · pesquisa SHADOW: 4/5'));
  assert.ok(shown.includes('CONJUNTA: 5960 lamports'));
  assert.ok(shown.includes('isolada: 5480 lamports'));
  assert.ok(shown.includes('Venda isolada bloqueada: o token dessa rota não está na carteira'));
  assert.ok(shown.includes('pagadores não confirmados=0'));
  assert.ok(shown.includes('tamanhos de rent confirmados=165, 170'));
- assert.ok(shown.includes('Ponto 5/5 permanece aberto'));
+ assert.ok(shown.includes('Ponto 5/5 de pesquisa permanece aberto'));
 });
 test('UI waits for matching user sources and never auto-runs outside Results or with category C',async()=>{
  const calls=[],c=uiContext(async()=>{calls.push(1);return {data:{ok:true}};});

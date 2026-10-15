@@ -1,0 +1,248 @@
+{
+  "observed_at": "2026-10-15T04:57:10.901000Z",
+  "source": "AUTHENTICATED_EDGE_LOG_AFTER_OBSERVED_BUY_USER_RLS_GUARDS",
+  "code_commit": "357b3aaaef1b60414d5e4adf7fa682d8f49a6bfe",
+  "note": "Aggregate evidence from a successful production VM simulation; historical sample, no execution or current quote.",
+  "evidence": {
+    "status": "ATOMIC_ROUNDTRIP_SIMULATED_WITHOUT_RPC_ERROR",
+    "version": "JUPITER_V2_ATOMIC_ROUNDTRIP_LAB_V9",
+    "builds_verified": 2,
+    "failed_stage": null,
+    "provider_http_status": null,
+    "provider_reason": null,
+    "build_attempts": [
+      {
+        "stage": "BUY",
+        "max_accounts": 40,
+        "profile": "ACCOUNT_BUDGET_40",
+        "venue_restricted": false,
+        "status": "ATOMIC_BUILD_NO_ROUTE_FOR_REQUEST",
+        "http_status": 400,
+        "provider_reason": "NO_ROUTE_FOR_REQUEST"
+      },
+      {
+        "stage": "BUY",
+        "max_accounts": 48,
+        "profile": "ACCOUNT_BUDGET_48",
+        "venue_restricted": false,
+        "status": "ATOMIC_BUILD_VERIFIED",
+        "http_status": 200,
+        "provider_reason": null
+      },
+      {
+        "stage": "SELL",
+        "max_accounts": 48,
+        "profile": "ACCOUNT_BUDGET_48",
+        "venue_restricted": false,
+        "status": "ATOMIC_BUILD_VERIFIED",
+        "http_status": 200,
+        "provider_reason": null
+      }
+    ],
+    "compiler_status": "ATOMIC_MESSAGE_COMPILED",
+    "composition": {
+      "lookup_tables_requested": 3,
+      "lookup_tables_verified": 3,
+      "instruction_count": 15,
+      "static_accounts": 16,
+      "loaded_accounts": 22,
+      "total_accounts": 38,
+      "message_bytes": 1018,
+      "transaction_bytes": 1083,
+      "transaction_byte_limit": 1232,
+      "account_limit": 64,
+      "lookup_tables_used": 3
+    },
+    "route_search_attempts": [
+      {
+        "profile": "ACCOUNT_BUDGET_40",
+        "max_accounts": 40,
+        "venue_restricted": false,
+        "status": "ATOMIC_BUILD_NO_ROUTE_FOR_REQUEST",
+        "builds_verified": 0
+      },
+      {
+        "profile": "ACCOUNT_BUDGET_48",
+        "max_accounts": 48,
+        "venue_restricted": false,
+        "status": "ATOMIC_MESSAGE_COMPILED",
+        "builds_verified": 2,
+        "composition": {
+          "lookup_tables_requested": 3,
+          "lookup_tables_verified": 3,
+          "instruction_count": 15,
+          "static_accounts": 16,
+          "loaded_accounts": 22,
+          "total_accounts": 38,
+          "message_bytes": 1018,
+          "transaction_bytes": 1083,
+          "transaction_byte_limit": 1232,
+          "account_limit": 64,
+          "lookup_tables_used": 3
+        }
+      }
+    ],
+    "selected_route_profile": "ACCOUNT_BUDGET_48",
+    "route_search_exhausted": false,
+    "message_built": true,
+    "simulation": "SIMULATED_WITHOUT_RPC_ERROR",
+    "failed_instruction": null,
+    "simulation_error": null,
+    "cost_audit_status": "ATOMIC_COST_SCOPE_ESTIMATED",
+    "conditional_ata_reserve_lamports": "6050280",
+    "conditional_rent_peak_lamports": "6050280",
+    "conditional_rent_retained_lamports": "4561840",
+    "transfer_fee_status": "NO_TRANSFER_FEE_CONFIG_FOR_VERIFIED_ROUTE_MINTS",
+    "route_mints_inspected": 4,
+    "route_mint_fees_verified": 4,
+    "simulation_accounts_status": "SIMULATION_ACCOUNTS_OBSERVED",
+    "cost_diagnostics": {
+      "ata_calls": 7,
+      "unique_atas": 4,
+      "unresolved_calls": 0,
+      "unresolved_reason_counts": {},
+      "ata_rpc_status": "SNAPSHOT_VERIFIED",
+      "ata_rpc_error_code": null,
+      "ata_rpc_http_status": null,
+      "invalid_prestate_accounts": 0,
+      "unverified_payer_accounts": 0,
+      "mint_rpc_status": "SNAPSHOT_VERIFIED",
+      "mint_rpc_error_code": null,
+      "mint_rpc_http_status": null,
+      "epoch_rpc_status": "SNAPSHOT_VERIFIED",
+      "mint_sizes": [
+        {
+          "index": 0,
+          "status": "LEGACY_165_BYTES_VERIFIED",
+          "size_bytes": 165,
+          "local_size_reason": null,
+          "size_probe_status": "NOT_NEEDED",
+          "size_probe_slot": null,
+          "size_probe_http_status": null
+        },
+        {
+          "index": 1,
+          "status": "TOKEN2022_ACCOUNT_SIZE_DERIVED",
+          "size_bytes": 170,
+          "local_size_reason": null,
+          "size_probe_status": "NOT_NEEDED",
+          "size_probe_slot": null,
+          "size_probe_http_status": null
+        },
+        {
+          "index": 2,
+          "status": "LEGACY_165_BYTES_VERIFIED",
+          "size_bytes": 165,
+          "local_size_reason": null,
+          "size_probe_status": "NOT_NEEDED",
+          "size_probe_slot": null,
+          "size_probe_http_status": null
+        },
+        {
+          "index": 3,
+          "status": "TOKEN2022_ACCOUNT_SIZE_PROGRAM_VERIFIED",
+          "size_bytes": 179,
+          "local_size_reason": "TOKEN2022_UNSUPPORTED_MINT_EXTENSION_26",
+          "size_probe_status": "TOKEN2022_SIZE_PROBE_VERIFIED",
+          "size_probe_slot": 457112232,
+          "size_probe_http_status": null
+        }
+      ],
+      "rent_sizes_requested": [
+        165,
+        170,
+        179
+      ],
+      "rent_sizes_verified": [
+        165,
+        170,
+        179
+      ],
+      "rent_rpc_error_codes": [
+        null,
+        null,
+        null
+      ],
+      "rent_rpc_http_statuses": [
+        null,
+        null,
+        null
+      ],
+      "ata_sizes_verified": 4,
+      "ata_sizes_unverified": 0
+    },
+    "vm_cash_status": "VM_NATIVE_BALANCES_RECONCILED",
+    "vm_cash_trace_status": "KNOWN_NATIVE_MOVEMENTS_RECONCILE_TO_VM",
+    "vm_owner_cash_debit_lamports": "6243275",
+    "vm_owned_ata_delta_lamports": "4561840",
+    "vm_cash_remainder_lamports": "1673299",
+    "vm_native_movements": {
+      "inner_instructions": 46,
+      "verified_atas": 4,
+      "movements": 11,
+      "close_calls": 2,
+      "unsupported_or_invalid_movements": 0,
+      "owner_ata_funding_lamports": "7538720",
+      "owner_other_account_creation_lamports": "1346200",
+      "owner_outgoing_lamports": "18884920",
+      "owner_incoming_lamports": "12649781",
+      "owner_close_account_returns_lamports": "12649781",
+      "owner_message_funded_ata_returns_lamports": "2976880",
+      "owner_close_return_beyond_message_ata_funding_lamports": "9672901",
+      "reconstructed_owner_peak_debit_lamports": "17404616",
+      "peak_scope": "KNOWN_MOVEMENTS_ONLY_INTERMEDIATE_DIRECT_PROGRAM_WRITES_NOT_OBSERVED"
+    },
+    "vm_trace_diagnostics": {
+      "invalid_top_instructions": 0,
+      "invalid_inner_instructions": 0,
+      "invalid_inner_groups": 0,
+      "invalid_stack_heights": 0,
+      "invalid_ata_calls": 0,
+      "token_identity_conflicts": 0,
+      "opaque_program_instructions": 14,
+      "unmatched_balance_accounts": 0,
+      "unmatched_accounts": []
+    },
+    "vm_other_funded_address_delta_lamports": "1346200",
+    "vm_remainder_after_funded_address_deltas_lamports": "327099",
+    "message_cost_summary": {
+      "version": "MESSAGE_COST_COMPONENTS_V1",
+      "network_total_lamports": "8136",
+      "priority_is_part_of_network_total": true,
+      "conditional_unique_ata_reserve_lamports": "6050280",
+      "conditional_rent_peak_lamports": "6050280",
+      "stake_plus_network_and_conditional_rent_lamports": "16058416",
+      "prior_native_snapshot_covers_known_components": true,
+      "budget_scope": "SUM_OF_KNOWN_COMPONENTS_NOT_COMPLETE_CAPITAL_REQUIREMENT",
+      "vm_cash_status": "VM_NATIVE_BALANCES_RECONCILED",
+      "vm_trace_status": "KNOWN_NATIVE_MOVEMENTS_RECONCILE_TO_VM",
+      "vm_owner_cash_debit_lamports": "6243275",
+      "vm_owned_ata_address_lamports_delta": "4561840",
+      "vm_cash_debit_less_fee_and_ata_delta": "1673299",
+      "additional_venue_fees_subtracted_from_quotes": false,
+      "isolated_sell_fee_added_to_atomic_fee": false,
+      "costsComplete": false,
+      "fillVerified": false,
+      "approvedForTrading": false,
+      "actual_paid": false
+    },
+    "component_rpc_requests": 11,
+    "isolated_sell_status": "ISOLATED_SELL_FEE_ESTIMATED_EXECUTION_BLOCKED",
+    "isolated_sell_fee_lamports": "8136",
+    "isolated_sell_simulation": "ATOMIC_SIMULATION_RPC_ERROR",
+    "isolated_sell_simulation_error": {
+      "kind": "INSTRUCTION_ERROR",
+      "instruction_index": 5,
+      "error_name": "Custom",
+      "custom_code": 6025
+    },
+    "isolated_sell_cost_status": "ATOMIC_COST_SCOPE_ESTIMATED",
+    "isolated_sell_conditional_reserve_lamports": "4536440",
+    "isolated_sell_cash_status": "VM_CASH_FAILED_SIMULATION_NOT_A_COMPLETED_SELL",
+    "fee_lamports": "8136",
+    "standalone_sell_verified": false,
+    "costsComplete": false,
+    "signed": false,
+    "broadcast": false
+  }
+}

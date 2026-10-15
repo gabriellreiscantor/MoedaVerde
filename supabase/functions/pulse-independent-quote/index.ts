@@ -11,6 +11,7 @@ import {summarizeAtaAccountState,ATA_PROGRAM,LEGACY_TOKEN_PROGRAM,TOKEN_2022_PRO
 import {deriveToken2022AtaSizeFromMintBytes} from "./v2-token2022-rent.mjs";
 import {auditAtaPayerResearch} from "./v2-ata-payer-research.mjs";
 import {discoverSellInventory} from "./v2-sell-inventory-research.mjs";
+import {evaluateShadowCostReadiness} from "./v2-shadow-cost-readiness-gate.mjs";
 import {researchSellTransaction} from "./v2-sell-transaction-research.mjs";
 import {researchSellReadiness} from "./v2-sell-readiness.mjs";
 import {auditHistoricalSellReceipt,summarizeHistoricalSellSamples,fetchHistoricalSellReceipt} from "./v2-historical-sell-evidence.mjs";
@@ -445,7 +446,7 @@ Deno.serve(async(req:Request)=>{
   const compile=createAtomicCompiler({PublicKey,VersionedTransaction,AddressLookupTableAccount,
    TransactionMessage,TransactionInstruction,ComputeBudgetProgram});
   const result=await researchAtomicRoundtrip({owner:rows[0].address,mint,stakeSol,endpoint,key,compile});
-  console.info("PULSE_V2_ATOMIC_ROUNDTRIP",JSON.stringify({
+  const evidence={
    status:result.status,version:result.version,builds_verified:result.builds_verified,
    failed_stage:result.failed_stage,provider_http_status:result.provider_http_status,
    provider_reason:result.provider_reason,build_attempts:result.build_attempts,
@@ -481,9 +482,14 @@ Deno.serve(async(req:Request)=>{
    isolated_sell_cost_status:result.isolated_sell?.cost_audit?.status??null,
    isolated_sell_conditional_reserve_lamports:result.isolated_sell?.cost_audit?.ata_accounts?.total_conditional_ata_reserve_lamports??null,
    isolated_sell_cash_status:result.isolated_sell?.cash_audit?.status??null,
-   fee_lamports:result.rpc_fee_lamports,standalone_sell_verified:false,
-   costsComplete:false,signed:false,broadcast:false}));
-  return reply({ok:true,...result,research_only:true,source:"OBSERVED_BUY_USER_RLS_ENABLED_REGISTRY",
+   fee_lamports:result.rpc_fee_lamports,standalone_sell_verified:result.standalone_sell_verified,
+   costsComplete:result.costsComplete,fillVerified:result.fillVerified,
+   approvedForTrading:result.approvedForTrading,signed:result.signed,broadcast:result.broadcast};
+  // Only this authenticated, observed-BUY/RLS/saved-wallet branch can attest
+  // provenance. Client claims of inventory, proof or grade are never consumed.
+  const researchGate=evaluateShadowCostReadiness(evidence,{sourceVerified:true,observedAt:result.checked_at});
+  console.info("PULSE_V2_ATOMIC_ROUNDTRIP",JSON.stringify({...evidence,research_gate:researchGate}));
+  return reply({ok:true,...result,research_gate:researchGate,research_only:true,source:"OBSERVED_BUY_USER_RLS_ENABLED_REGISTRY",
    registry_category:verifiedRegistryCategory,source_buy_received_at:new Date(received).toISOString(),
    source_event_is_historical:Date.now()-received>120000,actionable_signal:false});
  }
