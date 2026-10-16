@@ -10,7 +10,7 @@ const user='11111111-2222-4333-8444-555555555555',secret='fixture-secret-not-a-l
 const environment=()=>({PULSE_MODE:'shadow',PULSE_PROVIDER:'pumpdev',PULSE_CONTINUOUS_SHADOW_ENABLED:'true',
  PULSE_SUPABASE_URL:'https://fixture.supabase.co',PULSE_SUPABASE_BACKEND_KEY:secret,PULSE_USER_ID:user});
 const ready=()=>({mock:false,stopping:false,remoteConfigured:true,registryHealthy:true,connected:true,
- watchedWallets:1,remoteAcceptedWrites:1,remoteRetrying:false});
+ watchedWallets:1,remoteAcceptedWrites:1,remoteRetrying:false,subscriptionsReady:true});
 test('deployment check is redacted and validates shape without claiming authenticated credentials or durable uptime',()=>{
  const r=inspectObserverDeployment(environment());assert.equal(r.ready_to_start,true);
  assert.equal(r.remote_required,true);assert.equal(r.credentials_authenticated,false);
@@ -40,9 +40,10 @@ test('mock never accepts cloud configuration, and port/host/timer parsing fails 
 });
 test('operational readiness is separate from liveness, mock, market coverage and actual trade authorization',()=>{
  const r=assessObserverService(ready());assert.equal(r.status,'READY');
- assert.equal(r.capture_24h_verified,false);assert.equal(r.subscription_acks_verified,false);assert.equal(r.real_orders_enabled,false);
+ assert.equal(r.capture_24h_verified,false);assert.equal(r.subscription_acks_verified,true);assert.equal(r.real_orders_enabled,false);
+ assert.equal(r.all_registered_subscriptions_confirmed,false);assert.equal(r.event_completeness_verified,false);
  for(const change of [{mock:true},{stopping:true},{remoteConfigured:false},{registryHealthy:false},
-  {connected:false},{watchedWallets:0},{remoteAcceptedWrites:0},{remoteRetrying:true},{remoteRetrying:undefined}])
+  {connected:false},{subscriptionsReady:false},{subscriptionsReady:undefined},{watchedWallets:0},{remoteAcceptedWrites:0},{remoteRetrying:true},{remoteRetrying:undefined}])
   assert.equal(assessObserverService({...ready(),...change}).status,'NOT_READY');
  assert.equal(assessObserverService().status,'NOT_READY');
 });

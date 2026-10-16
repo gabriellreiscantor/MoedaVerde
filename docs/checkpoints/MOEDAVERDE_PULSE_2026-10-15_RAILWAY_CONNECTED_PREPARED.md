@@ -1,5 +1,7 @@
 # Pulse — Railway conectado, serviço preparado, runtime pendente
 
+> Atualização de 16/10: as pendências abaixo são históricas. O usuário cadastrou a credencial diretamente no Railway; o build foi corrigido e o observer atingiu SUCCESS, com feed e primeiras gravações confirmados. Estado atual: [checkpoint de runtime de 16/10](MOEDAVERDE_PULSE_2026-10-16_RAILWAY_OBSERVER_RUNNING.md). Não solicitar novamente a autorização já dada nem o cadastro da chave cuja presença foi confirmada.
+
 ## Escopo autorizado
 
 O usuário aceitou avançar com a captura contínua após discutir teste gratuito e estimativa de hospedagem, e informou “conectad”. Continuamos na fase 2/5, bloco do serviço permanente, SHADOW ONLY. Não comprar, vender, assinar ou transmitir transações. A pesquisa de preço anterior não deve ser reaberta nem confundida com esta fase.

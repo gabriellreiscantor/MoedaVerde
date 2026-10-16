@@ -12,8 +12,9 @@ class FakeSocket extends EventEmitter {
     super(); this.url=url;this.readyState=0;this.sent=[];FakeSocket.sockets.push(this);
   }
   send(data){this.sent.push(JSON.parse(data));}
-  open(){this.readyState=1;this.emit("open");}
+  open(){this.readyState=1;this.emit("open");this.message({type:'connectionStatus',connected:true});}
   message(raw){this.emit("message",JSON.stringify(raw));}
+  ack(){const last=this.sent.at(-1);this.message({type:last.method==='subscribeAccountTrade'?'subscribed':'unsubscribed',...last});}
   ping(){this.emit("pong");}
   terminate(){this.close();}
   close(){if(this.readyState===3)return;this.readyState=3;this.emit("close",1000);}
@@ -39,6 +40,7 @@ test("observer subscribes only configured wallets and filters unsolicited events
   const ws=FakeSocket.sockets.at(-1);ws.open();
   assert.equal(ws.url,"wss://pumpdev.io/ws");
   assert.deepEqual(ws.sent[0],{method:"subscribeAccountTrade",keys:[a,b]});
+  ws.ack();
   ws.message(tx(c,"sig-ignored"));ws.message(tx(a,"sig-seen"));
   assert.equal(seen.length,1);assert.equal(seen[0].wallet,a);
   assert.equal(listener.stats.ignored,1);
@@ -48,7 +50,10 @@ test("observer subscribes only configured wallets and filters unsolicited events
 test("wallet rotation unsubscribes old names before subscribe new",()=>{
   const l=make(()=>{});l.updateWallets([a,b]);l.start();
   const ws=FakeSocket.sockets.at(-1);ws.open();
+  ws.ack();
   l.updateWallets([b,c]);
+  assert.equal(ws.sent.length,2,'replacement must wait for the unsubscribe ACK');
+  ws.ack();
   assert.deepEqual(ws.sent.slice(1),[
     {method:"unsubscribeAccountTrade",keys:[a]},
     {method:"subscribeAccountTrade",keys:[c]}
@@ -80,3 +85,4 @@ test("disconnection schedules bounded reconnect and stop cancels restart",()=>{
   l.close();
   assert.equal(l.reconnectTimer,null);
 });
+

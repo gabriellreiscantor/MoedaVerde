@@ -2,6 +2,16 @@
 
 Este pacote prepara **um processo Node independente**, sem depender do navegador. Não é executor de trades e não conclui, sozinho, a etapa Captura Contínua. O serviço usa uma branch de implantação exclusiva para evitar herdar o `railway.toml` do Kronos na raiz do monorepo.
 
+## Primeira implantação verificada em 16/10/2026
+
+**Primeiro bloco da Captura Contínua concluído: serviço hospedado e captura inicial verificada.** Deployment `496e311a-0017-438f-9930-cb47dc20cf9a` atingiu `SUCCESS` às **05:58:21 UTC / 01:58:21 America/Cuiaba**. A plataforma confirmou uma réplica online, zero réplicas em crash e nenhuma alteração pendente. O build usou `pulse/Dockerfile.observer`; `/health/live` passou. O launcher registrou UID/GID 1000 antes de iniciar o observer.
+
+O primeiro registro no banco foi inserido às **05:58:12 UTC / 01:58:12 America/Cuiaba**. Na verificação SQL de 05:59:11 UTC havia **2 eventos pumpdev e 2 sinais SHADOW correspondentes** inseridos desde o início do deployment. O processo informou feed conectado, registry saudável, cinco carteiras selecionadas de seis disponíveis, fila vazia, quatro registros locais e quatro submissões remotas aceitas, zero erros de persistência, reconnects ou controle no intervalo inicial. O contador de submissões não foi usado como contagem de inserções: o banco foi consultado separadamente.
+
+Commit implantado: `215326a0212e4fc3a9f1e0dfcf39d36c6c33de7c`, derivado da `main` `9976ea7b78c3ffcb5c7740a17c9325deffa47c8c`. A comparação dessas árvores confirmou apenas a remoção de `railway.toml` na branch exclusiva; o manifest na `main` foi relido e permaneceu idêntico. Os dois workflows desse código-base passaram: 584 testes principais, 493 SHADOW e os dois cenários Docker; há sobreposição entre suítes.
+
+**Captura Contínua: 1/5 blocos concluído.** Cobertura/subscriptions, recuperação/lease, integridade/métricas e piloto medido de 24h continuam pendentes. A captura inicial acima não inicia nem conclui automaticamente a aceitação formal do piloto de 24h. Ver [checkpoint operacional de 16/10](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_RAILWAY_OBSERVER_RUNNING.md).
+
 ## Configuração de produção
 
 Definir no ambiente seguro do serviço, sem commitar nem enviar valores de credenciais pelo chat:
@@ -15,6 +25,7 @@ Definir no ambiente seguro do serviço, sem commitar nem enviar valores de crede
 | `PULSE_SUPABASE_URL` | URL HTTPS base do projeto |
 | `PULSE_SUPABASE_BACKEND_KEY` | Credencial backend, somente no ambiente seguro do serviço |
 | `PULSE_USER_ID` | UUID do proprietário dos dados; usado no filtro de registry e nas escritas |
+| `PULSE_PUMPDEV_API_KEY` (opcional) | Chave da conta de dados PumpDev, cadastrada diretamente no Railway; habilita a capacidade maior somente após autenticação confirmada |
 | `PULSE_EVENT_LOG=./data/pulse-events.jsonl` | Registro local dentro do volume |
 | `PORT` ou `PULSE_HEALTH_PORT` | Porta HTTP; `PORT` tem precedência, padrão 8080 |
 
@@ -48,11 +59,25 @@ O Docker usa `npm ci` e o lockfile. O teste do CI constrói a imagem real e a ex
 
 ## Saúde e limites do pacote
 
-`/health/live` informa que o processo HTTP responde. Não depende de um trade novo nem de uma chamada de banco por probe. `/health/ready` exige registry saudável, feed conectado, carteira selecionada, remoto configurado, ao menos uma submissão aceita pelo remoto e ausência de backoff de escrita. Sem primeiro evento escrito, retorna `AWAITING_FIRST_REMOTE_ACCEPTED_WRITE`; mock sempre retorna não pronto. Nenhuma rota revela carteira, UUID, segredo, payload de evento, saldos ou logs privados.
+`/health/live` informa que o processo HTTP responde. Não depende de um trade novo nem de uma chamada de banco por probe. `/health/ready` exige registry saudável, socket e upstream conectados, ACKs das carteiras selecionadas, remoto configurado, ao menos uma submissão aceita pelo remoto e ausência de backoff de escrita. Sem primeiro evento escrito, retorna `AWAITING_FIRST_REMOTE_ACCEPTED_WRITE`; sem ACK, `SUBSCRIPTION_ACKS_NOT_VERIFIED`. Mock sempre retorna não pronto. Nenhuma rota revela carteira, UUID, segredo, payload de evento, saldos ou logs privados.
 
-Readiness não prova ACKs de subscriptions, completude dos eventos, latência alvo, inserção de novas linhas em todos os POSTs, recuperabilidade da fila após reinício ou uptime de 24h. O sink usa ignore-duplicates; o contador histórico `remoteWritten` mede submissões aceitas, não uma contagem confirmada de inserções novas. Os POSTs têm timeout de cinco segundos cada e preservam retry com backoff. A gravação local existente ainda não tem replay completo após restart.
+Readiness comprova os pré-requisitos e ACKs da seleção atual; não comprova cobertura simultânea de todo o registry, completude dos eventos, latência alvo, inserção de novas linhas em todos os POSTs, recuperabilidade da fila após reinício ou uptime de 24h. O sink usa ignore-duplicates; o contador histórico `remoteWritten` mede submissões aceitas, não uma contagem confirmada de inserções novas. Os POSTs têm timeout de cinco segundos cada e preservam retry com backoff. A gravação local existente ainda não tem replay completo após restart.
 
-O observer usa o registry B/C já existente e o limite de cinco carteiras por conexão; não promove C nem amplia limites do feed. Mais de cinco habilitadas implica rotação e cobertura parcial, que deve ser resolvida/medida no bloco de cobertura. A detecção de processo duplicado com lease distribuído, fila durável com ACK/replay, backfill limitado, métricas de cobertura e piloto de 24h continuam pendentes nos blocos seguintes.
+O observer usa o registry B/C já existente e não promove C. A capacidade anônima permanece cinco. A detecção de processo duplicado com lease distribuído, fila durável com ACK/replay, backfill limitado, aceitação das métricas de integridade/latência e piloto de 24h continuam pendentes nos blocos seguintes.
+
+## Cobertura de carteiras e confirmações do feed
+
+Contrato primário consultado em 16/10: [PumpDev Data API](https://pumpdev.io/data-api). Sem chave, o provedor permite cinco subscriptions compartilhadas entre tokens e carteiras. A conta gratuita com chave permite 25; o coletor mantém um teto local de 25 mesmo em planos superiores. O limite de uma conexão por IP é preservado: não criar sockets adicionais para contornar capacidade. As cotas mensais do feed são separadas da capacidade simultânea; o cliente não afirma conhecer a quota remanescente.
+
+Sem `PULSE_PUMPDEV_API_KEY`, a seleção continua com B prioritária e C em rotação a cada janela de 120 segundos, aplicada na atualização do registry a cada 60 segundos. Com 1 B e 5 C, uma C fica fora a cada seleção. Visitar seis ao longo de um ciclo não significa cobrir seis ao mesmo tempo.
+
+Com a chave cadastrada diretamente nas Variables do serviço, o coletor envia um frame `auth`, mantendo a chave fora da URL, e aguarda `status=ok` e tier reconhecido. Só depois libera até 25 slots e refaz a seleção a partir do cache. Chave rejeitada, tier desconhecido ou autenticação sem confirmação mantém capacidade zero e readiness negativo; não há fallback silencioso para anônimo. Cada reconexão exige autenticação e ACKs novos. Nenhum valor de chave é lido por ferramentas ou incluído nos logs.
+
+Pedidos de subscribe/unsubscribe são serializados, comparando método e chaves retornadas pelo servidor. A carteira só entra no conjunto confirmado após ACK; uma substituição espera o ACK de remoção antes de usar o slot. ACK parcial registra somente o conjunto aplicado e bloqueia repetição automática. Timeout de oito segundos encerra a sessão cujo estado ficou incerto e reconecta com o backoff existente, sem reaproveitar slots como confirmados. Mensagens de uma conexão antiga não mudam a cobertura atual.
+
+Cada heartbeat inclui `subscriptions` e `coverage`, somente com agregados, sem endereços ou aliases. A medição usa tempo monotônico por carteira, com denominador explícito: wallet-ms elegíveis, confirmados, fora da seleção, sem ACK e com feed indisponível. Exibe contagem atual e contagem já confirmada ao menos uma vez, por B/C, maior intervalo descoberto e percentual do tempo de inscrição confirmado. As métricas são desta instância e do registry observado, reiniciam com o processo e não são P50/P95 de latência nem percentuais de eventos recebidos. Se a leitura atingir o limite de 200 linhas, a completude do registry permanece não verificada.
+
+`ALL_REGISTERED_SUBSCRIPTIONS_CONFIRMED` exige todo o registry observado no conjunto atual confirmado, capacidade suficiente, socket/upstream ativos e registry completo. Com seis habilitadas e acesso anônimo, o estado permanece `PARTIAL_CAPACITY`, mesmo quando a rotação já confirmou as seis em momentos distintos. `missed_events=null`, `event_completeness_verified=false` e `provider_trade_quota_verified=false` preservam as lacunas. A cobertura simultânea 6/6 só poderá ser marcada após autenticação e seis ACKs reais no runtime.
 
 ## Acesso à hospedagem
 
