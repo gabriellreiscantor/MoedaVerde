@@ -1,6 +1,6 @@
 # Pulse — observer Railway online e captura inicial verificada
 
-> Snapshot da primeira implantação. A atualização posterior adicionou ACKs reais e medição da cobertura; estado atual e novo SHA/deployment em [cobertura parcial de 16/10](MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_PARTIAL.md). O bloco 1 segue concluído; o bloco 2 aguarda chave gratuita para validar seis simultâneas.
+> Snapshot da primeira implantação. A atualização posterior validou autenticação gratuita, seis carteiras simultâneas por ACK e novas gravações no banco. **Blocos 1 e 2 concluídos; Captura Contínua em 2/5.** Estado atual e novo SHA/deployment: [cobertura confirmada de 16/10](MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_CONFIRMED.md).
 
 ## Resultado e escopo
 

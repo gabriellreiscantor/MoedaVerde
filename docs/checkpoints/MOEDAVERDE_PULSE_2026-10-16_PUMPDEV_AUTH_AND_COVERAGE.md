@@ -1,6 +1,8 @@
 # Pulse — chave gratuita PumpDev e validação de autenticação
 
-## Último resultado — 16/10, 15:43 America/Cuiaba
+> Histórico do diagnóstico. A substituição manual pela chave de dados resolveu a autenticação. Em 16/10, 16:53 America/Cuiaba, o feed confirmou seis carteiras simultâneas e SQL comprovou novas gravações. **Captura Contínua: 2/5 blocos concluídos.** Estado atual: [cobertura confirmada](MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_CONFIRMED.md).
+
+## Histórico da recusa — 16/10, 15:43 America/Cuiaba
 
 **Captura Contínua: 1/5 blocos concluído; bloco 2 ainda bloqueado pela autenticação.** Após o cadastro manual da credencial, o deploy foi aplicado, o formato de entrada foi validado e a resposta real permaneceu `status=free`, `tier=anonymous`. Nenhuma confirmação simultânea 6/6 ou captura nova foi comprovada. O usuário proibiu navegador em nuvem; não tentar login, recuperar o segredo do Railway ou reabrir formulários de credenciais.
 
