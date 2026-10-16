@@ -1,5 +1,7 @@
 # Pulse — cobertura medida, ACKs reais e seis carteiras em rotação
 
+> Registro histórico anterior ao cadastro da chave. A credencial já foi cadastrada, mas a autenticação foi recusada e a captura deste observer está bloqueada. Estado posterior: [checkpoint de autenticação e cobertura](MOEDAVERDE_PULSE_2026-10-16_PUMPDEV_AUTH_AND_COVERAGE.md).
+
 ## Resultado e contagem
 
 **Fase 2/5, Captura Contínua: primeiro bloco concluído; segundo bloco parcialmente validado.** O coletor online passou a medir cobertura e confirmou, no feed real, seis carteiras diferentes ao longo de uma troca de seleção, mantendo cinco simultâneas. Não chamar essa rotação de cobertura simultânea 6/6. A próxima dependência concreta é cadastrar a API key de dados da conta gratuita PumpDev diretamente no Railway e confirmar seis ACKs simultâneos no runtime.
