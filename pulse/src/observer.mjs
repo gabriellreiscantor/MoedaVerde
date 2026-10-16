@@ -137,6 +137,7 @@ healthInterval=setInterval(()=>{
     watched_wallets:config.walletMap.size,
     registry:lastRegistryState,
     subscriptions:config.mock?null:{capacity:listener.capacity,auth_state:listener.authState,
+      auth_response:listener.authDiagnostic,
       requested:listener.wallets.size,confirmed:listener.subscribed.size,ready:listener.state().ready,
       pending:listener.pending?.method??null,error:listener.subscriptionError,
       upstream_connected:listener.stats.upstream_connected,acks:listener.stats.subscription_acks,

@@ -5,6 +5,21 @@ import { normalizePumpDevTrade } from "./normalize.mjs";
 const ANONYMOUS_CAPACITY = 5;
 const FREE_KEY_CAPACITY = 25; // Local ceiling, even if a paid tier allows more.
 const VALID_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const AUTH_TIERS = ['free','starter','pro','whale','custom'];
+const AUTH_REASONS = ['connection_limit','invalid_key','missing_key','key_missing','expired',
+  'revoked','not_found','invalid','expired_key','key_expired','key_revoked','lookup_failed'];
+const knownAuthValue = (value, allowed) => value == null ? 'MISSING' :
+  allowed.includes(value) ? value : 'UNRECOGNIZED';
+
+// Only fixed allowlisted labels reach health logs. A provider can echo a secret
+// in any control-frame field, including status, tier or reason.
+function describeAuth(raw) {
+  const tier = typeof raw.tier === 'string' ? raw.tier.toLowerCase() : raw.tier;
+  return {status:knownAuthValue(raw.status,['ok','free','error']),
+    tier:knownAuthValue(tier,[...AUTH_TIERS,'anonymous','anon']),
+    tier_exact:AUTH_TIERS.includes(raw.tier),
+    reason:knownAuthValue(raw.reason,AUTH_REASONS)};
+}
 
 // A persistent SHADOW EVENT observer. NO transaction methods, no wallet keys.
 // Token positions and exits are deliberately not simulated by this process yet.
@@ -18,6 +33,7 @@ export class PumpDevListener {
     this.apiKey = config.pumpDevApiKey || '';
     this.capacity = this.apiKey ? 0 : ANONYMOUS_CAPACITY;
     this.authState = this.apiKey ? 'WAITING_AUTH' : 'ANONYMOUS';
+    this.authDiagnostic = null;
     this.pending = null;
     this.ackTimer = null;
     this.authTimer = null;
@@ -41,7 +57,7 @@ export class PumpDevListener {
     const matched=this.wallets.size>0&&this.wallets.size===this.subscribed.size&&
       [...this.wallets].every(a=>this.subscribed.has(a));
     return {connected:this.stats.connected,upstreamConnected:this.stats.upstream_connected,
-      capacity:this.capacity,authState:this.authState,confirmed:[...this.subscribed],
+      capacity:this.capacity,authState:this.authState,authResponse:this.authDiagnostic,confirmed:[...this.subscribed],
       ready:matched&&!this.pending&&!this.subscriptionError&&!this.sessionUncertain&&this.capacity>0&&
         (!this.apiKey||this.authState==='AUTHENTICATED')&&this.stats.connected&&this.stats.upstream_connected===true,
       pending:this.pending?.method||null,error:this.subscriptionError};
@@ -103,7 +119,8 @@ export class PumpDevListener {
     if(raw.type==='auth') {
       if(!this.apiKey)return; // Never raise capacity from an unsolicited anonymous auth frame.
       clearTimeout(this.authTimer);this.authTimer=null;
-      const accepted=raw.status==='ok'&&['free','starter','pro','whale','custom'].includes(raw.tier);
+      this.authDiagnostic=describeAuth(raw);
+      const accepted=raw.status==='ok'&&AUTH_TIERS.includes(raw.tier);
       this.authState=accepted?'AUTHENTICATED':'AUTH_REJECTED';
       this.capacity=accepted?FREE_KEY_CAPACITY:0;
       this.subscriptionError=accepted?null:'PROVIDER_AUTH_REJECTED';
@@ -153,6 +170,7 @@ export class PumpDevListener {
     this.pending=null;this.subscriptionError=null;this.sessionUncertain=false;
     this.capacity=this.apiKey?0:ANONYMOUS_CAPACITY;
     this.authState=this.apiKey?'WAITING_AUTH':'ANONYMOUS';
+    this.authDiagnostic=null;
     this.stats.upstream_connected=null;
     this.notify();
     const cleanup = () => {
@@ -165,6 +183,7 @@ export class PumpDevListener {
       this.stats.upstream_connected=null;
       this.capacity=this.apiKey?0:ANONYMOUS_CAPACITY;
       this.authState=this.apiKey?'WAITING_AUTH':'ANONYMOUS';
+      this.authDiagnostic=null;
       this.notify();
       clearInterval(this.pingTimer);
       clearTimeout(this.connectionTimer);

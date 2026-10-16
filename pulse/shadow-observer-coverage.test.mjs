@@ -122,6 +122,19 @@ test('anonymous sessions ignore auth frames, keep the five-wallet ceiling and ne
   assert.equal(l.capacity,5);assert.throws(()=>l.updateWallets(addresses.slice(0,6)),RangeError);
   assert.equal(Socket.instances.length,before+1);
 });
+test('auth diagnostics distinguish missing fields, tier spelling and known rejection without exposing arbitrary provider strings',t=>{
+  const l=make({pumpDevApiKey:secret});t.after(()=>l.close());l.start();
+  const ws=Socket.instances.at(-1);ws.open();
+  ws.message({type:'auth',status:'ok',tier:'Free'});
+  assert.deepEqual(l.state().authResponse,{status:'ok',tier:'free',tier_exact:false,reason:'MISSING'});
+  assert.equal(l.capacity,0,'diagnostics cannot weaken the tier gate');
+  ws.message({type:'auth',status:'error',reason:'connection_limit'});
+  assert.deepEqual(l.state().authResponse,{status:'error',tier:'MISSING',tier_exact:false,reason:'connection_limit'});
+  ws.message({type:'auth',status:secret,tier:secret,reason:secret,key:secret});
+  assert.deepEqual(l.state().authResponse,{status:'UNRECOGNIZED',tier:'UNRECOGNIZED',tier_exact:false,reason:'UNRECOGNIZED'});
+  assert.equal(JSON.stringify(l.state()).includes(secret),false);
+  ws.close();assert.equal(l.state().authResponse,null);
+});
 test('tier loss blocks an authenticated session and each reconnect resends auth before subscribing',t=>{
   const l=make({pumpDevApiKey:secret});t.after(()=>l.close());l.start();const ws=Socket.instances.at(-1);
   ws.open();ws.upstream();ws.message({type:'auth',status:'ok',tier:'free'});
