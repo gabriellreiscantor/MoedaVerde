@@ -138,6 +138,7 @@ healthInterval=setInterval(()=>{
     registry:lastRegistryState,
     subscriptions:config.mock?null:{capacity:listener.capacity,auth_state:listener.authState,
       auth_response:listener.authDiagnostic,
+      credential_input:listener.credentialInputKind,
       requested:listener.wallets.size,confirmed:listener.subscribed.size,ready:listener.state().ready,
       pending:listener.pending?.method??null,error:listener.subscriptionError,
       upstream_connected:listener.stats.upstream_connected,acks:listener.stats.subscription_acks,
