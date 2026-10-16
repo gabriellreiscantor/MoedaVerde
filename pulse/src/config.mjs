@@ -60,6 +60,7 @@ export function loadConfig(argv = process.argv.slice(2)) {
     mode,
     provider,
     pumpPortalApiKey: apiKey,
+    pumpDevApiKey: String(process.env.PULSE_PUMPDEV_API_KEY || "").trim(),
     wallets,
     walletMap,
     eventLogPath: String(process.env.PULSE_EVENT_LOG || "./data/pulse-events.jsonl"),
@@ -71,3 +72,4 @@ export function loadConfig(argv = process.argv.slice(2)) {
     userId: String(process.env.PULSE_USER_ID || "")
   });
 }
+

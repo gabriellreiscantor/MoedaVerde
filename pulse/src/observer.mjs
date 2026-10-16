@@ -9,6 +9,7 @@ import { MockListener } from "./mock-listener.mjs";
 import { PulseRegistrySync } from "./registry-sync.mjs";
 import { selectProbeWallets } from "../../supabase/functions/pulse-benchmark-feeds/probe-rotation.mjs";
 import {inspectObserverDeployment,prepareObserverStorage,startObserverHealth} from "./observer-service.mjs";
+import {ObserverCoverage} from './observer-coverage.mjs';
 
 const deployment=inspectObserverDeployment(process.env,{mock:process.argv.includes("--mock")});
 if(process.argv.includes("--check")){
@@ -21,7 +22,7 @@ try{config=loadConfig();}catch{console.error("OBSERVER_CORE_CONFIG_INVALID");pro
 if (!config.mock && config.provider !== "pumpdev") throw new Error("Observer requires PULSE_PROVIDER=pumpdev");
 if (!config.mock && process.env.PULSE_CONTINUOUS_SHADOW_ENABLED !== "true")
   throw new Error("Set PULSE_CONTINUOUS_SHADOW_ENABLED=true to explicitly run SHADOW observer");
-if (config.mock && (config.supabaseBackendKey || config.userId))
+if (config.mock && (config.supabaseBackendKey || config.userId || config.pumpDevApiKey))
   throw new Error("MOCK_CLOUD_WRITES_PROHIBITED");
 const remoteConfigured=Boolean(config.supabaseUrl && config.supabaseBackendKey && config.userId);
 const remotePartial=Boolean(config.supabaseUrl || config.supabaseBackendKey || config.userId);
@@ -31,14 +32,16 @@ if (!config.mock && remotePartial && !remoteConfigured)
 const sink=new AsyncColdSink(config);
 const engine=new HotDecisionEngine(config);
 const counters={events:0,pass:0,skip:0};
+const coverage=config.mock?null:new ObserverCoverage();
 let shuttingDown=false,registry=null,syncBusy=false,lastRegistryState=null;
-let listener;
+let listener,lastCapacity;
 await prepareObserverStorage(config.eventLogPath);
 
 function onTrade(event, receivedMonoNs) {
   // Per-event hot path does not fetch registry or database.
   if (shuttingDown || !config.walletMap.has(event.wallet)) return;
   counters.events++;
+  coverage?.recordEvent(event.wallet);
   sink.enqueue({kind:"event",event,mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"});
   const decision=engine.decide(event,receivedMonoNs);
   if(decision.decision==="PASS")counters.pass++;else counters.skip++;
@@ -46,7 +49,18 @@ function onTrade(event, receivedMonoNs) {
     mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"});
 }
 
-listener=config.mock?new MockListener(config,onTrade):new PumpDevListener(config,onTrade);
+listener=config.mock?new MockListener(config,onTrade):new PumpDevListener(config,onTrade,{onState:state=>{
+  coverage.setFeed(state);
+  if(lastCapacity===state.capacity)return;
+  lastCapacity=state.capacity;
+  // Auth/tier changes reselect from the cache, without a database call in the feed callback.
+  queueMicrotask(()=>{
+    if(shuttingDown||syncBusy)return;
+    try{applySelection(currentSelection());}
+    catch{applySelection({selected:[],eligible:[],healthy:false,registryComplete:false});}
+  });
+}});
+lastCapacity=listener.capacity;
 if (remoteConfigured) {
   registry=new PulseRegistrySync({
     url:config.supabaseUrl,key:config.supabaseBackendKey,userId:config.userId,
@@ -56,8 +70,15 @@ if (remoteConfigured) {
   throw new Error("No enabled local B/C wallets or Supabase registry credentials");
 }
 
-function applySelected(wallets) {
-  const next=new Map(wallets.map(w=>[String(w.address),{
+function currentSelection() {
+  if(registry)return registry.selection(listener.capacity);
+  const result=selectProbeWallets(config.wallets,Math.floor(Date.now()/120000),Math.max(1,listener.capacity));
+  if(listener.capacity===0)result.selected=[];
+  return {...result,healthy:true,eligible:selectProbeWallets(config.wallets,0,200).selected,
+    registryComplete:config.wallets.length<200};
+}
+function applySelection(selection) {
+  const next=new Map(selection.selected.map(w=>[String(w.address),{
     ...w,enabled:true,category:w.category,
     maxCopyLatencyMs:Number.isFinite(Number(w.max_copy_latency_ms))?
       Number(w.max_copy_latency_ms):Number(w.maxCopyLatencyMs??config.defaultMaxCopyLatencyMs),
@@ -65,29 +86,25 @@ function applySelected(wallets) {
   // The engine lookup and websocket subscriptions use the same selection.
   // A brief in-memory transition intentionally fails closed on skipped events.
   config.walletMap.clear();
+  coverage.setRegistry(selection.eligible||[],{complete:selection.registryComplete===true});
+  coverage.setSelection([...next.keys()]);
   listener.updateWallets([...next.keys()]);
   for(const [k,v] of next)config.walletMap.set(k,v);
+  lastRegistryState={source:registry?'supabase':'static',healthy:selection.healthy===true,
+    lastError:selection.lastError??null,available:selection.counts?.total_available??selection.eligible?.length??0,
+    selected:selection.selected.length,fetched:selection.totalFetched??config.wallets.length};
 }
 async function synchronize() {
   if(syncBusy || shuttingDown || config.mock)return;
   syncBusy=true;
   try{
-    const selection=registry
-      ? await registry.refresh()
-      : selectProbeWallets(config.wallets,Math.floor(Date.now()/120000));
+    if(registry)await registry.refresh(listener.capacity);
+    const selection=currentSelection();
     // Unhealthy/stale registry => no subscriptions or PASS decisions.
-    applySelected(selection.selected);
-    lastRegistryState={
-      source:registry?"supabase":"static",
-      healthy:selection.healthy??true,
-      lastError:selection.lastError??null,
-      available:selection.counts?.total_available??0,
-      selected:selection.selected.length,
-      fetched:selection.totalFetched??config.wallets.length
-    };
+    applySelection(selection);
   }catch(e){
     // Invalid state should not silently retain an old eligibility decision.
-    applySelected([]);
+    applySelection({selected:[],eligible:[],healthy:false,registryComplete:false});
     lastRegistryState={source:registry?"supabase":"static",healthy:false,
       selected:0,lastError:String(e?.message||"REGISTRY_ERROR").slice(0,100)};
   }finally{syncBusy=false;}
@@ -98,6 +115,8 @@ const health=await startObserverHealth({...deployment.health,snapshot:()=>({
   stopping:shuttingDown,mock:config.mock,remoteConfigured,
   registryHealthy:lastRegistryState?.healthy===true,connected:listener.stats.connected,
   watchedWallets:config.walletMap.size,remoteAcceptedWrites:sink.stats.remoteWritten,
+  subscriptionsReady:listener.state?.().ready===true,
+  allRegisteredSubscriptionsConfirmed:coverage?.snapshot().all_registered_subscriptions_confirmed===true,
   remoteRetrying:sink.retryAttempt>0
 })});
 console.log(JSON.stringify({component:"pulse-observer-http",status:"HEALTH_LISTENING",port:health.port,
@@ -117,6 +136,13 @@ healthInterval=setInterval(()=>{
     connected:listener.stats.connected,
     watched_wallets:config.walletMap.size,
     registry:lastRegistryState,
+    subscriptions:config.mock?null:{capacity:listener.capacity,auth_state:listener.authState,
+      requested:listener.wallets.size,confirmed:listener.subscribed.size,ready:listener.state().ready,
+      pending:listener.pending?.method??null,error:listener.subscriptionError,
+      upstream_connected:listener.stats.upstream_connected,acks:listener.stats.subscription_acks,
+      partial_acks:listener.stats.partial_acks,unexpected_acks:listener.stats.unexpected_acks,
+      ack_timeouts:listener.stats.ack_timeouts},
+    coverage:coverage?.snapshot()??null,
     events:counters.events,
     pass:counters.pass,
     skip:counters.skip,

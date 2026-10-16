@@ -29,7 +29,7 @@ export class PulseRegistrySync {
     this.lastCount = 0;
   }
 
-  async refresh() {
+  async refresh(maxSlots = MAX_PROBE_WALLETS) {
     const q = new URLSearchParams({
       select:"address,alias,category,enabled,max_copy_latency_ms,stake_multiplier",
       user_id:"eq."+this.userId, enabled:"eq.true", category:"in.(B,C)",
@@ -52,16 +52,21 @@ export class PulseRegistrySync {
       this.errors++;
       this.lastError = String(error?.message || "REGISTRY_FETCH_FAILED").slice(0,100);
     }
-    return this.selection();
+    return this.selection(maxSlots);
   }
 
-  selection() {
+  selection(maxSlots = MAX_PROBE_WALLETS) {
+    if(!Number.isInteger(maxSlots)||maxSlots<0||maxSlots>25)throw new RangeError('Invalid observer capacity');
     const now=this.clock();
     const healthy=this.lastSuccessfulMs!==null && now-this.lastSuccessfulMs < this.staleMs;
+    const eligible=healthy?selectProbeWallets(this.rows,0,200).selected:[];
     const selected=healthy
-      ? selectProbeWallets(this.rows,Math.floor(now/ROTATION_MS),MAX_PROBE_WALLETS)
+      ? selectProbeWallets(this.rows,Math.floor(now/ROTATION_MS),Math.max(1,maxSlots))
       : {selected:[],counts:{total_available:0,selected_total:0},rotation_policy:"FAIL_CLOSED"};
+    if(maxSlots===0){selected.selected=[];selected.counts={...selected.counts,selected_B:0,selected_C:0,selected_total:0};}
     return { ...selected,healthy,lastSuccessfulMs:this.lastSuccessfulMs,
+      eligible,registryComplete:healthy&&this.lastCount<200,capacity:maxSlots,rotationMs:ROTATION_MS,
+      rotation_policy:healthy?'B_PRIORITY_C_ROTATES_BY_120S_WINDOW':'FAIL_CLOSED',
       lastError:this.lastError,totalFetched:this.lastCount,fetchErrors:this.errors };
   }
 }

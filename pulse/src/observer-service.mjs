@@ -18,6 +18,9 @@ export function inspectObserverDeployment(env={}, {mock=false}={}){
  if(env.PULSE_REQUIRE_REMOTE_PERSISTENCE!==undefined&&!['true','false'].includes(env.PULSE_REQUIRE_REMOTE_PERSISTENCE))
   blockers.push('REMOTE_PERSISTENCE_FLAG_INVALID');
  if(mock&&present.some(Boolean))blockers.push('MOCK_CLOUD_WRITES_PROHIBITED');
+ if(mock&&env.PULSE_PUMPDEV_API_KEY)blockers.push('MOCK_PROVIDER_KEY_PROHIBITED');
+ if(env.PULSE_PUMPDEV_API_KEY&&(/[\r\n]/.test(env.PULSE_PUMPDEV_API_KEY)||env.PULSE_PUMPDEV_API_KEY.length>4096))
+  blockers.push('PUMPDEV_API_KEY_INVALID');
  if(!mock&&(remotePartial||remoteRequired&&!remoteComplete))blockers.push('REMOTE_PERSISTENCE_CONFIGURATION_REQUIRED');
  if(remoteComplete){
   let validUrl=false;
@@ -60,13 +63,16 @@ export function assessObserverService(snapshot={}){
  if(snapshot.remoteConfigured!==true)blockers.push('REMOTE_PERSISTENCE_NOT_CONFIGURED');
  if(snapshot.registryHealthy!==true)blockers.push('WALLET_REGISTRY_NOT_HEALTHY');
  if(snapshot.connected!==true)blockers.push('FEED_NOT_CONNECTED');
+ if(snapshot.subscriptionsReady!==true)blockers.push('SUBSCRIPTION_ACKS_NOT_VERIFIED');
  if(!Number.isInteger(snapshot.watchedWallets)||snapshot.watchedWallets<1)blockers.push('NO_WATCHED_WALLETS');
  if(!Number.isSafeInteger(snapshot.remoteAcceptedWrites)||snapshot.remoteAcceptedWrites<1)blockers.push('AWAITING_FIRST_REMOTE_ACCEPTED_WRITE');
  if(snapshot.remoteRetrying!==false)blockers.push('REMOTE_WRITE_NOT_HEALTHY');
  return {version:'PULSE_OBSERVER_HEALTH_V1',status:blockers.length?'NOT_READY':'READY',
   mode:snapshot.mock===true?'MOCK':'SHADOW_EVENTS_ONLY',
   scope:'PROCESS_PREREQUISITES_ONLY_NOT_CONTINUOUS_COVERAGE',blockers,
-  capture_24h_verified:false,subscription_acks_verified:false,real_orders_enabled:false};
+  capture_24h_verified:false,subscription_acks_verified:snapshot.subscriptionsReady===true,
+  all_registered_subscriptions_confirmed:snapshot.allRegisteredSubscriptionsConfirmed===true,
+  event_completeness_verified:false,real_orders_enabled:false};
 }
 
 export async function startObserverHealth({host='0.0.0.0',port=8080,snapshot}={}){
