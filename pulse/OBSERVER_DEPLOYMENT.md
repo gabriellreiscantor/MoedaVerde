@@ -1,6 +1,6 @@
 # Serviço permanente de captura — Pulse SHADOW
 
-Este pacote prepara **um processo Node independente**, sem depender do navegador. Não é executor de trades e não conclui, sozinho, a etapa Captura Contínua. O serviço precisa selecionar explicitamente a configuração própria descrita abaixo para evitar herdar o `railway.toml` do Kronos na raiz do monorepo.
+Este pacote prepara **um processo Node independente**, sem depender do navegador. Não é executor de trades e não conclui, sozinho, a etapa Captura Contínua. O serviço usa uma branch de implantação exclusiva para evitar herdar o `railway.toml` do Kronos na raiz do monorepo.
 
 ## Configuração de produção
 
@@ -24,11 +24,11 @@ O escape `PULSE_REQUIRE_REMOTE_PERSISTENCE=false` existe para investigação loc
 
 ## Implantação concreta
 
-- Repositório: `gabriellreiscantor/MoedaVerde`, branch `main`.
+- Repositório: `gabriellreiscantor/MoedaVerde`, branch de implantação `deploy/pulse-shadow-observer`, commit fixo verificado a cada implantação.
 - Serviço independente: `pulse-shadow-observer`, **uma réplica** nesta etapa.
 - Contexto de build: raiz do repositório.
 - Dockerfile: `pulse/Dockerfile.observer`.
-- Railway Config File deste serviço: `/pulse/railway.observer.json` (caminho absoluto a partir da raiz do repositório). A configuração em código prevalece sobre o painel; somente configurar o Dockerfile no painel não impede a herança do `railway.toml` da raiz.
+- Configurações de build/start/health: no serviço Railway, sem Railway Config File legado. A branch de implantação exclui somente o `railway.toml` da raiz; esse arquivo permanece intacto na `main`. Não criar `railway.json`/`railway.toml` específicos: a API atual recusa essa opção por descontinuação.
 - Comando padrão da imagem: `node src/observer-launcher.mjs`, diretório `/app/pulse`. O launcher carrega o observer somente depois de confirmar UID/GID 1000.
 - Volume persistente: `/app/pulse/data`, com permissão de escrita para o usuário `node` (UID 1000). Verificar a montagem e as permissões na hospedagem; o diretório criado na imagem não prova permissões de um volume montado.
 - Healthcheck de implantação/liveness: `/health/live`.
@@ -66,6 +66,8 @@ Compatibilidade das chaves: o coletor envia chaves modernas `sb_secret_...` some
 
 A primeira tentativa de implantação, `b04090fc-ef3c-4789-84d0-2e88453d06f1`, falhou no build em 15/10. O log mostrou `services/kronos/Dockerfile` e `COPY server.py`, apesar do Dockerfile correto estar configurado no serviço: o `railway.toml` da raiz prevaleceu. Não houve runtime, captura ou início do piloto nessa tentativa. O código do observer no commit `508c6c85b0b9601368866c639983624487e4f932` já havia passado 584 testes principais, 493 SHADOW e os dois cenários Docker; as suítes têm sobreposição.
 
-Em 16/10 foi criada a configuração específica `pulse/railway.observer.json`, selecionando o Dockerfile, launcher e liveness do observer. O contexto de build continua na raiz para incluir o módulo compartilhado em `supabase/functions`; o arquivo do Kronos permanece intacto. Aplicar esse caminho somente ao serviço `pulse-shadow-observer`, selecionar o commit que contém o arquivo e verificar o Dockerfile no novo build antes de avaliar o runtime. Só registrar captura iniciada após feed e persistência comprovados.
+Em 16/10 a tentativa de selecionar uma configuração específica foi recusada pela API Railway com `INVALID_ARGUMENT`, informando que Config as Code foi descontinuado. Nenhuma configuração foi aplicada nessa tentativa. O arquivo específico foi removido e a solução passou a ser uma branch de implantação exclusiva, derivada da `main` e excluindo apenas o `railway.toml` da raiz. O contexto de build continua na raiz para incluir o módulo compartilhado em `supabase/functions`. A `main` e a configuração do Kronos nela permanecem preservadas.
 
-Documentação primária consultada em 16/10/2026: [monorepos e caminho absoluto do config](https://docs.railway.com/deployments/monorepo), [precedência da configuração em código](https://docs.railway.com/config-as-code/reference), [healthchecks](https://docs.railway.com/deployments/healthchecks), [volumes](https://docs.railway.com/volumes/reference) e [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code). A orientação geral sobre novos serviços não impediu a leitura observada do manifest legado nesta implantação; o log real determinou a correção. Railway informa encerramento do suporte legado em **01/12/2026**: migrar esta configuração para IaC antes desse prazo, com revisão do escopo do projeto.
+Para atualizar o observer, preparar um commit da branch de implantação com o código aprovado da `main`, sem o manifest legado da raiz, e comparar as árvores: a única diferença esperada no código-fonte de implantação é a ausência desse arquivo. Fixar esse SHA somente no serviço `pulse-shadow-observer`, revisar as alterações preparadas antes de aplicar e verificar `pulse/Dockerfile.observer` no novo build. Uma atualização da `main` não atualiza automaticamente o coletor fixado. Não fundir a remoção do manifest de volta na `main`. Só registrar captura iniciada após feed e persistência comprovados.
+
+Documentação primária consultada em 16/10/2026: [monorepos](https://docs.railway.com/deployments/monorepo), [precedência da configuração em código](https://docs.railway.com/config-as-code/reference), [healthchecks](https://docs.railway.com/deployments/healthchecks), [volumes](https://docs.railway.com/volumes/reference) e [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code). A orientação geral sobre novos serviços não impediu a leitura observada do manifest legado nesta implantação; o log real determinou a correção. A implantação exclusiva não depende de manifest legado nem altera a infraestrutura do Kronos.
