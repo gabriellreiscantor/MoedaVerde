@@ -67,6 +67,8 @@ O observer usa o registry B/C já existente e não promove C. A capacidade anôn
 
 ## Cobertura de carteiras e confirmações do feed
 
+Atualização implantada em 16/10: deployment `64584522-949a-4db7-987e-803f3c2176af` atingiu `SUCCESS` às 06:23:43 UTC / 02:23:43 America/Cuiaba. O runtime confirmou cinco inscrições simultâneas e seis carteiras distintas ao longo da primeira troca, com três ACKs (inscrição inicial, remoção, substituição), sem erros. A chave opcional ainda está ausente; o estado real permanece `PARTIAL_CAPACITY`. CI da base passou 606 testes principais, 515 SHADOW e os dois cenários Docker. Ver [checkpoint de cobertura](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_PARTIAL.md). O segundo bloco não foi marcado concluído: falta autenticação real e confirmação simultânea 6/6.
+
 Contrato primário consultado em 16/10: [PumpDev Data API](https://pumpdev.io/data-api). Sem chave, o provedor permite cinco subscriptions compartilhadas entre tokens e carteiras. A conta gratuita com chave permite 25; o coletor mantém um teto local de 25 mesmo em planos superiores. O limite de uma conexão por IP é preservado: não criar sockets adicionais para contornar capacidade. As cotas mensais do feed são separadas da capacidade simultânea; o cliente não afirma conhecer a quota remanescente.
 
 Sem `PULSE_PUMPDEV_API_KEY`, a seleção continua com B prioritária e C em rotação a cada janela de 120 segundos, aplicada na atualização do registry a cada 60 segundos. Com 1 B e 5 C, uma C fica fora a cada seleção. Visitar seis ao longo de um ciclo não significa cobrir seis ao mesmo tempo.
