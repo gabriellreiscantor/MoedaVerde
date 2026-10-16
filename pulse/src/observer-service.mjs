@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {mkdir,open} from 'node:fs/promises';
 import {dirname,resolve} from 'node:path';
+import {parsePumpDevCredential} from './pumpdev-credential.mjs';
 
 // Inspect supplied environment only; never return its credential values.
 // A successful check proves configuration shape, not authentication or uptime.
@@ -19,8 +20,8 @@ export function inspectObserverDeployment(env={}, {mock=false}={}){
   blockers.push('REMOTE_PERSISTENCE_FLAG_INVALID');
  if(mock&&present.some(Boolean))blockers.push('MOCK_CLOUD_WRITES_PROHIBITED');
  if(mock&&env.PULSE_PUMPDEV_API_KEY)blockers.push('MOCK_PROVIDER_KEY_PROHIBITED');
- if(env.PULSE_PUMPDEV_API_KEY&&(/[\r\n]/.test(env.PULSE_PUMPDEV_API_KEY)||env.PULSE_PUMPDEV_API_KEY.length>4096))
-  blockers.push('PUMPDEV_API_KEY_INVALID');
+ const pumpDevCredential=parsePumpDevCredential(env.PULSE_PUMPDEV_API_KEY??'');
+ if(pumpDevCredential.error)blockers.push(pumpDevCredential.error);
  if(!mock&&(remotePartial||remoteRequired&&!remoteComplete))blockers.push('REMOTE_PERSISTENCE_CONFIGURATION_REQUIRED');
  if(remoteComplete){
   let validUrl=false;
@@ -41,7 +42,8 @@ export function inspectObserverDeployment(env={}, {mock=false}={}){
   mode:mock?'MOCK':'SHADOW_EVENTS_ONLY',provider:mock?'mock':provider==='pumpdev'?'pumpdev':'unsupported',
   persistence:remoteComplete?'LOCAL_AND_SUPABASE':'LOCAL_ONLY',remote_required:!mock&&remoteRequired,
   remote_environment_complete:remoteComplete,health:{host:hostValid?host:null,port:portValid?port:null},
-  blockers,credentials_authenticated:false,durable_volume_verified:false,capture_24h_verified:false,
+  blockers,pumpdev_credential_input:pumpDevCredential.inputKind,
+  credentials_authenticated:false,durable_volume_verified:false,capture_24h_verified:false,
   real_orders_enabled:false};
 }
 

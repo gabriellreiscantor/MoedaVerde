@@ -1,6 +1,7 @@
 import WebSocket from "ws";
 import { monoNowNs, wallNowMs } from "./clock.mjs";
 import { normalizePumpDevTrade } from "./normalize.mjs";
+import { parsePumpDevCredential } from "./pumpdev-credential.mjs";
 
 const ANONYMOUS_CAPACITY = 5;
 const FREE_KEY_CAPACITY = 25; // Local ceiling, even if a paid tier allows more.
@@ -30,7 +31,10 @@ export class PumpDevListener {
     this.Socket = Socket;
     this.onState = onState;
     this.ackTimeoutMs = ackTimeoutMs;
-    this.apiKey = config.pumpDevApiKey || '';
+    const credential=parsePumpDevCredential(config.pumpDevApiKey||'');
+    if(credential.error)throw new Error(credential.error);
+    this.apiKey = credential.key;
+    this.credentialInputKind = credential.inputKind;
     this.capacity = this.apiKey ? 0 : ANONYMOUS_CAPACITY;
     this.authState = this.apiKey ? 'WAITING_AUTH' : 'ANONYMOUS';
     this.authDiagnostic = null;
@@ -57,7 +61,8 @@ export class PumpDevListener {
     const matched=this.wallets.size>0&&this.wallets.size===this.subscribed.size&&
       [...this.wallets].every(a=>this.subscribed.has(a));
     return {connected:this.stats.connected,upstreamConnected:this.stats.upstream_connected,
-      capacity:this.capacity,authState:this.authState,authResponse:this.authDiagnostic,confirmed:[...this.subscribed],
+      capacity:this.capacity,authState:this.authState,authResponse:this.authDiagnostic,
+      credentialInput:this.credentialInputKind,confirmed:[...this.subscribed],
       ready:matched&&!this.pending&&!this.subscriptionError&&!this.sessionUncertain&&this.capacity>0&&
         (!this.apiKey||this.authState==='AUTHENTICATED')&&this.stats.connected&&this.stats.upstream_connected===true,
       pending:this.pending?.method||null,error:this.subscriptionError};
