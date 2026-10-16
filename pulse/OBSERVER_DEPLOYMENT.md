@@ -2,6 +2,16 @@
 
 Este pacote prepara **um processo Node independente**, sem depender do navegador. Não é executor de trades e não conclui, sozinho, a etapa Captura Contínua. O serviço usa uma branch de implantação exclusiva para evitar herdar o `railway.toml` do Kronos na raiz do monorepo.
 
+## Estado verificado em 16/10/2026
+
+**Primeiro bloco da Captura Contínua concluído: serviço hospedado e captura inicial verificada.** Deployment `496e311a-0017-438f-9930-cb47dc20cf9a` atingiu `SUCCESS` às **05:58:21 UTC / 01:58:21 America/Cuiaba**. A plataforma confirmou uma réplica online, zero réplicas em crash e nenhuma alteração pendente. O build usou `pulse/Dockerfile.observer`; `/health/live` passou. O launcher registrou UID/GID 1000 antes de iniciar o observer.
+
+O primeiro registro no banco foi inserido às **05:58:12 UTC / 01:58:12 America/Cuiaba**. Na verificação SQL de 05:59:11 UTC havia **2 eventos pumpdev e 2 sinais SHADOW correspondentes** inseridos desde o início do deployment. O processo informou feed conectado, registry saudável, cinco carteiras selecionadas de seis disponíveis, fila vazia, quatro registros locais e quatro submissões remotas aceitas, zero erros de persistência, reconnects ou controle no intervalo inicial. O contador de submissões não foi usado como contagem de inserções: o banco foi consultado separadamente.
+
+Commit implantado: `215326a0212e4fc3a9f1e0dfcf39d36c6c33de7c`, derivado da `main` `9976ea7b78c3ffcb5c7740a17c9325deffa47c8c`. A comparação dessas árvores confirmou apenas a remoção de `railway.toml` na branch exclusiva; o manifest na `main` foi relido e permaneceu idêntico. Os dois workflows desse código-base passaram: 584 testes principais, 493 SHADOW e os dois cenários Docker; há sobreposição entre suítes.
+
+**Captura Contínua: 1/5 blocos concluído.** Cobertura/subscriptions, recuperação/lease, integridade/métricas e piloto medido de 24h continuam pendentes. A captura inicial acima não inicia nem conclui automaticamente a aceitação formal do piloto de 24h. Ver [checkpoint operacional de 16/10](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_RAILWAY_OBSERVER_RUNNING.md).
+
 ## Configuração de produção
 
 Definir no ambiente seguro do serviço, sem commitar nem enviar valores de credenciais pelo chat:
