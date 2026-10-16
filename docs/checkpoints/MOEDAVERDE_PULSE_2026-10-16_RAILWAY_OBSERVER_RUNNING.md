@@ -1,5 +1,7 @@
 # Pulse — observer Railway online e captura inicial verificada
 
+> Snapshot da primeira implantação. A atualização posterior adicionou ACKs reais e medição da cobertura; estado atual e novo SHA/deployment em [cobertura parcial de 16/10](MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_PARTIAL.md). O bloco 1 segue concluído; o bloco 2 aguarda chave gratuita para validar seis simultâneas.
+
 ## Resultado e escopo
 
 Em **16/10/2026**, o serviço independente `pulse-shadow-observer` foi implantado e começou a coletar eventos e sinais em **SHADOW_EVENTS_ONLY**. O deployment atingiu `SUCCESS`; feed, registry e primeiras gravações foram verificados. **Primeiro bloco da Captura Contínua concluído.** Não representa conclusão da fase inteira, comprovação de lucro ou autorização de execução financeira.
