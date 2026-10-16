@@ -2,9 +2,9 @@
 
 Este pacote prepara **um processo Node independente**, sem depender do navegador. Não é executor de trades e não conclui, sozinho, a etapa Captura Contínua. O serviço usa uma branch de implantação exclusiva para evitar herdar o `railway.toml` do Kronos na raiz do monorepo.
 
-## Estado atual — 16/10, 13:31 America/Cuiaba
+## Estado atual — 16/10, 15:43 America/Cuiaba
 
-**Captura Contínua continua em 1/5 blocos: cobertura simultânea pendente.** A chave gratuita de dados foi criada e cadastrada com autorização específica do usuário, mas o servidor respondeu `status=free`, `tier=anonymous`. O deployment diagnóstico `def6b987-974b-46c3-b977-0f4358898db8` está online; o observer permanece AUTH_REJECTED, capacidade zero, sem subscriptions ou eventos. Liveness não representa captura. A retomada exige conferir a credencial no painel PumpDev por login seguro; não recuperar segredos existentes do Railway nem afrouxar o gate de auth. Ver [checkpoint de autenticação e cobertura](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_PUMPDEV_AUTH_AND_COVERAGE.md).
+**Captura Contínua continua em 1/5 blocos: cobertura simultânea pendente.** Após o cadastro manual da chave pelo usuário e o deploy da compatibilidade de formato, o servidor ainda respondeu `status=free`, `tier=anonymous`. Deployment `a60051bf-3c4b-4620-b5fe-dc30ba5f4139` online, 1/1, sem alterações pendentes. O runtime confirmou entrada RAW_KEY, AUTH_REJECTED, capacidade 0 e nenhuma carteira inscrita. SQL do novo intervalo confirmou zero eventos/sinais. A hipótese de URL completa foi descartada para a entrada atual. Liveness não representa captura. A próxima verificação é manual pelo usuário no painel PumpDev: presença/status da WebSocket key, sem enviar seu valor. Navegador em nuvem está proibido; não recuperar segredos existentes do Railway nem afrouxar o gate de auth. Ver [checkpoint de autenticação e cobertura](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_PUMPDEV_AUTH_AND_COVERAGE.md).
 
 ## Primeira implantação verificada em 16/10/2026
 
@@ -29,11 +29,15 @@ Definir no ambiente seguro do serviço, sem commitar nem enviar valores de crede
 | `PULSE_SUPABASE_URL` | URL HTTPS base do projeto |
 | `PULSE_SUPABASE_BACKEND_KEY` | Credencial backend, somente no ambiente seguro do serviço |
 | `PULSE_USER_ID` | UUID do proprietário dos dados; usado no filtro de registry e nas escritas |
-| `PULSE_PUMPDEV_API_KEY` (opcional) | Chave da conta de dados PumpDev, cadastrada diretamente no Railway; habilita a capacidade maior somente após autenticação confirmada |
+| `PULSE_PUMPDEV_API_KEY` (opcional) | Chave de dados PumpDev ou URL oficial Solana `wss://pumpdev.io/ws?key=...`, cadastrada pelo usuário diretamente no Railway; habilita capacidade maior somente após auth confirmado |
 | `PULSE_EVENT_LOG=./data/pulse-events.jsonl` | Registro local dentro do volume |
 | `PORT` ou `PULSE_HEALTH_PORT` | Porta HTTP; `PORT` tem precedência, padrão 8080 |
 
 A verificação `npm run observer:check` lê o ambiente do processo, sem ler arquivo de credenciais, abrir feed, escrever no disco ou consultar banco. Retorna códigos fixos e presença de configuração, nunca valores de segredos. Seu sucesso não autentica credenciais, comprova um volume persistente nem mede uptime. O início real verifica se o log local pode ser aberto para append antes de assinar o feed.
+
+O parser de dados aceita chave pura, aspas externas e a URL oficial Solana com exatamente um parâmetro `key`. A URL de entrada nunca se torna o destino de rede: somente a chave extraída é enviada em auth ao endpoint fixo. Hosts/protocolos/caminhos diferentes, userinfo, fragmentos, parâmetros extras/duplicados e placeholders são recusados com erro fixo, sem eco da entrada. `credential_input` registra apenas a classe do formato, sem chave ou URL. Formato reconhecido não comprova que a PumpDev aceitou a credencial.
+
+**Preferência explícita do usuário: APIs/credenciais são cadastradas manualmente por ele; navegador em nuvem está proibido.** Usar conectores para revisão de alterações, implantação, logs e banco, sem revelar credenciais já configuradas ou solicitar valores pelo chat.
 
 O escape `PULSE_REQUIRE_REMOTE_PERSISTENCE=false` existe para investigação local explícita. Ele não é usado pelo Docker de produção nem pelo Compose; um processo sem remoto permanece sem readiness de captura. Configuração remota parcial é recusada mesmo nesse modo.
 
