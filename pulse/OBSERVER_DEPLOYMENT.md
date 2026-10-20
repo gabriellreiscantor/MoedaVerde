@@ -1,5 +1,9 @@
 # Serviço permanente de captura — Pulse SHADOW
 
+## Recuperação preparada — 19/10/2026
+
+O bloco de recuperação está implementado e testado, aguardando verificação de implantação. O incidente HTTP 409 do sink antigo foi destravado sem reiniciar o processo, e a fila acumulada foi drenada. A nova versão usa outbox durável com ACK/replay e lease backend antes de abrir o feed. O JSONL anterior será preservado e importado uma vez; as novas pendências ficam no diretório `PULSE_EVENT_LOG.outbox` do mesmo volume. Não apagar esse diretório nem fazer downgrade para um writer sem lease enquanto a nova versão estiver ativa. Ver [checkpoint de recuperação](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-19_DURABLE_RECOVERY.md) para garantias, limites, migrações e evidências.
+
 Este pacote prepara **um processo Node independente**, sem depender do navegador. Não é executor de trades e não conclui, sozinho, a etapa Captura Contínua. O serviço usa uma branch de implantação exclusiva para evitar herdar o `railway.toml` do Kronos na raiz do monorepo.
 
 ## Estado atual — 16/10, 16:53 America/Cuiaba

@@ -63,6 +63,8 @@ export function assessObserverService(snapshot={}){
  if(snapshot.stopping===true)blockers.push('STOPPING');
  if(snapshot.mock===true)blockers.push('MOCK_NOT_CAPTURE_EVIDENCE');
  if(snapshot.remoteConfigured!==true)blockers.push('REMOTE_PERSISTENCE_NOT_CONFIGURED');
+ if(snapshot.leaseRequired===true&&snapshot.leaseHeld!==true)blockers.push('OBSERVER_LEASE_NOT_HELD');
+ if(snapshot.outboxReady===false)blockers.push('DURABLE_OUTBOX_NOT_READY');
  if(snapshot.registryHealthy!==true)blockers.push('WALLET_REGISTRY_NOT_HEALTHY');
  if(snapshot.connected!==true)blockers.push('FEED_NOT_CONNECTED');
  if(snapshot.subscriptionsReady!==true)blockers.push('SUBSCRIPTION_ACKS_NOT_VERIFIED');

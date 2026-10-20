@@ -60,6 +60,55 @@ export class AsyncColdSink {
     const { supabaseUrl, supabaseBackendKey, userId } = this.config;
     if (!supabaseUrl || !supabaseBackendKey || !userId) return;
 
+    const {eventRows,signalRows}=coldRows(this.config,batch);
+
+    const headers = {
+      "Content-Type": "application/json",
+      ...supabaseBackendHeaders(supabaseBackendKey),
+      Prefer: "resolution=ignore-duplicates,return=minimal"
+    };
+
+    if (eventRows.length) {
+      const res = await fetch(`${supabaseUrl}/rest/v1/pulse_events?on_conflict=user_id,provider,signature`, {
+        method: "POST", headers, body: JSON.stringify(eventRows),signal:AbortSignal.timeout(5000)
+      });
+      if (!res.ok) throw new Error(`pulse_events HTTP ${res.status}`);
+      this.stats.remoteWritten += eventRows.length;
+    }
+
+    if (signalRows.length) {
+      const res = await fetch(`${supabaseUrl}/rest/v1/pulse_signals?on_conflict=user_id,signature`, {
+        method: "POST", headers, body: JSON.stringify(signalRows),signal:AbortSignal.timeout(5000)
+      });
+      if (!res.ok) throw new Error(`pulse_signals HTTP ${res.status}`);
+      this.stats.remoteWritten += signalRows.length;
+    }
+  }
+
+  async close() {
+    this.closed = true;
+    // Do not hang termination forever if Supabase is down. The append-only
+    // local WAL is still written; remote sync may be incomplete and is
+    // explicitly reported rather than claimed successful.
+    const until = Date.now() + 5000;
+    while ((this.queue.length || this.flushing) && Date.now() < until) {
+      if (this.retryTimer) {
+        // A remote failure was already persisted in the local append-only log.
+        // Stop remote retries during shutdown instead of hammering Supabase.
+        clearTimeout(this.retryTimer); this.retryTimer = null;
+        break;
+      }
+      await this.flush();
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    if (this.queue.length) console.error("[pulse:cold-sink] shutdown with pending remote records:", this.queue.length);
+  }
+}
+
+
+// Shared serialization; no network or credentials are copied into records.
+export function coldRows(config,batch){
+    const {userId}=config;
     const eventRows = [];
     const signalRows = [];
     for (const item of batch) {
@@ -92,53 +141,12 @@ export class AsyncColdSink {
           engine_only_ms: item.decision.engineOnlyMs,
           decision_ts: new Date(item.decision.decisionTsMs).toISOString(),
           config_snapshot: {
-            mode: this.config.mode,
+            mode: config.mode,
             maxCopyLatencyMs: item.decision.maxCopyLatencyMs
           }
         });
       }
     }
 
-    const headers = {
-      "Content-Type": "application/json",
-      ...supabaseBackendHeaders(supabaseBackendKey),
-      Prefer: "resolution=ignore-duplicates,return=minimal"
-    };
-
-    if (eventRows.length) {
-      const res = await fetch(`${supabaseUrl}/rest/v1/pulse_events`, {
-        method: "POST", headers, body: JSON.stringify(eventRows),signal:AbortSignal.timeout(5000)
-      });
-      if (!res.ok) throw new Error(`pulse_events HTTP ${res.status}`);
-      this.stats.remoteWritten += eventRows.length;
-    }
-
-    if (signalRows.length) {
-      const res = await fetch(`${supabaseUrl}/rest/v1/pulse_signals`, {
-        method: "POST", headers, body: JSON.stringify(signalRows),signal:AbortSignal.timeout(5000)
-      });
-      if (!res.ok) throw new Error(`pulse_signals HTTP ${res.status}`);
-      this.stats.remoteWritten += signalRows.length;
-    }
-  }
-
-  async close() {
-    this.closed = true;
-    // Do not hang termination forever if Supabase is down. The append-only
-    // local WAL is still written; remote sync may be incomplete and is
-    // explicitly reported rather than claimed successful.
-    const until = Date.now() + 5000;
-    while ((this.queue.length || this.flushing) && Date.now() < until) {
-      if (this.retryTimer) {
-        // A remote failure was already persisted in the local append-only log.
-        // Stop remote retries during shutdown instead of hammering Supabase.
-        clearTimeout(this.retryTimer); this.retryTimer = null;
-        break;
-      }
-      await this.flush();
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    if (this.queue.length) console.error("[pulse:cold-sink] shutdown with pending remote records:", this.queue.length);
-  }
+    return {eventRows,signalRows};
 }
-

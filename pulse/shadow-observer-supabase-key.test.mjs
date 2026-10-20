@@ -29,8 +29,8 @@ for(const [label,key,expectedBearer] of [
  }finally{globalThis.fetch=saved;}
  assert.equal(calls.length,3);
  assert.match(calls[0].url,/\/rest\/v1\/pulse_wallets\?/);
- assert.match(calls[1].url,/\/rest\/v1\/pulse_events$/);
- assert.match(calls[2].url,/\/rest\/v1\/pulse_signals$/);
+ assert.match(calls[1].url,/\/rest\/v1\/pulse_events\?on_conflict=user_id,provider,signature$/);
+ assert.match(calls[2].url,/\/rest\/v1\/pulse_signals\?on_conflict=user_id,signature$/);
  for(const {options} of calls){
   assert.equal(options.headers.apikey,key);
   assert.equal(options.headers.Authorization,expectedBearer);

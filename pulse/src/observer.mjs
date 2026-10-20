@@ -10,6 +10,8 @@ import { PulseRegistrySync } from "./registry-sync.mjs";
 import { selectProbeWallets } from "../../supabase/functions/pulse-benchmark-feeds/probe-rotation.mjs";
 import {inspectObserverDeployment,prepareObserverStorage,startObserverHealth} from "./observer-service.mjs";
 import {ObserverCoverage} from './observer-coverage.mjs';
+import {ObserverLease} from './observer-lease.mjs';
+import {ObserverOutbox} from './observer-outbox.mjs';
 
 const deployment=inspectObserverDeployment(process.env,{mock:process.argv.includes("--mock")});
 if(process.argv.includes("--check")){
@@ -29,37 +31,41 @@ const remotePartial=Boolean(config.supabaseUrl || config.supabaseBackendKey || c
 if (!config.mock && remotePartial && !remoteConfigured)
   throw new Error("Partial Supabase backend configuration; refusing to start");
 
-const sink=new AsyncColdSink(config);
+const lease=remoteConfigured&&!config.mock?new ObserverLease(config,{onChange:ownershipChanged}):null;
+const sink=lease?new ObserverOutbox(config,{lease,onFatal:recoveryFailure}):new AsyncColdSink(config);
 const engine=new HotDecisionEngine(config);
 const counters={events:0,pass:0,skip:0};
 const coverage=config.mock?null:new ObserverCoverage();
 let shuttingDown=false,registry=null,syncBusy=false,lastRegistryState=null;
-let listener,lastCapacity;
+let listener,lastCapacity,ownershipGeneration=0,ownershipWork=Promise.resolve();
 await prepareObserverStorage(config.eventLogPath);
 
 function onTrade(event, receivedMonoNs) {
   // Per-event hot path does not fetch registry or database.
-  if (shuttingDown || !config.walletMap.has(event.wallet)) return;
+  if (shuttingDown || (lease&&!lease.valid()) || !config.walletMap.has(event.wallet)) return;
   counters.events++;
   coverage?.recordEvent(event.wallet);
-  sink.enqueue({kind:"event",event,mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"});
   const decision=engine.decide(event,receivedMonoNs);
   if(decision.decision==="PASS")counters.pass++;else counters.skip++;
-  sink.enqueue({kind:"signal",signature:event.signature,wallet:event.wallet,mint:event.mint,decision,
-    mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"});
+  const records=[{kind:"event",event,mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"},
+    {kind:"signal",signature:event.signature,wallet:event.wallet,mint:event.mint,decision,
+      mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"}];
+  if(lease)sink.enqueueRecords(records);
+  else for(const record of records)sink.enqueue(record);
 }
 
-listener=config.mock?new MockListener(config,onTrade):new PumpDevListener(config,onTrade,{onState:state=>{
+function createListener(){return config.mock?new MockListener(config,onTrade):new PumpDevListener(config,onTrade,{onState:state=>{
   coverage.setFeed(state);
   if(lastCapacity===state.capacity)return;
   lastCapacity=state.capacity;
   // Auth/tier changes reselect from the cache, without a database call in the feed callback.
   queueMicrotask(()=>{
-    if(shuttingDown||syncBusy)return;
+    if(shuttingDown||syncBusy||(lease&&!lease.valid()))return;
     try{applySelection(currentSelection());}
     catch{applySelection({selected:[],eligible:[],healthy:false,registryComplete:false});}
   });
-}});
+}});}
+listener=createListener();
 lastCapacity=listener.capacity;
 if (remoteConfigured) {
   registry=new PulseRegistrySync({
@@ -95,10 +101,11 @@ function applySelection(selection) {
     selected:selection.selected.length,fetched:selection.totalFetched??config.wallets.length};
 }
 async function synchronize() {
-  if(syncBusy || shuttingDown || config.mock)return;
+  if(syncBusy || shuttingDown || config.mock || (lease&&!lease.valid()))return;
   syncBusy=true;
   try{
     if(registry)await registry.refresh(listener.capacity);
+    if(shuttingDown||(lease&&!lease.valid()))return;
     const selection=currentSelection();
     // Unhealthy/stale registry => no subscriptions or PASS decisions.
     applySelection(selection);
@@ -117,15 +124,20 @@ const health=await startObserverHealth({...deployment.health,snapshot:()=>({
   watchedWallets:config.walletMap.size,remoteAcceptedWrites:sink.stats.remoteWritten,
   subscriptionsReady:listener.state?.().ready===true,
   allRegisteredSubscriptionsConfirmed:coverage?.snapshot().all_registered_subscriptions_confirmed===true,
+  leaseRequired:Boolean(lease),leaseHeld:lease?.valid()??false,
+  outboxReady:lease?Boolean(sink.ready&&!sink.fatal):true,
   remoteRetrying:sink.retryAttempt>0
 })});
 console.log(JSON.stringify({component:"pulse-observer-http",status:"HEALTH_LISTENING",port:health.port,
   mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY",real_orders_enabled:false}));
 process.on("SIGTERM",()=>{shutdown("SIGTERM").then(()=>process.exit(0)).catch(()=>process.exit(1))});
 process.on("SIGINT",()=>{shutdown("SIGINT").then(()=>process.exit(0)).catch(()=>process.exit(1))});
-if(!config.mock)await synchronize();
+if(lease)lease.start();
+else {
+  if(!config.mock)await synchronize();
+  if(!shuttingDown)listener.start();
+}
 if(!shuttingDown){
-listener.start();
 console.log("[pulse-observer] SHADOW event/signal collection started; no real trades or continuous exits");
 refreshInterval=setInterval(synchronize,60000);
 healthInterval=setInterval(()=>{
@@ -152,10 +164,12 @@ healthInterval=setInterval(()=>{
     reconnects:listener.stats.reconnects,
     control_errors:listener.stats.control_errors,
     last_event_at:listener.stats.last_event_at??null,
+    lease:lease?.snapshot()??null,
+    recovery:lease?sink.snapshot():null,
     cold_queue:sink.queue.length,
     cold_written:sink.stats.written,
     cold_remote_written:sink.stats.remoteWritten,
-    remote_write_scope:"ACCEPTED_ROW_SUBMISSIONS_NOT_CONFIRMED_INSERT_COUNT",
+    remote_write_scope:lease?"TRANSACTIONAL_ACK_WITH_INSERT_AND_DEDUPE_COUNTS":"ACCEPTED_ROW_SUBMISSIONS_NOT_CONFIRMED_INSERT_COUNT",
     cold_errors:sink.stats.errors,
     persistence:remoteConfigured?"LOCAL_AND_SUPABASE":"LOCAL_ONLY",
     no_real_orders:true,
@@ -168,9 +182,42 @@ async function shutdown(signal) {
   if(shuttingDown)return;
   shuttingDown=true;
   clearInterval(refreshInterval);clearInterval(healthInterval);
-  listener.close();
+  listener.close({terminate:Boolean(lease)});
   console.log("[pulse-observer] shutdown "+signal);
   await health.close();
-  await sink.close();
+  if(lease){
+    try{
+      await ownershipWork;
+      await sink.close();
+      console.log(JSON.stringify({component:"pulse-observer-recovery",status:"DURABLE_SHUTDOWN",
+        durable_pending:sink.pendingRecords,memory_pending:sink.memory.length,real_orders_enabled:false}));
+    }finally{await lease.close();}
+  }else await sink.close();
+}
+
+function recoveryFailure(){
+  console.error('[pulse-observer] OBSERVER_RECOVERY_FAILED_CLOSED');
+  void shutdown('RECOVERY_FAILURE').then(()=>process.exit(1)).catch(()=>process.exit(1));
+}
+function ownershipChanged(held){
+  const generation=++ownershipGeneration;
+  if(!held){
+    sink.pause();listener.close({terminate:true});config.walletMap.clear();
+    console.log(JSON.stringify({component:'pulse-observer-recovery',status:'LEASE_LOST_FEED_STOPPED',real_orders_enabled:false}));
+    return;
+  }
+  listener.close({terminate:true});
+  ownershipWork=ownershipWork.then(async()=>{
+    if(shuttingDown||generation!==ownershipGeneration||!lease.valid())return;
+    await sink.initialize();
+    if(shuttingDown||generation!==ownershipGeneration||!lease.valid())return;
+    listener=createListener();lastCapacity=listener.capacity;
+    await synchronize();
+    if(shuttingDown||generation!==ownershipGeneration||!lease.valid())return;
+    sink.resume();listener.start();
+    console.log(JSON.stringify({component:'pulse-observer-recovery',status:'LEASE_HELD_RECOVERY_READY',
+      fencing_token:lease.token,replayed_records:sink.stats.replayedRecords,
+      legacy_records:sink.stats.legacyRecords,real_orders_enabled:false}));
+  }).catch(()=>{recoveryFailure();});
 }
 
