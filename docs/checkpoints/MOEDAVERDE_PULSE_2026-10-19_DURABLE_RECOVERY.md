@@ -1,8 +1,8 @@
 # Pulse — recuperação durável e exclusão de coletores
 
-## Estado antes da implantação — 19/10/2026, America/Cuiaba
+## Resultado oficial — 19/10/2026, 20:44 America/Cuiaba
 
-Captura Contínua permanece **2/5** até a nova versão ser verificada no Railway. Preço Executável mantém 5/5 no escopo SHADOW de pesquisa/readiness já acordado; não representa fill ou lucro. Categoria C continua OBSERVE_ONLY.
+Captura Contínua está em **3/5 blocos concluídos**: serviço permanente, subscriptions e recuperação/lease. A nova versão foi implantada e o replay do histórico foi confirmado pelo banco, com fila final vazia e seis subscriptions simultâneas. Preço Executável mantém 5/5 no escopo SHADOW de pesquisa/readiness já acordado; não representa fill ou lucro. Categoria C continua OBSERVE_ONLY.
 
 ## Incidente encontrado e recuperação do processo antigo
 
@@ -12,7 +12,7 @@ O sink legado enviava `resolution=ignore-duplicates` sem informar `on_conflict`.
 
 A primeira verificação da ponte detectou uma referência a um campo exclusivo de eventos no trigger compartilhado. A segunda migração corrigiu a seleção por tabela. A verificação em transação, totalmente revertida, confirmou duplicatas ignoradas e colisões rejeitadas. O processo antigo drenou sua fila sem reinício: às 00:35 UTC, fila zero e mais de 8.600 novos eventos tinham sido recuperados desde a correção. Contadores de submissão aceita não foram tratados como contagem de inserts novos.
 
-## Implementação preparada
+## Implementação em operação
 
 - Outbox própria do observer, no volume existente, em `PULSE_EVENT_LOG.outbox`. Dados são serializados, validados, protegidos por checksum e gravados com fsync de arquivo e diretório antes de serem classificados como duráveis.
 - Gravação local independente da entrega remota. Requests indisponíveis não impedem que novos lotes sejam persistidos. Memória limitada a 8 MiB; pendências em disco a 128 MiB e 10.000 arquivos; cada lote a 100 registros/2 MiB. Saturação, identidade conflitante ou corrupção param a coleta e não apagam pendências.
@@ -28,7 +28,49 @@ Suíte local focada: 67 testes passaram antes do teste adicional de ordem; o arq
 
 `pulse/sql/verify-observer-recovery.sql` verificou no banco exclusão, renovação, fencing após expiração, idempotência, colisão, rollback integral de evento quando sinal falha, rejeição do dono antigo e grants privados. A transação foi revertida integralmente; nenhum fixture, lease ou recibo de teste ficou persistido.
 
-CI e runtime da nova versão ainda precisam ser registrados nesta página antes de marcar o bloco 3/5 concluído.
+## CI e implantação verificados
+
+- Main funcional: `5f7ac471f542b6f15e0a4ab9cd11015f6025e4fb`.
+- [Pulse Phase 1 39349062445](https://github.com/gabriellreiscantor/MoedaVerde/actions/runs/39349062445): SUCCESS, **624 testes**, zero falhas; job observer-container também SUCCESS com os cenários Docker offline.
+- [Pulse SHADOW 39349062406](https://github.com/gabriellreiscantor/MoedaVerde/actions/runs/39349062406): SUCCESS, **533 testes**, zero falhas. Suítes sobrepostas; não somar as contagens.
+- Branch exclusiva de implantação: `deploy/pulse-shadow-observer`, SHA `89636ec76887e2a7d348527e108a3dfe2bd6e695`. A comparação com a main funcional verificou somente a remoção de `railway.toml` nessa branch; o manifest da main/Kronos foi preservado.
+- Railway: projeto `5a788a72-3a27-462e-92ec-1779d915c621`, production `2b5b493e-90d5-42a9-974f-f0c7b196b189`, serviço `pulse-shadow-observer` / `4a646e0d-3d53-48a3-be13-25931227df36`.
+- Deployment `882ca973-5d2f-46ce-87f7-6925719e969c`: criado às 00:42:43 UTC de 20/10; **SUCCESS às 00:43:09 UTC / 20:43:09 de 19/10 em Cuiabá**. Online 1/1, zero crashes/warnings/criticals e nenhuma alteração pendente.
+- Build confirmou `pulse/Dockerfile.observer`; launcher confirmou UID/GID 1000; healthcheck passou. Recursos mantidos: uma réplica, 0,25 vCPU, 250 MB de memória, volume existente de 500 MB; nenhum domínio público.
+- A revisão da alteração preparada no Railway mostrou somente a troca do SHA desse serviço. Nenhuma variável, chave, plano, volume ou outro serviço foi alterado.
+
+## Prova de recuperação no volume real
+
+O processo antigo encerrou por SIGTERM às 00:43:02 UTC, após a fila ser drenada. O novo processo adquiriu o lease e importou **37.416 registros** do JSONL existente. Esse total abrange também histórico anterior ao processo encerrado; não é a contagem de eventos novos nem apenas a fila resgatada do erro 409.
+
+Heartbeat às **00:43:55 UTC / 20:43:55 Cuiabá** confirmou:
+
+| Indicador | Resultado |
+|---|---|
+| Socket/upstream/registry | Saudáveis |
+| Auth/tier/capacidade | AUTHENTICATED/free/25 |
+| Carteiras elegíveis/selecionadas/ACKs atuais | 6/6/6 (1 B e 5 C) |
+| Lease | HELD, geração 1, renovações sem perdas/erros |
+| Histórico encontrado e retomado | 37.416 registros |
+| Lotes com ACK transacional | 375 |
+| Registros reconhecidos como existentes | 37.416 |
+| Inserts novos durante esse replay | 0 eventos e 0 sinais |
+| Pendências duráveis/em memória/bytes pendentes | 0/0/0 |
+| Erros/retry de entrega | 0/false |
+
+SQL às **00:44:22 UTC / 20:44:22 Cuiabá** confirmou um lease ativo, **375 recibos / 37.416 registros reconhecidos**, sem reinserção de eventos ou sinais. Aquele intervalo inicial não trouxe eventos novos do feed; não foi apresentado como prova de novos inserts. O replay confirmou dados que já tinham sido enviados pelo processo antigo após destravar sua fila. Não houve negociação real nem abertura de um segundo feed para produzir esse resultado.
+
+## Lista oficial da Captura Contínua
+
+| Bloco | Estado |
+|---|---|
+| 1 — Serviço permanente | Concluído |
+| 2 — Seis subscriptions simultâneas | Concluído |
+| 3 — Outbox, replay, dedupe e lease/fencing | Concluído no escopo documentado |
+| 4 — Integridade, gaps, filas e P50/P95 | Pendente |
+| 5 — Piloto medido de 24h e falhas | Pendente |
+
+Próximo bloco: integridade e métricas. O teste de kill abrupto foi offline; os testes SQL foram revertidos; no runtime real houve substituição normal do processo e replay do volume. Não confundir esses três tipos de evidência.
 
 ## Limites preservados
 

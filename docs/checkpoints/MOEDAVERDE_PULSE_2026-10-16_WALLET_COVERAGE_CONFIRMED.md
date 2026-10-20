@@ -1,5 +1,7 @@
 # Pulse — seis carteiras simultâneas e persistência verificadas
 
+**Atualização posterior:** Captura Contínua avançou para 3/5 em 19/10, com recuperação/lease implantados. Ver [checkpoint atual](MOEDAVERDE_PULSE_2026-10-19_DURABLE_RECOVERY.md). Este registro preserva a validação de 16/10.
+
 ## Resultado oficial — 16/10/2026, 16:53 America/Cuiaba
 
 **Fase 2/5, Captura Contínua: 2/5 blocos concluídos.** Serviço permanente e cobertura/subscriptions estão validados. O servidor PumpDev autenticou a conta gratuita, confirmou as seis carteiras simultaneamente e o banco confirmou novos eventos/sinais correspondentes. SHADOW somente; categoria C permanece OBSERVE_ONLY.
