@@ -261,7 +261,7 @@ export class PumpDevListener {
     }, delay);
   }
 
-  close() {
+  close({terminate=false}={}) {
     this.closed = true;
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.connectionTimer);
@@ -276,7 +276,7 @@ export class PumpDevListener {
     this.stats.upstream_connected=null;
     this.notify();
     if (ws) {
-      try { ws.close(1000, "shadow-observer-stop"); } catch { ws.terminate(); }
+      try { if(terminate)ws.terminate();else ws.close(1000, "shadow-observer-stop"); } catch { ws.terminate(); }
     }
   }
 }

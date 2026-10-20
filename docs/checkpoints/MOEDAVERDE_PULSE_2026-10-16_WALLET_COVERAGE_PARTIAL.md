@@ -1,6 +1,6 @@
 # Pulse — cobertura medida, ACKs reais e seis carteiras em rotação
 
-> Registro histórico anterior ao cadastro da chave. A credencial já foi cadastrada, mas a autenticação foi recusada e a captura deste observer está bloqueada. Estado posterior: [checkpoint de autenticação e cobertura](MOEDAVERDE_PULSE_2026-10-16_PUMPDEV_AUTH_AND_COVERAGE.md).
+> Registro histórico da rotação anônima. A substituição manual pela chave de dados posteriormente validou auth e seis carteiras simultâneas. **Captura Contínua agora em 2/5 blocos concluídos.** Estado atual: [cobertura confirmada](MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_CONFIRMED.md); histórico do diagnóstico em [autenticação](MOEDAVERDE_PULSE_2026-10-16_PUMPDEV_AUTH_AND_COVERAGE.md).
 
 ## Resultado e contagem
 

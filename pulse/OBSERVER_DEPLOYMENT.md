@@ -1,10 +1,14 @@
 # Serviço permanente de captura — Pulse SHADOW
 
+## Recuperação preparada — 19/10/2026
+
+O bloco de recuperação está implementado e testado, aguardando verificação de implantação. O incidente HTTP 409 do sink antigo foi destravado sem reiniciar o processo, e a fila acumulada foi drenada. A nova versão usa outbox durável com ACK/replay e lease backend antes de abrir o feed. O JSONL anterior será preservado e importado uma vez; as novas pendências ficam no diretório `PULSE_EVENT_LOG.outbox` do mesmo volume. Não apagar esse diretório nem fazer downgrade para um writer sem lease enquanto a nova versão estiver ativa. Ver [checkpoint de recuperação](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-19_DURABLE_RECOVERY.md) para garantias, limites, migrações e evidências.
+
 Este pacote prepara **um processo Node independente**, sem depender do navegador. Não é executor de trades e não conclui, sozinho, a etapa Captura Contínua. O serviço usa uma branch de implantação exclusiva para evitar herdar o `railway.toml` do Kronos na raiz do monorepo.
 
-## Estado atual — 16/10, 13:31 America/Cuiaba
+## Estado atual — 16/10, 16:53 America/Cuiaba
 
-**Captura Contínua continua em 1/5 blocos: cobertura simultânea pendente.** A chave gratuita de dados foi criada e cadastrada com autorização específica do usuário, mas o servidor respondeu `status=free`, `tier=anonymous`. O deployment diagnóstico `def6b987-974b-46c3-b977-0f4358898db8` está online; o observer permanece AUTH_REJECTED, capacidade zero, sem subscriptions ou eventos. Liveness não representa captura. A retomada exige conferir a credencial no painel PumpDev por login seguro; não recuperar segredos existentes do Railway nem afrouxar o gate de auth. Ver [checkpoint de autenticação e cobertura](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_PUMPDEV_AUTH_AND_COVERAGE.md).
+**Captura Contínua: 2/5 blocos concluídos — serviço permanente e cobertura/subscriptions.** Após identificar que havia usado uma API de carteira, o usuário cadastrou manualmente a URL da chave de dados WebSocket no Railway. Deployment `1c273031-e29c-4ed2-9cc4-7c345b57458b` atingiu SUCCESS às 20:51:44 UTC / 16:51:44 America/Cuiaba, online 1/1, sem alterações pendentes. Runtime AUTHENTICATED, tier free, capacidade 25, registry/seleção/confirmação **6/6/6** (1 B e 5 C), ACK exato do lote, upstream saudável e fila vazia. SQL às 20:52:48 UTC confirmou **11 eventos, 11 sinais SHADOW e 11 pares correspondentes**. Heartbeat posterior tinha 21 eventos, sem erros de controle ou escrita. Próximo bloco: resiliência, recuperação e lease. Completude de eventos e piloto de 24h continuam pendentes. Navegador em nuvem está proibido. Ver [checkpoint de cobertura confirmada](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_CONFIRMED.md).
 
 ## Primeira implantação verificada em 16/10/2026
 
@@ -29,11 +33,15 @@ Definir no ambiente seguro do serviço, sem commitar nem enviar valores de crede
 | `PULSE_SUPABASE_URL` | URL HTTPS base do projeto |
 | `PULSE_SUPABASE_BACKEND_KEY` | Credencial backend, somente no ambiente seguro do serviço |
 | `PULSE_USER_ID` | UUID do proprietário dos dados; usado no filtro de registry e nas escritas |
-| `PULSE_PUMPDEV_API_KEY` (opcional) | Chave da conta de dados PumpDev, cadastrada diretamente no Railway; habilita a capacidade maior somente após autenticação confirmada |
+| `PULSE_PUMPDEV_API_KEY` (opcional) | Chave de dados PumpDev ou URL oficial Solana `wss://pumpdev.io/ws?key=...`, cadastrada pelo usuário diretamente no Railway; habilita capacidade maior somente após auth confirmado |
 | `PULSE_EVENT_LOG=./data/pulse-events.jsonl` | Registro local dentro do volume |
 | `PORT` ou `PULSE_HEALTH_PORT` | Porta HTTP; `PORT` tem precedência, padrão 8080 |
 
 A verificação `npm run observer:check` lê o ambiente do processo, sem ler arquivo de credenciais, abrir feed, escrever no disco ou consultar banco. Retorna códigos fixos e presença de configuração, nunca valores de segredos. Seu sucesso não autentica credenciais, comprova um volume persistente nem mede uptime. O início real verifica se o log local pode ser aberto para append antes de assinar o feed.
+
+O parser de dados aceita chave pura, aspas externas e a URL oficial Solana com exatamente um parâmetro `key`. A URL de entrada nunca se torna o destino de rede: somente a chave extraída é enviada em auth ao endpoint fixo. Hosts/protocolos/caminhos diferentes, userinfo, fragmentos, parâmetros extras/duplicados e placeholders são recusados com erro fixo, sem eco da entrada. `credential_input` registra apenas a classe do formato, sem chave ou URL. Formato reconhecido não comprova que a PumpDev aceitou a credencial.
+
+**Preferência explícita do usuário: APIs/credenciais são cadastradas manualmente por ele; navegador em nuvem está proibido.** Usar conectores para revisão de alterações, implantação, logs e banco, sem revelar credenciais já configuradas ou solicitar valores pelo chat.
 
 O escape `PULSE_REQUIRE_REMOTE_PERSISTENCE=false` existe para investigação local explícita. Ele não é usado pelo Docker de produção nem pelo Compose; um processo sem remoto permanece sem readiness de captura. Configuração remota parcial é recusada mesmo nesse modo.
 
@@ -71,7 +79,7 @@ O observer usa o registry B/C já existente e não promove C. A capacidade anôn
 
 ## Cobertura de carteiras e confirmações do feed
 
-Validação anterior ao cadastro da chave: deployment `64584522-949a-4db7-987e-803f3c2176af` atingiu `SUCCESS` às 06:23:43 UTC / 02:23:43 America/Cuiaba. O runtime confirmou cinco inscrições simultâneas e seis carteiras distintas ao longo da primeira troca, com três ACKs (inscrição inicial, remoção, substituição), sem erros. Naquele momento a chave estava ausente e o estado era `PARTIAL_CAPACITY`. CI da base passou 606 testes principais, 515 SHADOW e os dois cenários Docker. Ver [checkpoint histórico de cobertura](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_PARTIAL.md). Após o cadastro da chave, a autenticação real não foi aceita; o estado atual é o bloqueio descrito no topo deste guia. O segundo bloco continua aberto.
+Validação anterior ao cadastro da chave: deployment `64584522-949a-4db7-987e-803f3c2176af` atingiu `SUCCESS` às 06:23:43 UTC / 02:23:43 America/Cuiaba. O runtime confirmou cinco inscrições simultâneas e seis carteiras distintas ao longo da primeira troca, com três ACKs (inscrição inicial, remoção, substituição), sem erros. Naquele momento a chave estava ausente e o estado era `PARTIAL_CAPACITY`. CI da base passou 606 testes principais, 515 SHADOW e os dois cenários Docker. Ver [checkpoint histórico de cobertura](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_PARTIAL.md). As recusas de auth posteriores foram diagnosticadas e resolvidas quando o usuário substituiu a credencial pela chave de dados correta. A validação simultânea 6/6 e a conclusão do bloco 2 estão documentadas no topo deste guia.
 
 Contrato primário consultado em 16/10: [PumpDev Data API](https://pumpdev.io/data-api). Sem chave, o provedor permite cinco subscriptions compartilhadas entre tokens e carteiras. A conta gratuita com chave permite 25; o coletor mantém um teto local de 25 mesmo em planos superiores. O limite de uma conexão por IP é preservado: não criar sockets adicionais para contornar capacidade. As cotas mensais do feed são separadas da capacidade simultânea; o cliente não afirma conhecer a quota remanescente.
 
@@ -83,7 +91,7 @@ Pedidos de subscribe/unsubscribe são serializados, comparando método e chaves 
 
 Cada heartbeat inclui `subscriptions` e `coverage`, somente com agregados, sem endereços ou aliases. A medição usa tempo monotônico por carteira, com denominador explícito: wallet-ms elegíveis, confirmados, fora da seleção, sem ACK e com feed indisponível. Exibe contagem atual e contagem já confirmada ao menos uma vez, por B/C, maior intervalo descoberto e percentual do tempo de inscrição confirmado. As métricas são desta instância e do registry observado, reiniciam com o processo e não são P50/P95 de latência nem percentuais de eventos recebidos. Se a leitura atingir o limite de 200 linhas, a completude do registry permanece não verificada.
 
-`ALL_REGISTERED_SUBSCRIPTIONS_CONFIRMED` exige todo o registry observado no conjunto atual confirmado, capacidade suficiente, socket/upstream ativos e registry completo. Com seis habilitadas e acesso anônimo, o estado permanece `PARTIAL_CAPACITY`, mesmo quando a rotação já confirmou as seis em momentos distintos. `missed_events=null`, `event_completeness_verified=false` e `provider_trade_quota_verified=false` preservam as lacunas. A cobertura simultânea 6/6 só poderá ser marcada após autenticação e seis ACKs reais no runtime.
+`ALL_REGISTERED_SUBSCRIPTIONS_CONFIRMED` exige todo o registry observado no conjunto atual confirmado, capacidade suficiente, socket/upstream ativos e registry completo. Com seis habilitadas e acesso anônimo, o estado permanece `PARTIAL_CAPACITY`, mesmo quando a rotação já confirmou as seis em momentos distintos. `missed_events=null`, `event_completeness_verified=false` e `provider_trade_quota_verified=false` preservam as lacunas. A cobertura simultânea 6/6 foi validada no runtime de 16/10 após autenticação gratuita e um ACK real de lote com as seis chaves aplicadas. Isso não comprova completude de eventos, recuperação ou uptime de 24h.
 
 ## Acesso à hospedagem
 
