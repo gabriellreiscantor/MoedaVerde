@@ -34,13 +34,15 @@ export function parseArgs(argv, env = {}) {
   if (solUsd !== null && !(solUsd > 0)) errors.push("SOL_USD_INVALID");
   const delays = String(get("delays", env.BACKTEST_DELAYS ?? "0,500,1000,2000")).split(",").map(Number);
   if (!delays.length || delays.some(d => !Number.isInteger(d) || d < 0 || d > 10000)) errors.push("DELAYS_INVALID");
-  const maxBuys = Number(get("max-buys", env.BACKTEST_MAX_BUYS ?? 150));
+  const maxBuys = Number(get("max-buys", env.BACKTEST_MAX_BUYS ?? 40));
+  const maxMinutes = Number(get("max-minutes", env.BACKTEST_MAX_MINUTES ?? 100));
+  if (!(maxMinutes >= 1 && maxMinutes <= 340)) errors.push("MAX_MINUTES_INVALID");
   if (!Number.isInteger(maxBuys) || maxBuys < 1 || maxBuys > 2000) errors.push("MAX_BUYS_INVALID");
   const rpcUrl = String(env.PULSE_SOLANA_RPC_URL ?? "").trim();
   if (!rpcUrl) errors.push("PULSE_SOLANA_RPC_URL_REQUIRED");
   else { try { if (new URL(rpcUrl).protocol !== "https:") throw 0; } catch { errors.push("PULSE_SOLANA_RPC_URL_INVALID"); } }
   return { errors, wallets, days, stakeUsd, stakeSol, solUsd, delays: [...new Set(delays)].sort((a, b) => a - b),
-    maxBuys, rpcUrl, out: get("out", env.BACKTEST_OUT ?? "./backtest-out") };
+    maxBuys, maxMinutes, rpcUrl, out: get("out", env.BACKTEST_OUT ?? "./backtest-out") };
 }
 
 async function currentSolUsd() {
@@ -51,16 +53,20 @@ async function currentSolUsd() {
   return Number(v);
 }
 
-export async function backtestOne(rpc, wallet, { days, maxBuys, stakeLamports, delays, nowTs, maxHoldSec }) {
+export async function backtestOne(rpc, wallet, { days, maxBuys, stakeLamports, delays, nowTs, maxHoldSec,
+  deadlineMs = Infinity }) {
   const sinceTs = nowTs - days * 86400;
-  log(`${wallet}: lendo histórico de ${days} dias`);
-  const hist = await fetchLeaderHistory(rpc, wallet, { sinceTs });
+  log(`${wallet}: lendo histórico de ${days} dias (até ${maxBuys} compras mais recentes)`);
+  const hist = await fetchLeaderHistory(rpc, wallet, { sinceTs, maxBuys, deadlineMs });
+  log(`${wallet}: ${hist.stats.read} transações lidas, ${hist.stats.leader_curve_trades} trades na curva (${rpc.stats.calls} chamadas RPC)`);
   const allBuys = hist.leaderEvents.filter(e => e.isBuy).sort((a, b) => a.slot - b.slot || a.seq - b.seq);
   const buys = allBuys.slice(-maxBuys);
   const streams = new Map(), missing = new Map(), byMint = new Map();
   let n = 0;
+  let timedOut = false;
   for (const b of buys) {
     n++;
+    if (Date.now() >= deadlineMs) { missing.set(b.signature, "TIME_BUDGET_EXCEEDED"); timedOut = true; continue; }
     const covered = (byMint.get(b.mint) ?? []).find(s => s.some(e => e.signature === b.signature && e.seq === b.seq));
     if (covered) { streams.set(b.signature, covered); continue; }
     try {
@@ -76,7 +82,7 @@ export async function backtestOne(rpc, wallet, { days, maxBuys, stakeLamports, d
   const matrix = runMatrix({ wallet, leaderEvents, streams, missing, nowTs, delaysMs: delays, stakeLamports,
     windowsDays: [7, 15, 30].filter(d => d <= days), base: { maxHoldSec } });
   return { matrix, fetchStats: { ...hist.stats, buys_total: allBuys.length, buys_backtested: buys.length,
-    buys_capped: allBuys.length > buys.length } };
+    buys_capped: allBuys.length > buys.length, timed_out: timedOut } };
 }
 
 async function main() {
@@ -94,23 +100,38 @@ async function main() {
   const { maxHoldSec } = defaultParams();
   await mkdir(args.out, { recursive: true });
   const sections = [], results = [];
+  const deadlineMs = Date.now() + args.maxMinutes * 60000;
+  const usd = args.stakeUsd !== null ? solUsd : null;
+  // Results are written after EVERY wallet, so a timeout never loses finished work.
+  const flush = async () => {
+    const md = fullReport(sections, { solUsd: usd });
+    const json = JSON.stringify({ args: { ...args, rpcUrl: undefined }, solUsd, stakeSol, results, rpc: rpc.stats },
+      (_, v) => (typeof v === "bigint" ? v.toString() : v), 2);
+    await writeFile(join(args.out, "backtest.json"), json);
+    await writeFile(join(args.out, "backtest.md"), md);
+    return md;
+  };
   for (const wallet of args.wallets) {
-    try {
-      const r = await backtestOne(rpc, wallet, { ...args, stakeLamports, nowTs, maxHoldSec });
+    let section;
+    if (Date.now() >= deadlineMs) {
+      results.push({ wallet, error: "TIME_BUDGET_EXCEEDED" });
+      section = `## Carteira ${wallet}\n\nNão analisada: tempo esgotado. Rode de novo só com ela.`;
+    } else try {
+      const r = await backtestOne(rpc, wallet, { ...args, stakeLamports, nowTs, maxHoldSec, deadlineMs });
       results.push({ wallet, ...r });
-      sections.push(walletReport(r.matrix, { solUsd, stakeUsd: args.stakeUsd, fetchStats: r.fetchStats }));
+      section = walletReport(r.matrix, { solUsd: usd, stakeUsd: args.stakeUsd, fetchStats: r.fetchStats });
     } catch (e) {
       results.push({ wallet, error: String(e?.message ?? e).slice(0, 120) });
-      sections.push(`## Carteira ${wallet}\n\nFalhou: ${String(e?.message ?? e).slice(0, 120)}`);
+      section = `## Carteira ${wallet}\n\nFalhou: ${String(e?.message ?? e).slice(0, 120)}`;
     }
+    sections.push(section);
+    await flush();
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, section + "\n\n");
+    console.log(section + "\n");
   }
-  const md = fullReport(sections, { solUsd: args.stakeUsd !== null ? solUsd : null });
-  const json = JSON.stringify({ args: { ...args, rpcUrl: undefined }, solUsd, stakeSol, results, rpc: rpc.stats },
-    (_, v) => (typeof v === "bigint" ? v.toString() : v), 2);
-  await writeFile(join(args.out, "backtest.json"), json);
-  await writeFile(join(args.out, "backtest.md"), md);
-  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, md + "\n");
-  console.log(md);
+  const md = await flush();
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,
+    md.slice(md.indexOf("### Como ler")) + "\n");
   if (results.every(r => r.error)) process.exitCode = 1;
 }
 

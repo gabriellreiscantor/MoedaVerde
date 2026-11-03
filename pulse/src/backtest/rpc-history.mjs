@@ -78,23 +78,34 @@ async function mapLimited(items, fn) {
   return Promise.all(items.map(fn)); // concurrency is enforced inside SolanaRpc
 }
 
-// Leader trades on the pump.fun curve inside the window.
-export async function fetchLeaderHistory(rpc, wallet, { sinceTs, maxTxs = 3000 } = {}) {
+// Leader trades on the pump.fun curve inside the window, newest first.
+// Stops reading transactions once `maxBuys` leader BUYs were found (plus the
+// rest of that chunk), so very active wallets cost a bounded number of calls.
+export async function fetchLeaderHistory(rpc, wallet, { sinceTs, maxTxs = 3000, maxBuys = Infinity,
+  chunk = 40, deadlineMs = Infinity, now = () => Date.now() } = {}) {
   const { list, truncated } = await rpc.signatures(wallet, { sinceTs, max: maxTxs });
   const ok = list.filter(s => s.err == null);
   const txEvents = new Map();
-  let failed = 0;
-  await mapLimited(ok, async s => {
-    try {
-      const tx = await rpc.transaction(s.signature);
-      const evs = extractTradeEvents(tx);
-      if (evs.length) txEvents.set(s.signature, evs);
-    } catch { failed++; }
-  });
+  let failed = 0, read = 0, buys = 0, stoppedEarly = false, oldestReadTs = null;
+  for (let i = 0; i < ok.length; i += chunk) {
+    if (buys >= maxBuys || now() >= deadlineMs) { stoppedEarly = true; break; }
+    const part = ok.slice(i, i + chunk);
+    await mapLimited(part, async s => {
+      try {
+        const evs = extractTradeEvents(await rpc.transaction(s.signature));
+        if (evs.length) txEvents.set(s.signature, evs);
+        buys += evs.filter(e => e.user === wallet && e.isBuy).length;
+      } catch { failed++; }
+    });
+    read += part.length;
+    const ts = part.at(-1)?.blockTime;
+    if (ts != null) oldestReadTs = ts;
+  }
   const leaderEvents = [...txEvents.values()].flat().filter(e => e.user === wallet);
   return { leaderEvents, txEvents, leaderSignatures: ok,
-    stats: { signatures: list.length, ok: ok.length, failed, with_curve_trades: txEvents.size,
-      leader_curve_trades: leaderEvents.length, truncated } };
+    stats: { signatures: list.length, ok: ok.length, read, failed, with_curve_trades: txEvents.size,
+      leader_curve_trades: leaderEvents.length, truncated, stopped_early: stoppedEarly,
+      covered_since_ts: stoppedEarly || truncated ? oldestReadTs : sinceTs } };
 }
 
 // All curve trades of `mint` from the leader BUY up to ~maxHoldSec later.

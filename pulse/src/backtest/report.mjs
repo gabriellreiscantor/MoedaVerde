@@ -32,9 +32,14 @@ export function walletReport(matrix, { solUsd = null, stakeUsd = null, fetchStat
     const exits = Object.entries(ref.exit_reasons).map(([k, v]) => `${k}: ${v}`).join(", ") || "—";
     lines.push("", `Compras do líder no período: ${ref.leader_buys}. Saídas: ${exits}. Ignoradas: ${skipped}.`);
   }
-  if (fetchStats) lines.push("", `Dados: ${fetchStats.signatures} transações do líder lidas, ${fetchStats.leader_curve_trades} trades na curva` +
-    `${fetchStats.truncated ? " (histórico cortado pelo limite)" : ""}; ${fetchStats.buys_backtested} compras testadas` +
-    `${fetchStats.buys_capped ? ` (limitado às ${fetchStats.buys_backtested} mais recentes)` : ""}.`);
+  if (fetchStats) {
+    const since = fetchStats.covered_since_ts ? new Date(fetchStats.covered_since_ts * 1000).toISOString().slice(0, 10) : null;
+    lines.push("", `Dados: ${fetchStats.read ?? fetchStats.signatures} transações do líder lidas, ${fetchStats.leader_curve_trades} trades na curva; ` +
+      `${fetchStats.buys_backtested} compras testadas` +
+      (fetchStats.stopped_early || fetchStats.truncated || fetchStats.buys_capped
+        ? ` (as mais recentes${since ? `, desde ${since}` : ""}; os períodos maiores cobrem só esse trecho)` : "") +
+      (fetchStats.timed_out ? "; parte das compras ficou de fora por tempo" : "") + ".");
+  }
   return lines.join("\n");
 }
 
