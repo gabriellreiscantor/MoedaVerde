@@ -22,7 +22,7 @@ Também roda localmente: `PULSE_SOLANA_RPC_URL=... node pulse/scripts/backtest-w
 
 ## Custo de dados
 
-Só leitura via RPC padrão (`getSignaturesForAddress`, `getTransaction`). Por compra do líder: algumas páginas de assinaturas da moeda e uma leitura por trade nos ~2,5 minutos seguintes. `max_buys` (padrão 150, as mais recentes) limita o volume; moedas com mais de 3.000 transações na janela ou 600 trades nos 2,5 minutos são marcadas `MINT_TOO_ACTIVE`.
+Só leitura via RPC padrão (`getSignaturesForAddress`, `getTransaction`), no máximo ~9 chamadas por segundo (o plano grátis da Helius permite 10, com 1 milhão de créditos por mês e 1 crédito por chamada). Por compra do líder: algumas páginas de assinaturas da moeda e uma leitura por trade nos ~2,5 minutos seguintes. `max_buys` (padrão 150, as mais recentes) limita o volume; moedas com mais de 3.000 transações na janela ou 600 trades nos 2,5 minutos são marcadas `MINT_TOO_ACTIVE`.
 
 ## Formato do evento
 

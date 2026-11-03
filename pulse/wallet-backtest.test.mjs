@@ -230,6 +230,16 @@ test("too active mints are skipped instead of paging forever; leader history kee
   assert.ok(h.leaderEvents.every(e => e.user === LEADER));
 });
 
+test("RPC client paces requests under the provider rate limit", async () => {
+  const waits = [];
+  const rpc = new SolanaRpc({ url: "https://rpc.example", minIntervalMs: 110, now: () => 0,
+    sleep: async ms => { waits.push(ms); },
+    fetchImpl: async () => ({ ok: true, json: async () => ({ result: 1 }) }) });
+  await Promise.all([1, 2, 3, 4, 5].map(() => rpc.call("getSlot", [])));
+  // With the clock frozen at 0, each call is scheduled 110 ms after the previous one.
+  assert.deepEqual(waits.sort((a, b) => a - b), [110, 220, 330, 440]);
+});
+
 test("RPC client retries rate limits and never leaks the URL in errors", async () => {
   let n = 0;
   const rpc = new SolanaRpc({ url: "https://secret-key.example/?api-key=SECRET", sleep: async () => {},
