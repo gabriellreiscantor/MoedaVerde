@@ -28,4 +28,6 @@ Só leitura via RPC padrão (`getSignaturesForAddress`, `getTransaction`), no m�
 
 `TradeEvent` do programa `6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P`, decodificado das linhas `Program data:` com o layout e o discriminador do IDL oficial (`@pump-fun/pump-sdk` 4.3.1). Eventos antigos mais curtos usam 1,25% de taxa total como padrão.
 
+O resultado entra no Ranking do app (`app/data/ranking.json`) ao fim de cada execução, se "Atualizar o ranking" estiver marcado.
+
 Simulação sobre o passado: não é lucro realizado nem garantia de resultado futuro.
