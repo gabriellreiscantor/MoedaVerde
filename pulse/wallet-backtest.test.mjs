@@ -230,6 +230,21 @@ test("too active mints are skipped instead of paging forever; leader history kee
   assert.ok(h.leaderEvents.every(e => e.user === LEADER));
 });
 
+test("leader history stops reading once enough buys were found and reports coverage", async () => {
+  const c = curve();
+  for (let i = 0; i < 120; i++) c.trade(LEADER, true, SOL / 100n, { dTs: 60 });
+  const txs = new Map(c.events.map(e => [e.signature, txOf(e)]));
+  const leaderSigs = c.events.slice().reverse().map(e => ({ signature: e.signature, blockTime: e.timestamp, err: null }));
+  const { rpc } = fakeRpc({ mintSigs: [], txs, leaderSigs });
+  const h = await fetchLeaderHistory(rpc, LEADER, { sinceTs: 0, maxBuys: 10, chunk: 40 });
+  assert.equal(h.stats.read, 40);
+  assert.equal(h.stats.stopped_early, true);
+  assert.equal(h.leaderEvents.length, 40);
+  assert.equal(h.stats.covered_since_ts, c.events[80].timestamp);
+  const late = await fetchLeaderHistory(rpc, LEADER, { sinceTs: 0, deadlineMs: 0 });
+  assert.equal(late.stats.read, 0);
+});
+
 test("RPC client paces requests under the provider rate limit", async () => {
   const waits = [];
   const rpc = new SolanaRpc({ url: "https://rpc.example", minIntervalMs: 110, now: () => 0,

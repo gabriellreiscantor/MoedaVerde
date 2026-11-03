@@ -22,7 +22,7 @@ on:
         default: "0,500,1000,2000"
       max_buys:
         description: "Máximo de compras do líder testadas por carteira (as mais recentes)"
-        default: "150"
+        default: "40"
 
 permissions:
   contents: read
@@ -48,6 +48,7 @@ jobs:
           BACKTEST_STAKE_USD: ${{ inputs.stake_usd }}
           BACKTEST_DELAYS: ${{ inputs.delays }}
           BACKTEST_MAX_BUYS: ${{ inputs.max_buys }}
+          BACKTEST_MAX_MINUTES: "100"
           BACKTEST_OUT: backtest-out
         run: node pulse/scripts/backtest-wallet.mjs
       - name: Keep the full results
