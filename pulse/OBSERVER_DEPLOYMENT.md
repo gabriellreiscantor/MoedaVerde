@@ -47,6 +47,28 @@ O parser de dados aceita chave pura, aspas externas e a URL oficial Solana com e
 
 O escape `PULSE_REQUIRE_REMOTE_PERSISTENCE=false` existe para investigação local explícita. Ele não é usado pelo Docker de produção nem pelo Compose; um processo sem remoto permanece sem readiness de captura. Configuração remota parcial é recusada mesmo nesse modo.
 
+## Executor em simulação (DRY_RUN) — etapa 1 do executor próprio
+
+Desligado por padrão. Com `PULSE_EXECUTOR_MODE=dry_run`, cada PASS do observer é avaliado fora do caminho quente: checagem da mint via RPC (freeze/mint authority, extensões Token-2022 perigosas), cotação de compra **e** de venda na Jupiter Swap V2 **sem taker** (nenhuma transação é montada), filtros de impacto e de perda no ida-e-volta, e acompanhamento da posição hipotética com novas cotações de venda usando os limites do Exit V2 (hard stop −8%, take profit +12%, trailing 6/3, time stop 20s, saída se o líder vendeu e estamos no lucro). Não existe modo LIVE: o código do executor não assina, não guarda chave e não envia nada (há teste estrutural garantindo isso).
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `PULSE_EXECUTOR_MODE` | `off` | `off` ou `dry_run`; qualquer outro valor bloqueia a inicialização |
+| `PULSE_JUPITER_API_KEY` | — | Obrigatória em `dry_run`; cadastrada pelo usuário no Railway |
+| `PULSE_SOLANA_RPC_URL` | RPC público mainnet | Somente leitura (`getAccountInfo`); HTTPS obrigatório |
+| `PULSE_EXECUTOR_STAKE_SOL` | `0.01` | Tamanho hipotético por entrada (0,001–0,1) |
+| `PULSE_EXECUTOR_MAX_PRICE_IMPACT_PCT` | `3` | Impacto máximo da compra |
+| `PULSE_EXECUTOR_MAX_ROUNDTRIP_LOSS_PCT` | `5` | Perda máxima comprando e vendendo na hora, com taxas de rede |
+| `PULSE_EXECUTOR_MAX_OPEN` | `3` | Posições simuladas abertas ao mesmo tempo |
+| `PULSE_EXECUTOR_MAX_EVENT_AGE_MS` | `3000` | Idade máxima do BUY do líder |
+| `PULSE_EXECUTOR_QUOTE_INTERVAL_MS` | `2000` | Intervalo de recotação das posições |
+| `PULSE_JUPITER_MIN_INTERVAL_MS` | `1100` | Espaço mínimo entre chamadas à Jupiter |
+| `PULSE_EXECUTOR_PRIORITY_FEE_LAMPORTS` | `100000` | Priority fee estimada por transação no custo |
+| `PULSE_EXECUTOR_MIN_MARKET_CAP_SOL` | `0` (desligado) | Market cap mínimo do evento |
+| `PULSE_DRY_RUN_LOG` | ao lado de `PULSE_EVENT_LOG` | Diário JSONL de decisões e posições fechadas |
+
+Resultado no heartbeat (`dry_run`): avaliados, WOULD_BUY, motivos de SKIP, abertas, fechadas, ganhos/perdas/desconhecidos e P/L modelado em SOL. Rota de venda perdida fecha como `UNKNOWN`, nunca com o último preço bom. O diário guarda as features de cada decisão para aprendizado futuro. Nada disso é fill nem lucro realizado.
+
 ## Implantação concreta
 
 - Repositório: `gabriellreiscantor/MoedaVerde`, branch de implantação `deploy/pulse-shadow-observer`, commit fixo verificado a cada implantação.
