@@ -123,3 +123,37 @@ a.card:active{transform:scale(.99)}
 
 .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--text);color:var(--bg);font-weight:600;font-size:14px;
   padding:12px 16px;border-radius:12px;max-width:calc(100% - 32px);z-index:10}
+
+/* ---------- MoedaVerde shell ---------- */
+.sysbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 6px}
+.syschip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:4px 10px 4px 4px;border:1px solid var(--line);border-radius:999px;
+  background:var(--panel);color:var(--text);font-size:13px}
+.syschip .logo{width:26px;height:26px;border-radius:999px}
+.syschip .logo svg{width:16px;height:16px}
+.syschip b{color:var(--lime)}
+.syschip>svg{width:16px;height:16px;fill:none;stroke:var(--muted);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.launcher-head{margin:18px 0 22px}
+.launcher-head h1{font-size:28px}
+.system{padding:18px}
+.system-name{font-size:20px;font-weight:800;letter-spacing:-.01em}
+.sysicon{width:48px;height:48px;border-radius:14px;background:#13201a;display:grid;place-items:center;flex:none}
+.sysicon svg{width:26px;height:26px;fill:none;stroke:var(--lime);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.chev{width:22px;height:22px;fill:none;stroke:var(--muted);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.chips span{font-size:12px;color:var(--muted);border:1px solid var(--line-2);border-radius:999px;padding:5px 10px}
+.linkbtn{background:none;border:0;padding:0;color:var(--lime);font:inherit;cursor:pointer;text-decoration:underline}
+.title{margin:0;font-size:24px;font-weight:800;letter-spacing:-.02em}
+.mono-wrap{font-family:var(--mono);word-break:break-all;margin:4px 0 14px}
+.status-title{font-size:16px;font-weight:700}
+.stats.flush{margin:0 0 4px}
+.right{text-align:right}
+.big.small-num{font-size:15px}
+.t{font-size:14px;font-weight:600}
+.kv b.plain{font-family:var(--sans)}
+.actions{margin-top:12px}
+.btn.ghost{border-color:transparent;color:var(--lime);margin-top:8px;width:100%}
+.sq.sim{background:var(--lime)}.sq.fail{background:var(--down)}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:4px 0 14px}
+.field{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}
+.field input{min-height:46px;border-radius:12px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);padding:0 12px;font:600 16px var(--mono);width:100%}
+form.section .btn{width:100%}

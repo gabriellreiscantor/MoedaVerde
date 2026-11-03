@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "pulse/**"
+      - "app/**"
       - ".github/workflows/pulse-phase1.yml"
   workflow_dispatch:
 

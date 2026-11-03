@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
-      contents: write  # only to commit pulse/app/data/ranking.json
+      contents: write  # only to commit app/data/ranking.json
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,10 +67,10 @@ jobs:
       - name: Publish ranking to the app
         if: success() && inputs.publish_ranking
         run: |
-          node pulse/scripts/update-ranking.mjs backtest-out/backtest.json pulse/app/data/ranking.json
+          node pulse/scripts/update-ranking.mjs backtest-out/backtest.json app/data/ranking.json
           git config user.name "pulse-backtest-bot"
           git config user.email "pulse-backtest-bot@users.noreply.github.com"
-          git add pulse/app/data/ranking.json
+          git add app/data/ranking.json
           if git diff --cached --quiet; then echo "Ranking unchanged"; exit 0; fi
           git commit -m "Update Pulse ranking from wallet backtest run ${{ github.run_id }}"
           for attempt in 1 2 3; do

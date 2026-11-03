@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { rankingModel, walletDetailModel, liveModel, resultsModel, fmtMoney, fmtPct, ago, MIN_TRADES_FOR_RANK }
-  from "./app/app-model.mjs";
+  from "../app/pulse-model.mjs";
+import { quantStatusModel, quantResultsModel, quantModelsModel, validateQuantSettings, fmtBrl } from "../app/quant-model.mjs";
 import { mergeRanking } from "./scripts/update-ranking.mjs";
 
 const A = "9qz7cWBqYBP2TnGfzMmxX64G4PQip7HtogjPBBnMhWpw";
@@ -115,19 +116,72 @@ test("ranking merge keeps history, skips failures and rejects bad addresses", ()
   assert.equal(model[0].address, A);
 });
 
-test("app is read-only except the owner's wallet list, and installable", () => {
-  const js = readFileSync(new URL("./app/app.js", import.meta.url), "utf8");
-  assert.doesNotMatch(js, /sendTransaction|signTransaction|Keypair|privateKey|service_role|\.delete\(|\.rpc\(/);
-  const writes = [...js.matchAll(/from\("([a-z_]+)"\)\.(insert|update|upsert)/g)].map(m => m[1]);
-  assert.ok(writes.length > 0);
-  assert.ok(writes.every(t => t === "pulse_wallets"), String(writes));
-  assert.match(js, /category: "C"/); // following never enables simulated entries by itself
-  const html = readFileSync(new URL("./app/index.html", import.meta.url), "utf8");
+test("app writes only the owner's wallet list and Quant risk limits, never orders", () => {
+  const read = f => readFileSync(new URL("../app/" + f, import.meta.url), "utf8");
+  for (const f of ["app.js", "pulse-ui.js", "quant-ui.js"]) {
+    const js = read(f);
+    assert.doesNotMatch(js, /sendTransaction|signTransaction|Keypair|privateKey|service_role|\.delete\(|\.rpc\(|mv_commands|operating_enabled:\s*true/, f);
+  }
+  const writes = ["pulse-ui.js", "quant-ui.js"].flatMap(f =>
+    [...read(f).matchAll(/from\("([a-z_]+)"\)\s*\.(insert|update|upsert)/g)].map(m => m[1]));
+  assert.deepEqual([...new Set(writes)].sort(), ["mv_settings", "pulse_wallets"]);
+  assert.match(read("pulse-ui.js"), /category: "C"/); // following never enables simulated entries by itself
+  assert.doesNotMatch(read("quant-ui.js"), /operating_mode:|operating_enabled:/); // engine is started only in /web/
+  const html = read("index.html");
   assert.match(html, /rel="manifest"/);
   assert.match(html, /viewport-fit=cover/);
-  const manifest = JSON.parse(readFileSync(new URL("./app/manifest.webmanifest", import.meta.url), "utf8"));
+  const manifest = JSON.parse(read("manifest.webmanifest"));
   assert.equal(manifest.display, "standalone");
+  assert.equal(manifest.name, "MoedaVerde");
+  const root = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(root, /url=\.\/app\/#inicio/);
   const wf = readFileSync(new URL("../.github/workflows/pulse-wallet-backtest.yml", import.meta.url), "utf8");
-  assert.match(wf, /git add pulse\/app\/data\/ranking\.json/);
+  assert.match(wf, /git add app\/data\/ranking\.json/);
   assert.doesNotMatch(wf, /git add -A|git add \./);
+});
+
+test("Quant status says when the Agent is offline and maps decisions to Portuguese", () => {
+  const now = Date.parse("2026-11-03T22:00:00Z");
+  const m = quantStatusModel({ settings: { operating_enabled: true, operating_mode: "DEMO_AUTO" },
+    installations: [{ label: "PC", active: true, last_seen_at: "2026-11-03T21:58:30Z" }],
+    decisions: [{ decision: "BLOCKED", symbol: "EUR/USD", direction: "BUY", probability: 0.58, block_reason: "LOW_PROBABILITY",
+      created_at: "2026-11-03T21:59:00Z" }, { decision: "EXECUTED_DEMO", symbol: "BTC/USD", direction: "SELL", created_at: "2026-11-03T21:50:00Z" }] }, now);
+  assert.equal(m.online, true);
+  assert.equal(m.modeLabel, "Automático na DEMO");
+  assert.equal(m.decisions[0].title, "Bloqueado · EUR/USD");
+  assert.equal(m.decisions[0].detail, "Compra · prob. 58% · low probability");
+  assert.equal(m.decisions[1].kind, "pass");
+  const off = quantStatusModel({ installations: [{ active: true, last_seen_at: "2026-10-07T10:00:00Z" }] }, now);
+  assert.equal(off.online, false);
+  assert.equal(off.agentTitle, "Agent offline");
+  assert.equal(off.modeLabel, "Pausado");
+  assert.equal(quantStatusModel({}, now).agentTitle, "Nenhum Agent instalado");
+});
+
+test("Quant results and model accuracy keep draws and thin samples honest", () => {
+  const r = quantResultsModel([{ result: "WIN", pnl: 138.4, stake: 160, symbol: "EUR/USD", direction: "BUY" },
+    { result: "LOSS", pnl: -160, stake: 160 }, { result: "DRAW", pnl: 0 }, { result: "ABERTA" }]);
+  assert.equal(r.total, "−R$ 21,60");
+  assert.equal(r.winRate, "50%");
+  assert.equal(r.draws, "1");
+  assert.equal(r.open, "1");
+  assert.equal(r.list[0].value, "+R$ 138,40");
+  assert.equal(fmtBrl(160, { signed: false }), "R$ 160,00");
+  const outcomes = [...Array(30)].map((_, i) => ({ model_key: "mr", is_correct: i < 20 }))
+    .concat([{ model_key: "kronos", is_correct: true }, { model_key: "kronos", is_correct: null }]);
+  const models = quantModelsModel([{ model_key: "kronos", name: "Kronos" }, { model_key: "mr", name: "Mean reversion", slot: "champion" }], outcomes);
+  assert.deepEqual(models.map(x => x.key), ["mr", "kronos"]);
+  assert.equal(models[0].accuracy, "67%");
+  assert.equal(models[1].enough, false);
+  assert.equal(models[1].sample, 1);
+});
+
+test("Quant risk settings are validated with the panel's bounds", () => {
+  const ok = validateQuantSettings({ daily_target: "100", daily_stop: "60", max_consecutive_losses: "3",
+    max_trades_per_day: "12", min_probability: "0,62", min_margin: "12" });
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.row.min_probability, 0.62);
+  const bad = validateQuantSettings({ daily_target: "-1", daily_stop: "x", max_consecutive_losses: "0",
+    max_trades_per_day: "12", min_probability: "1.5", min_margin: "12" });
+  assert.equal(bad.errors.length, 4);
 });
