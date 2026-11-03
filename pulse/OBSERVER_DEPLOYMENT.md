@@ -1,12 +1,14 @@
 # Serviço permanente de captura — Pulse SHADOW
 
-## Recuperação preparada — 19/10/2026
+## Estado atual — 19/10/2026, 20:44 America/Cuiaba
 
-O bloco de recuperação está implementado e testado, aguardando verificação de implantação. O incidente HTTP 409 do sink antigo foi destravado sem reiniciar o processo, e a fila acumulada foi drenada. A nova versão usa outbox durável com ACK/replay e lease backend antes de abrir o feed. O JSONL anterior será preservado e importado uma vez; as novas pendências ficam no diretório `PULSE_EVENT_LOG.outbox` do mesmo volume. Não apagar esse diretório nem fazer downgrade para um writer sem lease enquanto a nova versão estiver ativa. Ver [checkpoint de recuperação](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-19_DURABLE_RECOVERY.md) para garantias, limites, migrações e evidências.
+**Captura Contínua: 3/5 blocos concluídos.** O erro 409 foi destravado sem reiniciar o processo antigo, e a fila foi drenada. A nova versão usa outbox durável com ACK/replay e lease backend antes de abrir o feed. Deployment `882ca973-5d2f-46ce-87f7-6925719e969c` atingiu SUCCESS às 00:43:09 UTC de 20/10 / 20:43:09 de 19/10 em Cuiabá, online 1/1. Confirmou seis subscriptions simultâneas e retomou **37.416 registros** do JSONL em **375 lotes**, todos reconhecidos como existentes: nenhum insert duplicado, fila final vazia, sem erros de entrega. Integridade/gaps/P50/P95 e piloto formal de 24h continuam pendentes. A gravação de eventos novos ainda não havia sido observada na janela inicial dessa prova.
+
+O JSONL anterior foi preservado e importado uma vez; novas pendências ficam em `PULSE_EVENT_LOG.outbox`, no mesmo volume. Não apagar esse diretório nem fazer downgrade para um writer sem lease enquanto a nova versão estiver ativa. O replay cobre registros completos já fsynced; não cobre eventos nunca recebidos durante uma queda do provedor. Ver [checkpoint de recuperação](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-19_DURABLE_RECOVERY.md) para garantias, limites, migrações e evidências.
 
 Este pacote prepara **um processo Node independente**, sem depender do navegador. Não é executor de trades e não conclui, sozinho, a etapa Captura Contínua. O serviço usa uma branch de implantação exclusiva para evitar herdar o `railway.toml` do Kronos na raiz do monorepo.
 
-## Estado atual — 16/10, 16:53 America/Cuiaba
+## Histórico — 16/10, 16:53 America/Cuiaba
 
 **Captura Contínua: 2/5 blocos concluídos — serviço permanente e cobertura/subscriptions.** Após identificar que havia usado uma API de carteira, o usuário cadastrou manualmente a URL da chave de dados WebSocket no Railway. Deployment `1c273031-e29c-4ed2-9cc4-7c345b57458b` atingiu SUCCESS às 20:51:44 UTC / 16:51:44 America/Cuiaba, online 1/1, sem alterações pendentes. Runtime AUTHENTICATED, tier free, capacidade 25, registry/seleção/confirmação **6/6/6** (1 B e 5 C), ACK exato do lote, upstream saudável e fila vazia. SQL às 20:52:48 UTC confirmou **11 eventos, 11 sinais SHADOW e 11 pares correspondentes**. Heartbeat posterior tinha 21 eventos, sem erros de controle ou escrita. Próximo bloco: resiliência, recuperação e lease. Completude de eventos e piloto de 24h continuam pendentes. Navegador em nuvem está proibido. Ver [checkpoint de cobertura confirmada](../docs/checkpoints/MOEDAVERDE_PULSE_2026-10-16_WALLET_COVERAGE_CONFIRMED.md).
 
@@ -45,6 +47,28 @@ O parser de dados aceita chave pura, aspas externas e a URL oficial Solana com e
 
 O escape `PULSE_REQUIRE_REMOTE_PERSISTENCE=false` existe para investigação local explícita. Ele não é usado pelo Docker de produção nem pelo Compose; um processo sem remoto permanece sem readiness de captura. Configuração remota parcial é recusada mesmo nesse modo.
 
+## Executor em simulação (DRY_RUN) — etapa 1 do executor próprio
+
+Desligado por padrão. Com `PULSE_EXECUTOR_MODE=dry_run`, cada PASS do observer é avaliado fora do caminho quente: checagem da mint via RPC (freeze/mint authority, extensões Token-2022 perigosas), cotação de compra **e** de venda na Jupiter Swap V2 **sem taker** (nenhuma transação é montada), filtros de impacto e de perda no ida-e-volta, e acompanhamento da posição hipotética com novas cotações de venda usando os limites do Exit V2 (hard stop −8%, take profit +12%, trailing 6/3, time stop 20s, saída se o líder vendeu e estamos no lucro). Não existe modo LIVE: o código do executor não assina, não guarda chave e não envia nada (há teste estrutural garantindo isso).
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `PULSE_EXECUTOR_MODE` | `off` | `off` ou `dry_run`; qualquer outro valor bloqueia a inicialização |
+| `PULSE_JUPITER_API_KEY` | — | Obrigatória em `dry_run`; cadastrada pelo usuário no Railway |
+| `PULSE_SOLANA_RPC_URL` | RPC público mainnet | Somente leitura (`getAccountInfo`); HTTPS obrigatório |
+| `PULSE_EXECUTOR_STAKE_SOL` | `0.01` | Tamanho hipotético por entrada (0,001–0,1) |
+| `PULSE_EXECUTOR_MAX_PRICE_IMPACT_PCT` | `3` | Impacto máximo da compra |
+| `PULSE_EXECUTOR_MAX_ROUNDTRIP_LOSS_PCT` | `5` | Perda máxima comprando e vendendo na hora, com taxas de rede |
+| `PULSE_EXECUTOR_MAX_OPEN` | `3` | Posições simuladas abertas ao mesmo tempo |
+| `PULSE_EXECUTOR_MAX_EVENT_AGE_MS` | `3000` | Idade máxima do BUY do líder |
+| `PULSE_EXECUTOR_QUOTE_INTERVAL_MS` | `2000` | Intervalo de recotação das posições |
+| `PULSE_JUPITER_MIN_INTERVAL_MS` | `1100` | Espaço mínimo entre chamadas à Jupiter |
+| `PULSE_EXECUTOR_PRIORITY_FEE_LAMPORTS` | `100000` | Priority fee estimada por transação no custo |
+| `PULSE_EXECUTOR_MIN_MARKET_CAP_SOL` | `0` (desligado) | Market cap mínimo do evento |
+| `PULSE_DRY_RUN_LOG` | ao lado de `PULSE_EVENT_LOG` | Diário JSONL de decisões e posições fechadas |
+
+Resultado no heartbeat (`dry_run`): avaliados, WOULD_BUY, motivos de SKIP, abertas, fechadas, ganhos/perdas/desconhecidos e P/L modelado em SOL. Rota de venda perdida fecha como `UNKNOWN`, nunca com o último preço bom. O diário guarda as features de cada decisão para aprendizado futuro. Nada disso é fill nem lucro realizado.
+
 ## Implantação concreta
 
 - Repositório: `gabriellreiscantor/MoedaVerde`, branch de implantação `deploy/pulse-shadow-observer`, commit fixo verificado a cada implantação.
@@ -73,9 +97,9 @@ O Docker usa `npm ci` e o lockfile. O teste do CI constrói a imagem real e a ex
 
 `/health/live` informa que o processo HTTP responde. Não depende de um trade novo nem de uma chamada de banco por probe. `/health/ready` exige registry saudável, socket e upstream conectados, ACKs das carteiras selecionadas, remoto configurado, ao menos uma submissão aceita pelo remoto e ausência de backoff de escrita. Sem primeiro evento escrito, retorna `AWAITING_FIRST_REMOTE_ACCEPTED_WRITE`; sem ACK, `SUBSCRIPTION_ACKS_NOT_VERIFIED`. Mock sempre retorna não pronto. Nenhuma rota revela carteira, UUID, segredo, payload de evento, saldos ou logs privados.
 
-Readiness comprova os pré-requisitos e ACKs da seleção atual; não comprova cobertura simultânea de todo o registry, completude dos eventos, latência alvo, inserção de novas linhas em todos os POSTs, recuperabilidade da fila após reinício ou uptime de 24h. O sink usa ignore-duplicates; o contador histórico `remoteWritten` mede submissões aceitas, não uma contagem confirmada de inserções novas. Os POSTs têm timeout de cinco segundos cada e preservam retry com backoff. A gravação local existente ainda não tem replay completo após restart.
+Readiness comprova os pré-requisitos e ACKs da seleção atual; não comprova cobertura simultânea de todo o registry, completude dos eventos, latência alvo, inserção de novas linhas em todos os POSTs, recuperabilidade da fila após reinício ou uptime de 24h. Na versão anterior, o sink usava ignore-duplicates; o contador histórico `remoteWritten` mede submissões aceitas, não uma contagem confirmada de inserções novas. Os POSTs têm timeout de cinco segundos cada e preservam retry com backoff. Essa limitação do sink anterior foi resolvida para o observer pelo bloco de recuperação de 19/10 descrito no topo; o CLI legado continua com seu sink próprio.
 
-O observer usa o registry B/C já existente e não promove C. A capacidade anônima permanece cinco. A detecção de processo duplicado com lease distribuído, fila durável com ACK/replay, backfill limitado, aceitação das métricas de integridade/latência e piloto de 24h continuam pendentes nos blocos seguintes.
+O observer usa o registry B/C já existente e não promove C. A capacidade anônima permanece cinco. Lease/fencing e outbox durável com ACK/replay foram concluídos em 19/10. Backfill limitado, métricas de integridade/latência, retenção de recibos e piloto formal de 24h continuam pendentes nos blocos seguintes.
 
 ## Cobertura de carteiras e confirmações do feed
 

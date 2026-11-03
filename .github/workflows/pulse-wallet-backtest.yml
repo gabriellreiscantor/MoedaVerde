@@ -1,0 +1,80 @@
+name: Pulse wallet backtest
+
+# Manual, read-only: simulates copying the given wallets on pump.fun history.
+# Requires the repository secret PULSE_SOLANA_RPC_URL (e.g. a Helius RPC URL),
+# added by the owner in GitHub settings. Nothing is signed or sent.
+on:
+  workflow_dispatch:
+    inputs:
+      wallets:
+        description: "Carteiras Solana, separadas por vírgula (até 10)"
+        required: true
+      days:
+        description: "Período"
+        type: choice
+        options: ["30", "15", "7"]
+        default: "30"
+      stake_usd:
+        description: "Valor por operação em US$"
+        default: "50"
+      delays:
+        description: "Atrasos de entrada a testar, em ms"
+        default: "0,500,1000,2000"
+      max_buys:
+        description: "Máximo de compras do líder testadas por carteira (as mais recentes)"
+        default: "40"
+      publish_ranking:
+        description: "Atualizar o ranking do app com o resultado"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pulse-wallet-backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write  # only to commit app/data/ranking.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run backtest
+        env:
+          PULSE_SOLANA_RPC_URL: ${{ secrets.PULSE_SOLANA_RPC_URL }}
+          BACKTEST_WALLETS: ${{ inputs.wallets }}
+          BACKTEST_DAYS: ${{ inputs.days }}
+          BACKTEST_STAKE_USD: ${{ inputs.stake_usd }}
+          BACKTEST_DELAYS: ${{ inputs.delays }}
+          BACKTEST_MAX_BUYS: ${{ inputs.max_buys }}
+          BACKTEST_MAX_MINUTES: "100"
+          BACKTEST_OUT: backtest-out
+        run: node pulse/scripts/backtest-wallet.mjs
+      - name: Keep the full results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-wallet-backtest
+          path: backtest-out/
+          if-no-files-found: ignore
+      - name: Publish ranking to the app
+        if: success() && inputs.publish_ranking
+        run: |
+          node pulse/scripts/update-ranking.mjs backtest-out/backtest.json app/data/ranking.json
+          git config user.name "pulse-backtest-bot"
+          git config user.email "pulse-backtest-bot@users.noreply.github.com"
+          git add app/data/ranking.json
+          if git diff --cached --quiet; then echo "Ranking unchanged"; exit 0; fi
+          git commit -m "Update Pulse ranking from wallet backtest run ${{ github.run_id }}"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1

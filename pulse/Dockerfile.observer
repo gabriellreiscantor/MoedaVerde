@@ -4,6 +4,8 @@ COPY pulse/package.json pulse/package-lock.json ./pulse/
 RUN cd pulse && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY pulse/src ./pulse/src
 COPY supabase/functions/pulse-benchmark-feeds/probe-rotation.mjs ./supabase/functions/pulse-benchmark-feeds/probe-rotation.mjs
+COPY supabase/functions/pulse-independent-quote/jupiter-v2-research.mjs supabase/functions/pulse-independent-quote/quote-guard.mjs ./supabase/functions/pulse-independent-quote/
+COPY supabase/functions/pulse-exit-window/exit-engine-v2.mjs supabase/functions/pulse-exit-window/quote-diagnostics.mjs ./supabase/functions/pulse-exit-window/
 RUN mkdir -p /app/pulse/data && chown -R node:node /app/pulse
 WORKDIR /app/pulse
 USER node
