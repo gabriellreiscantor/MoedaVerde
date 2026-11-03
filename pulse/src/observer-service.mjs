@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {mkdir,open} from 'node:fs/promises';
 import {dirname,resolve} from 'node:path';
 import {parsePumpDevCredential} from './pumpdev-credential.mjs';
+import {parseExecutorConfig} from './executor/dry-run-config.mjs';
 
 // Inspect supplied environment only; never return its credential values.
 // A successful check proves configuration shape, not authentication or uptime.
@@ -36,6 +37,8 @@ export function inspectObserverDeployment(env={}, {mock=false}={}){
  const host=env.PULSE_HEALTH_HOST??'0.0.0.0';
  const hostValid=['0.0.0.0','127.0.0.1','::','::1'].includes(host);
  if(!hostValid)blockers.push('OBSERVER_HEALTH_HOST_INVALID');
+ const executor=parseExecutorConfig(env,{mock,eventLogPath:env.PULSE_EVENT_LOG});
+ blockers.push(...executor.errors);
  const interval=Number(env.PULSE_HEALTH_INTERVAL_MS??10000);
  if(!Number.isInteger(interval)||interval<1000||interval>60000)blockers.push('OBSERVER_HEALTH_INTERVAL_INVALID');
  return {version:'PULSE_OBSERVER_DEPLOYMENT_V1',ready_to_start:blockers.length===0,
@@ -44,6 +47,7 @@ export function inspectObserverDeployment(env={}, {mock=false}={}){
   remote_environment_complete:remoteComplete,health:{host:hostValid?host:null,port:portValid?port:null},
   blockers,pumpdev_credential_input:pumpDevCredential.inputKind,
   credentials_authenticated:false,durable_volume_verified:false,capture_24h_verified:false,
+  executor_mode:executor.mode==='dry_run'?'DRY_RUN_QUOTE_ONLY':'OFF',
   real_orders_enabled:false};
 }
 

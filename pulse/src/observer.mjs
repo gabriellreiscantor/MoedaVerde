@@ -1,6 +1,7 @@
 // Persistent event/signal collector, deliberately NOT a trade executor.
 // Runs only on an always-on Node host; Supabase/Vercel are storage and UI.
-// No orders, no private keys, no trade-entry or exit simulation here.
+// No orders and no private keys. With PULSE_EXECUTOR_MODE=dry_run, PASS signals
+// are handed (off the hot path) to the quote-only DRY_RUN executor.
 import { loadConfig } from "./config.mjs";
 import { HotDecisionEngine } from "./decision.mjs";
 import { AsyncColdSink } from "./sink.mjs";
@@ -12,6 +13,8 @@ import {inspectObserverDeployment,prepareObserverStorage,startObserverHealth} fr
 import {ObserverCoverage} from './observer-coverage.mjs';
 import {ObserverLease} from './observer-lease.mjs';
 import {ObserverOutbox} from './observer-outbox.mjs';
+import {parseExecutorConfig} from './executor/dry-run-config.mjs';
+import {createDryRunExecutor} from './executor/dry-run-executor.mjs';
 
 const deployment=inspectObserverDeployment(process.env,{mock:process.argv.includes("--mock")});
 if(process.argv.includes("--check")){
@@ -26,6 +29,12 @@ if (!config.mock && process.env.PULSE_CONTINUOUS_SHADOW_ENABLED !== "true")
   throw new Error("Set PULSE_CONTINUOUS_SHADOW_ENABLED=true to explicitly run SHADOW observer");
 if (config.mock && (config.supabaseBackendKey || config.userId || config.pumpDevApiKey))
   throw new Error("MOCK_CLOUD_WRITES_PROHIBITED");
+const executorSetup=parseExecutorConfig(process.env,{mock:config.mock,eventLogPath:config.eventLogPath});
+if(executorSetup.errors.length){
+  console.error(JSON.stringify({component:"pulse-dry-run-executor",status:"CONFIG_INVALID",errors:executorSetup.errors}));
+  process.exit(1);
+}
+const executor=executorSetup.mode==="dry_run"?await createDryRunExecutor(executorSetup.config):null;
 const remoteConfigured=Boolean(config.supabaseUrl && config.supabaseBackendKey && config.userId);
 const remotePartial=Boolean(config.supabaseUrl || config.supabaseBackendKey || config.userId);
 if (!config.mock && remotePartial && !remoteConfigured)
@@ -47,6 +56,8 @@ function onTrade(event, receivedMonoNs) {
   coverage?.recordEvent(event.wallet);
   const decision=engine.decide(event,receivedMonoNs);
   if(decision.decision==="PASS")counters.pass++;else counters.skip++;
+  // DRY_RUN executor work (RPC + quotes) never blocks the feed callback.
+  if(executor)queueMicrotask(()=>{void executor.onEvent(event,decision);});
   const records=[{kind:"event",event,mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"},
     {kind:"signal",signature:event.signature,wallet:event.wallet,mint:event.mint,decision,
       mode:config.mock?"MOCK":"SHADOW_EVENTS_ONLY"}];
@@ -138,7 +149,9 @@ else {
   if(!shuttingDown)listener.start();
 }
 if(!shuttingDown){
-console.log("[pulse-observer] SHADOW event/signal collection started; no real trades or continuous exits");
+console.log("[pulse-observer] SHADOW event/signal collection started; no real trades"+
+  (executor?"; DRY_RUN executor active (quote-only, nothing signed or sent)":""));
+executor?.start();
 refreshInterval=setInterval(synchronize,60000);
 healthInterval=setInterval(()=>{
   console.log(JSON.stringify({
@@ -172,6 +185,7 @@ healthInterval=setInterval(()=>{
     remote_write_scope:lease?"TRANSACTIONAL_ACK_WITH_INSERT_AND_DEDUPE_COUNTS":"ACCEPTED_ROW_SUBMISSIONS_NOT_CONFIRMED_INSERT_COUNT",
     cold_errors:sink.stats.errors,
     persistence:remoteConfigured?"LOCAL_AND_SUPABASE":"LOCAL_ONLY",
+    dry_run:executor?.snapshot()??null,
     no_real_orders:true,
     ts:new Date().toISOString()
   }));
@@ -184,6 +198,7 @@ async function shutdown(signal) {
   clearInterval(refreshInterval);clearInterval(healthInterval);
   listener.close({terminate:Boolean(lease)});
   console.log("[pulse-observer] shutdown "+signal);
+  try{await executor?.close();}catch{}
   await health.close();
   if(lease){
     try{
