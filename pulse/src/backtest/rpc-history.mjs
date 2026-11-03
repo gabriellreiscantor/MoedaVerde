@@ -3,12 +3,15 @@
 import { extractTradeEvents } from "./pump-trade-event.mjs";
 
 export class SolanaRpc {
+  // minIntervalMs 110 keeps us under 10 requests/second (Helius free plan).
   constructor({ url, fetchImpl = globalThis.fetch, maxConcurrent = 4, timeoutMs = 15000,
-    retries = 5, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+    retries = 5, minIntervalMs = 110, now = () => Date.now(),
+    sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
     if (!url) throw new Error("RPC_URL_REQUIRED");
     this.url = url; this.fetch = fetchImpl; this.maxConcurrent = maxConcurrent;
     this.timeoutMs = timeoutMs; this.retries = retries; this.sleep = sleep;
     this.active = 0; this.waiting = []; this.id = 0;
+    this.minIntervalMs = minIntervalMs; this.now = now; this.nextStartMs = 0;
     this.stats = { calls: 0, retries: 0, errors: 0 };
   }
   async #slot() {
@@ -22,6 +25,9 @@ export class SolanaRpc {
     await this.#slot();
     try {
       for (let attempt = 0; ; attempt++) {
+        const startAt = Math.max(this.now(), this.nextStartMs);
+        this.nextStartMs = startAt + this.minIntervalMs;
+        if (startAt > this.now()) await this.sleep(startAt - this.now());
         this.stats.calls++;
         let res, body;
         try {
