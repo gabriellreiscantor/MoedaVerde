@@ -278,6 +278,14 @@ test("failed reads in a mint window are retried before giving up", async () => {
   assert.equal(bad.failed, 1);
 });
 
+test("transaction reads accept v1 transactions", async () => {
+  let cfg;
+  const rpc = new SolanaRpc({ url: "https://rpc.example", sleep: async () => {},
+    fetchImpl: async (_u, init) => { cfg = JSON.parse(init.body).params[1]; return { ok: true, json: async () => ({ result: null }) }; } });
+  await rpc.transaction("sig");
+  assert.equal(cfg.maxSupportedTransactionVersion, 1);
+});
+
 test("RPC client paces requests under the provider rate limit", async () => {
   const waits = [];
   const rpc = new SolanaRpc({ url: "https://rpc.example", minIntervalMs: 110, now: () => 0,

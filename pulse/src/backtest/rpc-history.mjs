@@ -76,7 +76,9 @@ export class SolanaRpc {
 
   transaction(signature) {
     return this.call("getTransaction", [signature,
-      { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }]);
+      // Accept legacy, v0 and the newer v1 transactions: the first real run lost
+      // 59 of 60 windows to "Transaction version (1) is not supported" (-32015).
+      { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }]);
   }
 }
 
