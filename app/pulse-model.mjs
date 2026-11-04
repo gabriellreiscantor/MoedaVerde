@@ -111,9 +111,21 @@ export function walletDetailModel(entry, days) {
       heightPct: Math.max(4, Math.round(Math.abs(num(r.net_sol) ?? 0) / maxAbs * 100))
     })),
     analyzedAt: entry.analyzed_at,
-    coverage: entry.coverage_since ? `compras desde ${new Date(entry.coverage_since).toLocaleDateString("pt-BR")}` : null,
+    coverage: coverageLabel(entry),
     lowData: !main || num(main.priced) < MIN_TRADES_FOR_RANK
   };
+}
+
+// How much history the backtest really covered. Very active wallets hit the
+// buy cap in minutes, so "30 dias" rows can describe only a short stretch.
+export function coverageLabel(entry) {
+  const since = Date.parse(entry?.coverage_since ?? ""), at = Date.parse(entry?.analyzed_at ?? "");
+  if (!Number.isFinite(since)) return null;
+  const n = entry.buys_backtested ? `${entry.buys_backtested} compras` : "compras";
+  const span = Number.isFinite(at) ? (at - since) / 1000 : Infinity;
+  if (span < 3600) return `${n} dos últimos ${Math.max(1, Math.round(span / 60))} min antes da análise`;
+  if (span < 2 * 86400) return `${n} das últimas ${Math.round(span / 3600)} h antes da análise`;
+  return `${n} desde ${new Date(since).toLocaleDateString("pt-BR")}`;
 }
 
 // ---------- live ----------
