@@ -117,7 +117,7 @@ export function classifyActivity(sigs, nowTs, { maxTxPerHour = 60, staleDays = 3
 
 // Full read-only pipeline. `rpc` is a SolanaRpc.
 export async function discoverWallets(rpc, { nowTs, lookbackHours = 24, maxMints = 60, maxMintSignatures = 30000,
-  firstTxs = 80, earlyBuys = 40, minHits = 2, checkTop = 15, maxCandidates = 5, skip = new Set(),
+  firstTxs = 80, earlyBuys = 40, minHits = 2, maxSourceSignatures = 8000, checkTop = 15, maxCandidates = 5, skip = new Set(),
   log = () => {}, deadlineMs = Infinity } = {}) {
   let withdrawAuthority = null;
   try {
@@ -128,8 +128,10 @@ export async function discoverWallets(rpc, { nowTs, lookbackHours = 24, maxMints
   const sources = [...new Set([PUMP_MIGRATION_ACCOUNT, withdrawAuthority].filter(Boolean))];
   const seenSig = new Set(), list = [];
   for (const addr of sources) {
-    const r = await rpc.signatures(addr, { sinceTs: nowTs - lookbackHours * 3600, max: maxMints * 4 });
-    log(`${addr}: ${r.list.length} transações no período`);
+    // Most transactions of these accounts are not migrations: read enough
+    // signatures to cover the whole window (1 RPC call per 1000).
+    const r = await rpc.signatures(addr, { sinceTs: nowTs - lookbackHours * 3600, max: maxSourceSignatures });
+    log(`${addr}: ${r.list.length} transações no período${r.truncated ? " (limite atingido)" : ""}`);
     for (const s of r.list) if (!seenSig.has(s.signature)) { seenSig.add(s.signature); list.push(s); }
   }
   const mints = [];
