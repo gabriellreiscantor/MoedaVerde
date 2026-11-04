@@ -12,7 +12,7 @@ export class SolanaRpc {
     this.timeoutMs = timeoutMs; this.retries = retries; this.sleep = sleep;
     this.active = 0; this.waiting = []; this.id = 0;
     this.minIntervalMs = minIntervalMs; this.now = now; this.nextStartMs = 0;
-    this.stats = { calls: 0, retries: 0, errors: 0, error_codes: {} };
+    this.stats = { calls: 0, retries: 0, errors: 0, error_codes: {}, error_samples: {} };
   }
   async #slot() {
     if (this.active < this.maxConcurrent) { this.active++; return; }
@@ -44,6 +44,9 @@ export class SolanaRpc {
         if (!retryable || attempt >= this.retries) {
           this.stats.errors++;
           this.stats.error_codes[code] = (this.stats.error_codes[code] ?? 0) + 1;
+          // Keep the provider's first message per code (never the URL) to diagnose failures.
+          if (!this.stats.error_samples[code] && body?.error?.message)
+            this.stats.error_samples[code] = `${method}: ${String(body.error.message).replace(/https?:\/\/\S+/g, "[url]").slice(0, 220)}`;
           throw new Error(`RPC_${method}_${code}`);
         }
         this.stats.retries++;

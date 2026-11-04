@@ -265,6 +265,10 @@ test("failed reads in a mint window are retried before giving up", async () => {
   assert.equal(w.status, "OK");
   assert.equal(w.stream.length, events.length);
   assert.deepEqual(rpc.stats.error_codes, { 403: 2 });
+  const msg = new SolanaRpc({ url: "https://rpc.example", sleep: async () => {}, retries: 0,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ error: { code: -32015, message: "Transaction version (0) is not supported https://x.example/?api-key=SECRET" } }) }) });
+  await assert.rejects(msg.call("getTransaction", ["s"]));
+  assert.match(msg.stats.error_samples["-32015"], /^getTransaction: Transaction version \(0\) is not supported \[url\]$/);
   const always = new SolanaRpc({ url: "https://rpc.example", sleep: async () => {}, retries: 0,
     fetchImpl: async (_u, init) => JSON.parse(init.body).method === "getSignaturesForAddress"
       ? { ok: true, json: async () => ({ result: [{ signature: "x1", blockTime: 1700000001, err: null }] }) }
