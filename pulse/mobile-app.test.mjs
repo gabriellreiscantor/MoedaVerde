@@ -199,3 +199,11 @@ test("coverage label tells when only minutes of history were tested", async () =
   assert.match(coverageLabel({ coverage_since: "2026-10-01T00:00:00Z", analyzed_at: "2026-11-04T00:00:00Z", buys_backtested: 12 }), /^12 compras desde /);
   assert.equal(coverageLabel({}), null);
 });
+
+test("auth callback never awaits Supabase work while supabase-js holds its lock", () => {
+  const src = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  const cb = src.slice(src.indexOf("sb.auth.onAuthStateChange("));
+  const body = cb.slice(0, cb.indexOf("\n});"));
+  assert.doesNotMatch(body.split("setTimeout(")[0], /await/, "work must be deferred with setTimeout");
+  assert.match(body, /onAuthStateChange\(\(_event, s\) =>/, "callback must be synchronous");
+});
