@@ -191,3 +191,11 @@ test("Quant risk settings are validated with the panel's bounds", () => {
     max_trades_per_day: "12", min_probability: "1.5", min_margin: "12" });
   assert.equal(bad.errors.length, 4);
 });
+
+test("coverage label tells when only minutes of history were tested", async () => {
+  const { coverageLabel } = await import("../app/pulse-model.mjs");
+  assert.equal(coverageLabel({ coverage_since: "2026-11-04T00:40:00Z", analyzed_at: "2026-11-04T00:43:37Z", buys_backtested: 60 }),
+    "60 compras dos últimos 4 min antes da análise");
+  assert.match(coverageLabel({ coverage_since: "2026-10-01T00:00:00Z", analyzed_at: "2026-11-04T00:00:00Z", buys_backtested: 12 }), /^12 compras desde /);
+  assert.equal(coverageLabel({}), null);
+});
