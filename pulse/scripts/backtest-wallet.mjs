@@ -82,7 +82,8 @@ export async function backtestOne(rpc, wallet, { days, maxBuys, stakeLamports, d
   const matrix = runMatrix({ wallet, leaderEvents, streams, missing, nowTs, delaysMs: delays, stakeLamports,
     windowsDays: [7, 15, 30].filter(d => d <= days), base: { maxHoldSec } });
   return { matrix, fetchStats: { ...hist.stats, buys_total: allBuys.length, buys_backtested: buys.length,
-    buys_capped: allBuys.length > buys.length, timed_out: timedOut } };
+    buys_capped: allBuys.length > buys.length, timed_out: timedOut,
+    rpc_error_codes: { ...rpc.stats.error_codes }, rpc_calls: rpc.stats.calls } };
 }
 
 async function main() {

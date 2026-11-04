@@ -12,7 +12,7 @@ export class SolanaRpc {
     this.timeoutMs = timeoutMs; this.retries = retries; this.sleep = sleep;
     this.active = 0; this.waiting = []; this.id = 0;
     this.minIntervalMs = minIntervalMs; this.now = now; this.nextStartMs = 0;
-    this.stats = { calls: 0, retries: 0, errors: 0 };
+    this.stats = { calls: 0, retries: 0, errors: 0, error_codes: {} };
   }
   async #slot() {
     if (this.active < this.maxConcurrent) { this.active++; return; }
@@ -36,12 +36,15 @@ export class SolanaRpc {
             signal: AbortSignal.timeout(this.timeoutMs) });
           body = res.ok ? await res.json() : null;
         } catch { res = null; }
+        const code = res ? String(body?.error?.code ?? res.status) : "NETWORK";
+        // -32004/-32014: block or status not available yet (transient on fresh slots).
         const retryable = !res || res.status === 429 || res.status >= 500 ||
-          body?.error?.code === 429 || body?.error?.code === -32005;
+          [429, -32005, -32004, -32014].includes(body?.error?.code);
         if (res?.ok && body && !body.error) return body.result;
         if (!retryable || attempt >= this.retries) {
           this.stats.errors++;
-          throw new Error(`RPC_${method}_${res ? (body?.error?.code ?? res.status) : "NETWORK"}`);
+          this.stats.error_codes[code] = (this.stats.error_codes[code] ?? 0) + 1;
+          throw new Error(`RPC_${method}_${code}`);
         }
         this.stats.retries++;
         await this.sleep(Math.min(16000, 1000 * 2 ** attempt));
@@ -110,7 +113,7 @@ export async function fetchLeaderHistory(rpc, wallet, { sinceTs, maxTxs = 3000, 
 
 // All curve trades of `mint` from the leader BUY up to ~maxHoldSec later.
 export async function fetchMintWindow(rpc, mint, leaderBuy, leaderTxEvents, leaderSignatures,
-  { maxHoldSec = 120, marginSec = 30, maxSignatures = 3000, maxTxs = 600 } = {}) {
+  { maxHoldSec = 120, marginSec = 30, maxSignatures = 3000, maxTxs = 600, retryPasses = 2, retryPauseMs = 2000 } = {}) {
   const horizon = leaderBuy.timestamp + maxHoldSec + marginSec;
   // Bound the backwards search with a later leader transaction, so we never
   // page through a token's whole life up to today.
@@ -123,10 +126,21 @@ export async function fetchMintWindow(rpc, mint, leaderBuy, leaderTxEvents, lead
   if (chronological.length > maxTxs) return { status: "MINT_TOO_ACTIVE" };
   const fetched = new Array(chronological.length);
   let failed = 0;
-  await mapLimited(chronological, async (s, i) => {
-    try { fetched[i] = extractTradeEvents(await rpc.transaction(s.signature)); } catch { failed++; }
-  });
-  if (failed > 0) return { status: "MINT_HISTORY_INCOMPLETE" };
+  const readOne = async (s, i) => {
+    try { fetched[i] = extractTradeEvents(await rpc.transaction(s.signature)); return true; } catch { return false; }
+  };
+  let pending = chronological.map((s, i) => i);
+  // First pass in parallel, then slower sequential passes for whatever failed,
+  // so one rate-limit burst does not discard a whole window.
+  for (let pass = 0; pass < 1 + retryPasses && pending.length; pass++) {
+    if (pass > 0) await rpc.sleep(retryPauseMs * pass);
+    const results = pass === 0
+      ? await mapLimited(pending, i => readOne(chronological[i], i))
+      : await pending.reduce(async (acc, i) => [...await acc, await readOne(chronological[i], i)], Promise.resolve([]));
+    pending = pending.filter((_, k) => !results[k]);
+  }
+  failed = pending.length;
+  if (failed > 0) return { status: "MINT_HISTORY_INCOMPLETE", failed };
   const leaderEvs = (leaderTxEvents.get(leaderBuy.signature) ?? []).filter(e => e.mint === mint)
     .map(e => ({ ...e, rank: -1 }));
   const rest = fetched.flatMap((evs, rank) => (evs ?? []).filter(e => e.mint === mint).map(e => ({ ...e, rank })));

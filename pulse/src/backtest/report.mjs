@@ -39,6 +39,9 @@ export function walletReport(matrix, { solUsd = null, stakeUsd = null, fetchStat
       (fetchStats.stopped_early || fetchStats.truncated || fetchStats.buys_capped
         ? ` (as mais recentes${since ? `, desde ${since}` : ""}; os períodos maiores cobrem só esse trecho)` : "") +
       (fetchStats.timed_out ? "; parte das compras ficou de fora por tempo" : "") + ".");
+    const codes = Object.entries(fetchStats.rpc_error_codes ?? {});
+    if (codes.length) lines.push("", `Falhas de leitura no provedor de dados até aqui (após novas tentativas): ` +
+      codes.map(([c, n]) => `${c}: ${n}`).join(", ") + ".");
   }
   return lines.join("\n");
 }

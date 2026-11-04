@@ -245,6 +245,35 @@ test("leader history stops reading once enough buys were found and reports cover
   assert.equal(late.stats.read, 0);
 });
 
+test("failed reads in a mint window are retried before giving up", async () => {
+  const { events, leaderBuy } = pump();
+  const after = events.slice(1);
+  const txs = new Map(after.map(e => [e.signature, txOf(e)]));
+  const failOnce = new Set([after[2].signature, after[4].signature]);
+  let calls = 0;
+  const fetchImpl = async (_u, init) => {
+    const { method, params } = JSON.parse(init.body);
+    calls++;
+    if (method === "getSignaturesForAddress")
+      return { ok: true, json: async () => ({ result: after.slice().reverse().map(e => ({ signature: e.signature, blockTime: e.timestamp, err: null })) }) };
+    if (failOnce.delete(params[0])) return { ok: false, status: 403 };
+    return { ok: true, json: async () => ({ result: txs.get(params[0]) }) };
+  };
+  const rpc = new SolanaRpc({ url: "https://rpc.example", fetchImpl, sleep: async () => {}, retries: 0 });
+  const leaderTxEvents = new Map([[leaderBuy.signature, extractTradeEvents(txOf(leaderBuy))]]);
+  const w = await fetchMintWindow(rpc, MINT, { ...leaderBuy, seq: 0 }, leaderTxEvents, []);
+  assert.equal(w.status, "OK");
+  assert.equal(w.stream.length, events.length);
+  assert.deepEqual(rpc.stats.error_codes, { 403: 2 });
+  const always = new SolanaRpc({ url: "https://rpc.example", sleep: async () => {}, retries: 0,
+    fetchImpl: async (_u, init) => JSON.parse(init.body).method === "getSignaturesForAddress"
+      ? { ok: true, json: async () => ({ result: [{ signature: "x1", blockTime: 1700000001, err: null }] }) }
+      : { ok: false, status: 403 } });
+  const bad = await fetchMintWindow(always, MINT, { signature: "lb", timestamp: 1700000000, seq: 0 }, new Map(), []);
+  assert.equal(bad.status, "MINT_HISTORY_INCOMPLETE");
+  assert.equal(bad.failed, 1);
+});
+
 test("RPC client paces requests under the provider rate limit", async () => {
   const waits = [];
   const rpc = new SolanaRpc({ url: "https://rpc.example", minIntervalMs: 110, now: () => 0,
