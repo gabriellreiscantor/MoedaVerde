@@ -112,7 +112,7 @@ function settingsScreen(ctx) {
       <div class="kv"><span>Estado</span><b>${esc(s.operating_enabled ? (s.operating_mode === "DEMO_AUTO" ? "Automático na DEMO" : "Simulação") : "Pausado")}</b></div>
       <p class="note">Para ligar, pausar ou trocar o modo, use o painel de operação no computador onde o Quant roda.</p>
     </section>
-    ${ctx.accountSection("../web/", "Painel de operação do Quant")}`;
+    ${ctx.accountSection("/web/", "Painel de operação do Quant")}`;
 }
 
 export const quant = {

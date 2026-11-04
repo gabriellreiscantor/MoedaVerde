@@ -7,7 +7,7 @@ const BACK = `<a class="back" href="#pulse/ranking"><svg viewBox="0 0 24 24" ari
 
 async function loadRanking() {
   try {
-    const res = await fetch("./data/ranking.json", { cache: "no-store" });
+    const res = await fetch(new URL("./data/ranking.json", import.meta.url), { cache: "no-store" });
     S.ranking = res.ok ? await res.json() : { wallets: {} }; S.rankingError = !res.ok;
   } catch { S.ranking = { wallets: {} }; S.rankingError = true; }
 }
@@ -189,7 +189,7 @@ function settingsScreen(ctx) {
       <div class="kv"><span>Posições ao mesmo tempo</span><b>até 3</b></div>
       <p class="note">Esses são os padrões do robô em simulação. Mudar valores ou ligar dinheiro real é feito no servidor, com sua autorização.</p>
     </section>
-    ${ctx.accountSection("../pulse/", "Painel completo do Pulse")}`;
+    ${ctx.accountSection("/pulse/", "Painel completo do Pulse")}`;
 }
 
 export const pulse = {
