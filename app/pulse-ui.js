@@ -1,6 +1,6 @@
 // Pulse screens for the MoedaVerde app. Reads only; the one write is the
 // owner's own wallet list (pulse_wallets, row-level security).
-import { rankingModel, walletDetailModel, liveModel, resultsModel, shortAddress, ago } from "./pulse-model.mjs";
+import { rankingModel, walletDetailModel, liveModel, resultsModel, shortAddress, ago , parseWalletList } from "./pulse-model.mjs";
 
 const S = { ranking: null, rankingError: false, followed: [], period: "week", walletDays: 30, live: null, results: null };
 const BACK = `<a class="back" href="#pulse/ranking"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Ranking</a>`;
@@ -189,6 +189,14 @@ function settingsScreen(ctx) {
   return `
     ${ctx.header("Ajustes", "Carteiras, robô e conta")}
     <div class="dgrid side-grid"><div>
+    <form class="section" id="addWallets">
+      <h2>Adicionar big players</h2>
+      <p class="sub">Cole os endereços das carteiras (um por linha ou separados por vírgula). Só o endereço público, nunca chave ou frase secreta.</p>
+      <label class="field"><span>Endereços</span><textarea name="wallets" rows="4" spellcheck="false" autocomplete="off" placeholder="Ex.: 7xKX…AsU"></textarea></label>
+      <label class="field"><span>Como o robô trata</span><select name="category">
+        <option value="B" selected>B · copiar em simulação</option><option value="C">C · só observar</option></select></label>
+      <button class="btn primary" type="submit">Adicionar</button>
+    </form>
     <section class="section">
       <h2>Carteiras seguidas</h2>
       <p class="sub">B entra em simulação; C só observa; bloqueada é ignorada. O interruptor pausa a carteira.</p>
@@ -251,6 +259,21 @@ export const pulse = {
       return true;
     }
     return false;
+  },
+  async onSubmit(form, ctx) {
+    if (form.id !== "addWallets") return false;
+    const { valid, invalid, overflow } = parseWalletList(form.wallets.value, S.followed.map(w => w.address));
+    if (!valid.length) { ctx.toast(invalid.length ? "Nenhum endereço válido." : "Nada novo para adicionar."); return true; }
+    const category = form.category.value === "C" ? "C" : "B";
+    const { error } = await ctx.sb.from("pulse_wallets").insert(valid.map(address =>
+      ({ user_id: ctx.session.user.id, address, alias: "lista", category, enabled: true })));
+    if (error) { ctx.toast("Não consegui adicionar agora."); return true; }
+    await loadFollowed(ctx);
+    ctx.toast(`${valid.length} carteira(s) adicionada(s)` + (invalid.length ? `, ${invalid.length} inválida(s) ignorada(s)` : "")
+      + (overflow ? `, ${overflow} acima do limite de 25` : "") + ".");
+    form.reset();
+    document.getElementById("screen").innerHTML = settingsScreen(ctx);
+    return true;
   },
   async onChange(el, ctx) {
     if (!el.matches("select[data-cat]")) return false;

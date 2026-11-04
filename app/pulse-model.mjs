@@ -171,3 +171,15 @@ export function resultsModel(trades = []) {
     })
   };
 }
+
+// Wallet list pasted by the owner (any separator). Public addresses only.
+export const MAX_PASTED_WALLETS = 25;
+export function parseWalletList(text, already = []) {
+  const known = new Set(already), seen = new Set(), valid = [], invalid = [];
+  for (const raw of String(text ?? "").split(/[\s,;]+/).filter(Boolean)) {
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(raw)) { invalid.push(raw); continue; }
+    if (seen.has(raw) || known.has(raw)) continue;
+    seen.add(raw); valid.push(raw);
+  }
+  return { valid: valid.slice(0, MAX_PASTED_WALLETS), invalid, overflow: Math.max(0, valid.length - MAX_PASTED_WALLETS) };
+}
