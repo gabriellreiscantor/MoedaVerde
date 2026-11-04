@@ -5,6 +5,8 @@
 // are dropped before the (expensive) backtest.
 import { PUMP_PROGRAM_ID, base58Encode, extractTradeEvents, isSolQuoted } from "../backtest/pump-trade-event.mjs";
 
+// Wallet that signs pump.fun migrations to PumpSwap (public, used by migration listeners).
+export const PUMP_MIGRATION_ACCOUNT = "39azUYFWPz3VHgKCf3VChUwbpURdCHRxjWVowf5jUJjg";
 // pump.fun Global account (holds withdraw_authority, which signs every migrate).
 export const PUMP_GLOBAL = "4wTV1YmiEkRvAtNtsSGPtUrqRYQMe5SKy2uB4Jjaxnjf";
 const GLOBAL_DISCRIMINATOR = [167, 232, 232, 177, 200, 108, 114, 127];
@@ -117,9 +119,19 @@ export function classifyActivity(sigs, nowTs, { maxTxPerHour = 60, staleDays = 3
 export async function discoverWallets(rpc, { nowTs, lookbackHours = 24, maxMints = 60, maxMintSignatures = 30000,
   firstTxs = 80, earlyBuys = 40, minHits = 2, checkTop = 15, maxCandidates = 5, skip = new Set(),
   log = () => {}, deadlineMs = Infinity } = {}) {
-  const withdrawAuthority = parseWithdrawAuthority(await rpc.call("getAccountInfo",
-    [PUMP_GLOBAL, { encoding: "base64", commitment: "confirmed" }]));
-  const { list } = await rpc.signatures(withdrawAuthority, { sinceTs: nowTs - lookbackHours * 3600, max: maxMints * 3 });
+  let withdrawAuthority = null;
+  try {
+    withdrawAuthority = parseWithdrawAuthority(await rpc.call("getAccountInfo",
+      [PUMP_GLOBAL, { encoding: "base64", commitment: "confirmed" }]));
+  } catch (e) { log(`Global do pump.fun não lido (${e.message}); usando só a conta de migração`); }
+  // Migrate transactions are found through the accounts that every migrate touches.
+  const sources = [...new Set([PUMP_MIGRATION_ACCOUNT, withdrawAuthority].filter(Boolean))];
+  const seenSig = new Set(), list = [];
+  for (const addr of sources) {
+    const r = await rpc.signatures(addr, { sinceTs: nowTs - lookbackHours * 3600, max: maxMints * 4 });
+    log(`${addr}: ${r.list.length} transações no período`);
+    for (const s of r.list) if (!seenSig.has(s.signature)) { seenSig.add(s.signature); list.push(s); }
+  }
   const mints = [];
   for (const s of list.filter(x => x.err == null)) {
     if (mints.length >= maxMints || Date.now() >= deadlineMs) break;
