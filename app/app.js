@@ -32,7 +32,7 @@ function makeCtx(sys) {
     header(title, subtitle, right = "") {
       return `<div class="sysbar"><a class="syschip" href="#inicio" aria-label="Trocar de sistema">${LOGO}<span>MoedaVerde · <b>${esc(SYSTEMS[sys].name)}</b></span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></a>${right}</div>
-        <header class="head"><div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div></header>`;
+        <header class="head"><div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>${right ? `<div class="head-right">${right}</div>` : ""}</header>`;
     },
     accountSection(panelHref, panelLabel) {
       return `<section class="section">
@@ -43,7 +43,7 @@ function makeCtx(sys) {
           <button class="btn" data-logout>Sair</button>
         </div>
         <a class="btn ghost" href="#inicio">Trocar para ${sys === "pulse" ? "Quant" : "Pulse"}</a>
-        <p class="note">Para instalar no celular: no Safari, Compartilhar › Adicionar à Tela de Início; no Chrome, menu › Instalar app.</p>
+        <p class="note mobile-only">Para instalar no celular: no Safari, Compartilhar › Adicionar à Tela de Início; no Chrome, menu › Instalar app.</p>
       </section>`;
     }
   };
@@ -81,8 +81,15 @@ function renderTabbar(r) {
   if (!r.sys) { nav.hidden = true; nav.innerHTML = ""; return; }
   const s = SYSTEMS[r.sys], current = s.tabOf(r.name);
   nav.hidden = false;
-  nav.innerHTML = s.tabs.map(t => `<a href="#${s.id}/${t.id}"${t.id === current ? ` aria-current="page"` : ""}>
-    <svg viewBox="0 0 24 24" aria-hidden="true">${t.icon}</svg>${esc(t.label)}</a>`).join("");
+  // Brand, system switcher and account only show in the desktop sidebar.
+  const sw = Object.values(SYSTEMS).map(x => `<a class="${x.id === s.id ? "on" : ""}" href="#${x.id}/${x.tabs[0].id}">${esc(x.name)}</a>`).join("");
+  nav.innerHTML = `<a class="side-only side-brand" href="#inicio">${LOGO}<b>MoedaVerde</b></a>
+    <div class="side-only side-switch" aria-label="Sistema">${sw}</div>
+    <div class="side-only side-label">${esc(s.tagline)}</div>` +
+    s.tabs.map(t => `<a class="tab" href="#${s.id}/${t.id}"${t.id === current ? ` aria-current="page"` : ""}>
+    <svg viewBox="0 0 24 24" aria-hidden="true">${t.icon}</svg>${esc(t.label)}</a>`).join("") +
+    `<div class="side-only side-foot">${session ? `<span>${esc(session.user.email)}</span><button class="linkbtn" data-logout>Sair</button>` :
+      `<span>Sem login</span>`}</div>`;
 }
 
 async function render() {

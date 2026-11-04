@@ -42,7 +42,7 @@ function rankingScreen(ctx) {
   const text = { week: "nos últimos 7 dias", month: "nos últimos 30 dias", all: "no melhor mês já analisado" }[S.period];
   const stake = S.ranking?.stake_usd ? `US$ ${S.ranking.stake_usd}` : "o valor escolhido";
   const cards = items.map(w => `
-    <a class="card" href="#pulse/carteira/${esc(w.address)}">
+    <a class="card rank-card" href="#pulse/carteira/${esc(w.address)}">
       <div class="row">
         <div class="rank">${w.rank}</div>
         <div class="grow"><div class="addr">${esc(w.short)}</div><div class="sub">${esc(w.tag)}</div></div>
@@ -61,7 +61,12 @@ function rankingScreen(ctx) {
       ${periods.map(([id, label]) => `<button role="tab" data-period="${id}" aria-selected="${S.period === id}">${label}</button>`).join("")}
     </div>
     <p class="lead">Quanto você teria ganho copiando cada carteira ${text}, com <strong>${esc(stake)}</strong> por operação e entrada <strong>1 s depois</strong> do big player.</p>
-    <div class="list">${cards || `<div class="empty">${S.rankingError ? "Não consegui carregar o ranking agora." :
+    <div class="stats kpis desk-only">
+      <div class="stat"><span>Carteiras analisadas</span><b>${items.length}</b></div>
+      <div class="stat"><span>Com lucro no período</span><b class="${items.some(w => w.tone === "up") ? "up" : ""}">${items.filter(w => w.tone === "up").length}</b></div>
+      <div class="stat"><span>Você segue</span><b>${S.followed.length}</b></div>
+    </div>
+    <div class="list rank-list">${cards || `<div class="empty">${S.rankingError ? "Não consegui carregar o ranking agora." :
       "Nenhuma carteira analisada ainda. Rode um backtest para preencher o ranking."}</div>`}</div>
     <p class="note">Simulação sobre o passado, com atraso, taxas e o impacto da sua própria compra. Não é lucro garantido.</p>`;
 }
@@ -78,6 +83,7 @@ function walletScreen(address, ctx) {
     <div class="seg" role="tablist" aria-label="Período">
       ${[7, 15, 30].map(d => `<button role="tab" data-days="${d}" aria-selected="${S.walletDays === d}">${d} dias</button>`).join("")}
     </div>
+    <div class="dgrid wallet-grid">
     <section class="hero" aria-label="Resultado">
       <div class="label">Copiando com ${esc(m.stakeLabel)} por operação, entrada 1 s depois</div>
       <div class="value ${m.tone}">${esc(m.result)}</div>
@@ -104,6 +110,7 @@ function walletScreen(address, ctx) {
       <div class="bars">${m.delays.map(d => `
         <div class="bar${d.main ? " main" : ""}"><b class="${d.tone}">${esc(d.value)}</b><div class="track"><i class="${d.tone}" style="height:${d.heightPct}%"></i></div><span>${esc(d.label)}</span></div>`).join("")}</div>
     </section>
+    </div>
     <div class="actions">
       ${followed ? `<a class="btn" href="#pulse/ajustes">Ajustar</a>` :
         `<button class="btn primary" data-follow="${esc(m.address)}"${ctx.session ? "" : " disabled"}>Seguir carteira</button>`}
@@ -118,6 +125,7 @@ function liveScreen(ctx) {
   const m = liveModel(S.live, Date.now());
   return `
     ${ctx.header("Ao vivo", "O que o robô está vendo agora")}
+    <div class="dgrid top-grid">
     <section class="section status">
       <div class="dot ${m.capturing ? "on" : "off"}"></div>
       <div class="grow"><div class="status-title">${esc(m.statusTitle)}</div><div class="sub">${esc(m.statusDetail)}</div></div>
@@ -127,6 +135,7 @@ function liveScreen(ctx) {
       <div class="stat"><span>Aprovados hoje</span><b>${esc(m.passToday)}</b></div>
       <div class="stat"><span>Pulados hoje</span><b>${esc(m.skipToday)}</b></div>
       <div class="stat"><span>Compras simuladas</span><b>—</b></div>
+    </div>
     </div>
     <p class="note">Compras simuladas aparecem aqui quando o robô em simulação for ligado no servidor.</p>
     <div class="h2">Últimas decisões</div>
@@ -145,6 +154,7 @@ function resultsScreen(ctx) {
       <button role="tab" aria-selected="true">Simulado</button>
       <button role="tab" aria-selected="false" disabled>Real · desligado</button>
     </div>
+    <div class="dgrid side-grid"><div>
     <section class="hero">
       <div class="label">Resultado simulado · ${m.count} operações fechadas</div>
       <div class="value ${m.totalTone}">${esc(m.total)}</div>
@@ -154,12 +164,15 @@ function resultsScreen(ctx) {
         <div class="stat"><span>Sem preço</span><b>${esc(m.unknown)}</b></div>
       </div>
     </section>
+    <p class="note desk-only">Simulações antigas do Pulse (modelo da curva, custos parciais). Não é lucro real.</p>
+    </div><div>
     <div class="h2">Operações fechadas</div>
     <div class="feed">${m.list.map(t => `
       <div class="item"><div class="grow"><div class="addr">${esc(t.mint)}</div><div class="sub">${esc(t.reason)} · ${esc(t.hold)}</div></div>
       <div class="right"><div class="big small-num ${t.tone}">${esc(t.pct)}</div><div class="sub">${esc(t.value)}</div></div></div>`).join("")
       || `<div class="empty">Nenhuma operação fechada ainda.</div>`}</div>
-    <p class="note">Simulações antigas do Pulse (modelo da curva, custos parciais). Não é lucro real: a aba Real só liga quando o robô operar com dinheiro, com sua autorização.</p>`;
+    </div></div>
+    <p class="note mobile-only">Simulações antigas do Pulse (modelo da curva, custos parciais). Não é lucro real: a aba Real só liga quando o robô operar com dinheiro, com sua autorização.</p>`;
 }
 
 function settingsScreen(ctx) {
@@ -175,11 +188,13 @@ function settingsScreen(ctx) {
     </div>`).join("");
   return `
     ${ctx.header("Ajustes", "Carteiras, robô e conta")}
+    <div class="dgrid side-grid"><div>
     <section class="section">
       <h2>Carteiras seguidas</h2>
       <p class="sub">B entra em simulação; C só observa; bloqueada é ignorada. O interruptor pausa a carteira.</p>
       ${rows || `<div class="empty">Nenhuma carteira seguida.</div>`}
     </section>
+    </div><div>
     <section class="section">
       <h2>Robô</h2>
       <div class="kv"><span>Modo</span><b>Simulação</b></div>
@@ -189,7 +204,8 @@ function settingsScreen(ctx) {
       <div class="kv"><span>Posições ao mesmo tempo</span><b>até 3</b></div>
       <p class="note">Esses são os padrões do robô em simulação. Mudar valores ou ligar dinheiro real é feito no servidor, com sua autorização.</p>
     </section>
-    ${ctx.accountSection("/pulse/", "Painel completo do Pulse")}`;
+    ${ctx.accountSection("/pulse/", "Painel completo do Pulse")}
+    </div></div>`;
 }
 
 export const pulse = {
