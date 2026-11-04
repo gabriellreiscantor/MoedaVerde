@@ -37,6 +37,7 @@ function signalsScreen(ctx) {
   const m = quantStatusModel({ settings: S.settings, installations: S.installations, decisions: S.decisions }, Date.now());
   return `
     ${ctx.header("Sinais", "O que o Quant está decidindo", `<span class="pill">DEMO</span>`)}
+    <div class="dgrid top-grid">
     <section class="section status">
       <div class="dot ${m.online ? "on" : "off"}"></div>
       <div class="grow"><div class="status-title">${esc(m.agentTitle)}</div><div class="sub">${esc(m.agentDetail)}</div></div>
@@ -45,6 +46,7 @@ function signalsScreen(ctx) {
     <div class="stats flush two">
       <div class="stat"><span>Operação</span><b>${esc(m.modeLabel)}</b></div>
       <div class="stat"><span>Conta</span><b>Hezilex DEMO</b></div>
+    </div>
     </div>
     <p class="note">Ligar ou pausar a operação é feito no painel de operação, no computador onde o Quant roda.</p>
     <div class="h2">Últimas decisões</div>
@@ -76,6 +78,7 @@ function resultsScreen(ctx) {
   const m = quantResultsModel(S.actions);
   return `
     ${ctx.header("Resultados", "Operações na conta DEMO", `<span class="pill">DEMO</span>`)}
+    <div class="dgrid side-grid"><div>
     <section class="hero">
       <div class="label">Resultado na DEMO · ${m.count} operações</div>
       <div class="value ${m.totalTone}">${esc(m.total)}</div>
@@ -85,11 +88,13 @@ function resultsScreen(ctx) {
         <div class="stat"><span>Perdas</span><b>${esc(m.losses)}</b></div>
       </div>
     </section>
+    </div><div>
     <div class="h2">Últimas operações</div>
     <div class="feed">${m.list.map(t => `
       <div class="item"><div class="grow"><div class="t">${esc(t.symbol)} · ${esc(t.direction)}</div><div class="sub">${esc(t.result)} · entrada ${esc(t.stake)}</div></div>
       <div class="right"><div class="big small-num ${t.tone}">${esc(t.value)}</div></div></div>`).join("")
       || `<div class="empty">Nenhuma operação fechada.</div>`}</div>
+    </div></div>
     <p class="note">Conta DEMO: dinheiro fictício da corretora. O Quant nunca opera conta real.</p>`;
 }
 
@@ -101,18 +106,21 @@ function settingsScreen(ctx) {
       <input inputmode="decimal" name="${f.key}" value="${esc(s[f.key] ?? "")}" data-min="${f.min}" data-max="${f.max}"></label>`).join("");
   return `
     ${ctx.header("Ajustes", "Regras de risco e conta")}
+    <div class="dgrid side-grid"><div>
     <form class="section" id="quantSettings">
       <h2>Regras de risco</h2>
       <p class="sub">Quando qualquer limite é atingido, o Quant para de operar no dia.</p>
       <div class="fields">${fields}</div>
       <button class="btn primary" type="submit">Salvar regras</button>
     </form>
+    </div><div>
     <section class="section">
       <h2>Operação</h2>
       <div class="kv"><span>Estado</span><b>${esc(s.operating_enabled ? (s.operating_mode === "DEMO_AUTO" ? "Automático na DEMO" : "Simulação") : "Pausado")}</b></div>
       <p class="note">Para ligar, pausar ou trocar o modo, use o painel de operação no computador onde o Quant roda.</p>
     </section>
-    ${ctx.accountSection("../web/", "Painel de operação do Quant")}`;
+    ${ctx.accountSection("/web/", "Painel de operação do Quant")}
+    </div></div>`;
 }
 
 export const quant = {

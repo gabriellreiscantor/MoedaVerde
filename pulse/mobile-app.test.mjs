@@ -134,7 +134,13 @@ test("app writes only the owner's wallet list and Quant risk limits, never order
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.name, "MoedaVerde");
   const root = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(root, /url=\.\/app\/#inicio/);
+  assert.match(root, /url=\/app\/#inicio/);
+  // Absolute paths: the app must load the same from /app/, /app or a mistyped /app/app/.
+  assert.doesNotMatch(html, /(href|src)="\.\//);
+  assert.match(html, /src="\/app\/app\.js"/);
+  assert.match(read("app.js"), /from "\/web\/config\.js"/);
+  assert.match(read("pulse-ui.js"), /new URL\("\.\/data\/ranking\.json", import\.meta\.url\)/);
+  assert.equal(manifest.start_url, "/app/#inicio");
   const wf = readFileSync(new URL("../.github/workflows/pulse-wallet-backtest.yml", import.meta.url), "utf8");
   assert.match(wf, /git add app\/data\/ranking\.json/);
   assert.doesNotMatch(wf, /git add -A|git add \./);
@@ -184,4 +190,56 @@ test("Quant risk settings are validated with the panel's bounds", () => {
   const bad = validateQuantSettings({ daily_target: "-1", daily_stop: "x", max_consecutive_losses: "0",
     max_trades_per_day: "12", min_probability: "1.5", min_margin: "12" });
   assert.equal(bad.errors.length, 4);
+});
+
+test("coverage label tells when only minutes of history were tested", async () => {
+  const { coverageLabel } = await import("../app/pulse-model.mjs");
+  assert.equal(coverageLabel({ coverage_since: "2026-11-04T00:40:00Z", analyzed_at: "2026-11-04T00:43:37Z", buys_backtested: 60 }),
+    "60 compras dos últimos 4 min antes da análise");
+  assert.match(coverageLabel({ coverage_since: "2026-10-01T00:00:00Z", analyzed_at: "2026-11-04T00:00:00Z", buys_backtested: 12 }), /^12 compras desde /);
+  assert.equal(coverageLabel({}), null);
+});
+
+test("auth callback never awaits Supabase work while supabase-js holds its lock", () => {
+  const src = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  const cb = src.slice(src.indexOf("sb.auth.onAuthStateChange("));
+  const body = cb.slice(0, cb.indexOf("\n});"));
+  assert.doesNotMatch(body.split("setTimeout(")[0], /await/, "work must be deferred with setTimeout");
+  assert.match(body, /onAuthStateChange\(\(_event, s\) =>/, "callback must be synchronous");
+});
+
+test("pasted wallet list keeps valid new addresses only, capped at 25", async () => {
+  const { parseWalletList } = await import("../app/pulse-model.mjs");
+  const a = "BwWK17cbHxwWBKZkUYvzxLcNQ1YVyaFezduWbtm2de6s", b = "9qz7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaahWpw";
+  const r = parseWalletList(`${a}, ${a}\n${b} lixo0O`, [b]);
+  assert.deepEqual(r.valid, [a]);
+  assert.deepEqual(r.invalid, ["lixo0O"]);
+  const many = Array.from({ length: 30 }, (_, i) => "A".repeat(43) + "ABCDEFGHJKLMNPQRSTUVWXYZabcdef"[i]);
+  assert.equal(parseWalletList(many.join(" ")).valid.length, 25);
+});
+
+test("painel shows today's simulated result, per-wallet results and the trade feed", async () => {
+  const { painelModel } = await import("../app/pulse-model.mjs");
+  const now = Date.parse("2026-11-04T20:00:00Z");
+  const today = new Date(now - 3600e3).toISOString(), old = "2026-11-01T12:00:00Z";
+  const A = "BwWK17cbHxwWBKZkUYvzxLcNQ1YVyaFezduWbtm2de6s";
+  const m = painelModel({ solUsd: 100, lastEventAt: new Date(now - 120e3).toISOString(),
+    followed: [{ address: A, category: "B", enabled: true }, { address: "C734yfHt9T8GmJw2gTuna4ia3GWtk7oyFw2teEMMQdqZ", category: "C", enabled: true }],
+    trades: [
+      { wallet: A, mint: "M1aaaaaaaaaa", status: "CLOSED", shadow_stake_sol: 0.01, net_pnl_sol: 0.002, exit_reason: "TAKE_PROFIT", hold_ms: 30000, exit_ts: today },
+      { wallet: A, mint: "M2aaaaaaaaaa", status: "CLOSED", shadow_stake_sol: 0.01, net_pnl_sol: -0.001, exit_reason: "HARD_STOP", hold_ms: 20000, exit_ts: old },
+      { wallet: A, mint: "M3aaaaaaaaaa", status: "CLOSED", shadow_stake_sol: 0.01, net_pnl_sol: null, exit_reason: "SELL_ROUTE_LOST", hold_ms: 9000, exit_ts: today }] }, now);
+  assert.equal(m.today, "+US$ 0,20");
+  assert.equal(m.todayCount, "2");
+  assert.equal(m.winRate, "50%");
+  assert.equal(m.statusTitle, "Copiando 1 carteira");
+  assert.match(m.statusDetail, /há 2 min/);
+  assert.equal(m.wallets[0].copying, true);
+  assert.equal(m.wallets[0].result, "+US$ 0,10");
+  assert.equal(m.wallets[1].state, "Só observando");
+  assert.equal(m.feed[2].reason, "Sem comprador para vender");
+  assert.equal(m.feed[2].value, "resultado desconhecido");
+  const empty = painelModel({}, now);
+  assert.equal(empty.statusOn, false);
+  assert.match(empty.statusDetail, /Cole/);
 });

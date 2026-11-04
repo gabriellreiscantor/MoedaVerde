@@ -34,7 +34,10 @@ if(executorSetup.errors.length){
   console.error(JSON.stringify({component:"pulse-dry-run-executor",status:"CONFIG_INVALID",errors:executorSetup.errors}));
   process.exit(1);
 }
-const executor=executorSetup.mode==="dry_run"?await createDryRunExecutor(executorSetup.config):null;
+const {DryRunTradePublisher}=await import('./executor/dry-run-remote.mjs');
+const executor=executorSetup.mode==="dry_run"?await createDryRunExecutor(executorSetup.config,{
+  publisher:new DryRunTradePublisher({supabaseUrl:config.supabaseUrl,supabaseBackendKey:config.supabaseBackendKey,userId:config.userId})
+}):null;
 const remoteConfigured=Boolean(config.supabaseUrl && config.supabaseBackendKey && config.userId);
 const remotePartial=Boolean(config.supabaseUrl || config.supabaseBackendKey || config.userId);
 if (!config.mock && remotePartial && !remoteConfigured)

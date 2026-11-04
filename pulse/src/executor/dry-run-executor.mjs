@@ -7,9 +7,10 @@ import { preQuoteGate, entryDecision, entryFeatures, openPosition, markPosition,
   closePosition, DRY_RUN_RULE_VERSION } from "./dry-run-rules.mjs";
 
 export class DryRunExecutor {
-  constructor({ config, quotes, safety, journal, now = () => Date.now(),
+  constructor({ config, quotes, safety, journal, publisher = null, now = () => Date.now(),
     setTimer = setInterval, clearTimer = clearInterval, newId = randomUUID } = {}) {
     this.config = config; this.quotes = quotes; this.safety = safety; this.journal = journal;
+    this.publisher = publisher;
     this.now = now; this.setTimer = setTimer; this.clearTimer = clearTimer; this.newId = newId;
     this.positions = new Map(); this.pendingMints = new Set(); this.seen = new Map();
     this.timer = null; this.ticking = false; this.stopped = false;
@@ -118,6 +119,8 @@ export class DryRunExecutor {
     else if (position.outcome === "LOSS") s.losses++;
     else s.unknown++;
     if (position.modeled_net_lamports !== null) s.modeled_net_lamports += BigInt(position.modeled_net_lamports);
+    // Shown in the app; never awaited so a slow database cannot delay exits.
+    if (this.publisher) void this.publisher.publish({ ...position }).catch(() => {});
     return this.journal.write("position_closed", position);
   }
 
@@ -128,7 +131,7 @@ export class DryRunExecutor {
       open: this.positions.size, closed: s.closed, wins: s.wins, losses: s.losses, unknown: s.unknown,
       modeled_net_sol: Number(s.modeled_net_lamports) / 1e9, exit_reasons: s.exit_reasons,
       errors: s.errors, quotes: this.quotes.stats ?? null, mint_safety: this.safety.stats ?? null,
-      journal: this.journal.stats ?? null };
+      journal: this.journal.stats ?? null, published: this.publisher?.stats ?? null };
   }
 
   async close() {

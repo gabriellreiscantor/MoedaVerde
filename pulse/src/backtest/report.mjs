@@ -42,6 +42,7 @@ export function walletReport(matrix, { solUsd = null, stakeUsd = null, fetchStat
     const codes = Object.entries(fetchStats.rpc_error_codes ?? {});
     if (codes.length) lines.push("", `Falhas de leitura no provedor de dados até aqui (após novas tentativas): ` +
       codes.map(([c, n]) => `${c}: ${n}`).join(", ") + ".");
+    for (const [c, m] of Object.entries(fetchStats.rpc_error_samples ?? {})) lines.push("", `Mensagem do provedor (${c}): ${m}`);
   }
   return lines.join("\n");
 }

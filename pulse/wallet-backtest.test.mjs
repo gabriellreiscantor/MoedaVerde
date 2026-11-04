@@ -265,6 +265,10 @@ test("failed reads in a mint window are retried before giving up", async () => {
   assert.equal(w.status, "OK");
   assert.equal(w.stream.length, events.length);
   assert.deepEqual(rpc.stats.error_codes, { 403: 2 });
+  const msg = new SolanaRpc({ url: "https://rpc.example", sleep: async () => {}, retries: 0,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ error: { code: -32015, message: "Transaction version (0) is not supported https://x.example/?api-key=SECRET" } }) }) });
+  await assert.rejects(msg.call("getTransaction", ["s"]));
+  assert.match(msg.stats.error_samples["-32015"], /^getTransaction: Transaction version \(0\) is not supported \[url\]$/);
   const always = new SolanaRpc({ url: "https://rpc.example", sleep: async () => {}, retries: 0,
     fetchImpl: async (_u, init) => JSON.parse(init.body).method === "getSignaturesForAddress"
       ? { ok: true, json: async () => ({ result: [{ signature: "x1", blockTime: 1700000001, err: null }] }) }
@@ -272,6 +276,14 @@ test("failed reads in a mint window are retried before giving up", async () => {
   const bad = await fetchMintWindow(always, MINT, { signature: "lb", timestamp: 1700000000, seq: 0 }, new Map(), []);
   assert.equal(bad.status, "MINT_HISTORY_INCOMPLETE");
   assert.equal(bad.failed, 1);
+});
+
+test("transaction reads accept v1 transactions", async () => {
+  let cfg;
+  const rpc = new SolanaRpc({ url: "https://rpc.example", sleep: async () => {},
+    fetchImpl: async (_u, init) => { cfg = JSON.parse(init.body).params[1]; return { ok: true, json: async () => ({ result: null }) }; } });
+  await rpc.transaction("sig");
+  assert.equal(cfg.maxSupportedTransactionVersion, 1);
 });
 
 test("RPC client paces requests under the provider rate limit", async () => {

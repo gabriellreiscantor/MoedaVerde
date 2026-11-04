@@ -73,7 +73,8 @@ export function rankingModel(data, period, { followed = [] } = {}) {
     const f = byAddress.get(e.address);
     items.push({
       address: e.address, short: shortAddress(e.address),
-      tag: f ? (f.enabled === false ? "Pausada" : CATEGORY_TAG[f.category] ?? "Seguindo") : "Ainda não seguida",
+      tag: f ? (f.enabled === false ? "Pausada" : CATEGORY_TAG[f.category] ?? "Seguindo")
+        : e.discovery?.hits ? `Descoberta · comprou cedo em ${e.discovery.hits} moedas que graduaram` : "Ainda não seguida",
       enough: num(r.priced) >= MIN_TRADES_FOR_RANK,
       net_sol: num(r.net_sol), result: fmtMoney(r.net_sol, solUsd), tone: tone(r.net_sol),
       winRate: fmtRate(r.win_rate_pct), trades: String(num(r.priced) ?? 0),
@@ -111,9 +112,21 @@ export function walletDetailModel(entry, days) {
       heightPct: Math.max(4, Math.round(Math.abs(num(r.net_sol) ?? 0) / maxAbs * 100))
     })),
     analyzedAt: entry.analyzed_at,
-    coverage: entry.coverage_since ? `compras desde ${new Date(entry.coverage_since).toLocaleDateString("pt-BR")}` : null,
+    coverage: coverageLabel(entry),
     lowData: !main || num(main.priced) < MIN_TRADES_FOR_RANK
   };
+}
+
+// How much history the backtest really covered. Very active wallets hit the
+// buy cap in minutes, so "30 dias" rows can describe only a short stretch.
+export function coverageLabel(entry) {
+  const since = Date.parse(entry?.coverage_since ?? ""), at = Date.parse(entry?.analyzed_at ?? "");
+  if (!Number.isFinite(since)) return null;
+  const n = entry.buys_backtested ? `${entry.buys_backtested} compras` : "compras";
+  const span = Number.isFinite(at) ? (at - since) / 1000 : Infinity;
+  if (span < 3600) return `${n} dos últimos ${Math.max(1, Math.round(span / 60))} min antes da análise`;
+  if (span < 2 * 86400) return `${n} das últimas ${Math.round(span / 3600)} h antes da análise`;
+  return `${n} desde ${new Date(since).toLocaleDateString("pt-BR")}`;
 }
 
 // ---------- live ----------
@@ -155,6 +168,72 @@ export function resultsModel(trades = []) {
       return { mint: shortAddress(t.mint), reason: EXIT_PT[t.exit_reason] ?? (t.exit_reason || "—"),
         hold: num(t.hold_ms) !== null ? `${Math.round(t.hold_ms / 1000)} s` : "—",
         pct: stake && net !== null ? fmtPct(net / stake * 100) : "—", value: fmtMoney(net, null), tone: tone(net) };
+    })
+  };
+}
+
+// Wallet list pasted by the owner (any separator). Public addresses only.
+export const MAX_PASTED_WALLETS = 25;
+export function parseWalletList(text, already = []) {
+  const known = new Set(already), seen = new Set(), valid = [], invalid = [];
+  for (const raw of String(text ?? "").split(/[\s,;]+/).filter(Boolean)) {
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(raw)) { invalid.push(raw); continue; }
+    if (seen.has(raw) || known.has(raw)) continue;
+    seen.add(raw); valid.push(raw);
+  }
+  return { valid: valid.slice(0, MAX_PASTED_WALLETS), invalid, overflow: Math.max(0, valid.length - MAX_PASTED_WALLETS) };
+}
+
+// ---------- painel (home) ----------
+// Robot's simulated trades (DRY_RUN executor) + the wallets it copies.
+export const DRY_RUN_QUOTE_METHOD = "DRY_RUN_EXECUTOR_V1";
+const STATE_PT = { B: "Copiando", A: "Copiando", C: "Só observando" };
+
+export function painelModel({ trades = [], followed = [], lastEventAt = null, solUsd = null, stakeSol = 0.01 }, nowMs) {
+  const midnight = new Date(nowMs); midnight.setHours(0, 0, 0, 0);
+  const closed = trades.filter(t => t.status === "CLOSED");
+  const known = closed.filter(t => num(t.net_pnl_sol) !== null);
+  const sum = list => list.reduce((a, t) => a + Number(t.net_pnl_sol), 0);
+  const today = known.filter(t => Date.parse(t.exit_ts ?? t.created_at ?? "") >= midnight.getTime());
+  const wins = known.filter(t => Number(t.net_pnl_sol) > 0).length;
+  const active = followed.filter(w => w.enabled !== false && w.category !== "BLOCKED");
+  const copying = active.filter(w => w.category === "B" || w.category === "A");
+  const byWallet = new Map();
+  for (const t of known) {
+    const w = byWallet.get(t.wallet) ?? { n: 0, net: 0, wins: 0 };
+    w.n++; w.net += Number(t.net_pnl_sol); if (Number(t.net_pnl_sol) > 0) w.wins++;
+    byWallet.set(t.wallet, w);
+  }
+  const usd = num(solUsd);
+  return {
+    today: fmtMoney(sum(today), usd), todayTone: tone(sum(today)),
+    todayCount: String(closed.filter(t => Date.parse(t.exit_ts ?? t.created_at ?? "") >= midnight.getTime()).length),
+    total: fmtMoney(sum(known), usd, { compact: true }), totalTone: tone(sum(known)),
+    count: closed.length, winRate: known.length ? fmtRate(wins / known.length * 100) : "—",
+    stake: usd ? `${stakeSol.toLocaleString("pt-BR")} SOL (≈ US$ ${(stakeSol * usd).toLocaleString("pt-BR", { maximumFractionDigits: 2 })})`
+      : `${stakeSol.toLocaleString("pt-BR")} SOL`,
+    copyingCount: copying.length,
+    statusOn: copying.length > 0,
+    statusTitle: copying.length ? `Copiando ${copying.length} ${copying.length === 1 ? "carteira" : "carteiras"}`
+      : "Nenhuma carteira sendo copiada",
+    statusDetail: copying.length ? `Último movimento de big player: ${ago(lastEventAt, nowMs)}`
+      : "Cole abaixo as carteiras dos big players para o robô começar.",
+    wallets: active.map(w => {
+      const r = byWallet.get(w.address);
+      return { address: w.address, short: shortAddress(w.address), alias: w.alias && !["lista", "ranking"].includes(w.alias) ? w.alias : "",
+        state: STATE_PT[w.category] ?? w.category, copying: w.category === "B" || w.category === "A",
+        result: r ? fmtMoney(r.net, usd, { compact: true }) : "—", tone: tone(r?.net),
+        detail: r ? `${r.n} ${r.n === 1 ? "operação" : "operações"} · ${r.wins} no lucro` : "sem operações ainda" };
+    }).sort((a, b) => b.copying - a.copying),
+    feed: closed.slice(0, 30).map(t => {
+      const stake = num(t.shadow_stake_sol), net = num(t.net_pnl_sol);
+      return { mint: shortAddress(t.mint), wallet: shortAddress(t.wallet),
+        reason: EXIT_PT[t.exit_reason] ?? (t.exit_reason === "SELL_ROUTE_LOST" || t.exit_reason === "MAX_HOLD_NO_ROUTE"
+          ? "Sem comprador para vender" : t.exit_reason || "—"),
+        hold: num(t.hold_ms) !== null ? `${Math.round(t.hold_ms / 1000)} s` : "—",
+        pct: stake && net !== null ? fmtPct(net / stake * 100) : "—",
+        value: net === null ? "resultado desconhecido" : fmtMoney(net, usd), tone: tone(net),
+        when: ago(t.exit_ts ?? t.created_at, nowMs) };
     })
   };
 }
