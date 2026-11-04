@@ -134,7 +134,13 @@ test("app writes only the owner's wallet list and Quant risk limits, never order
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.name, "MoedaVerde");
   const root = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(root, /url=\.\/app\/#inicio/);
+  assert.match(root, /url=\/app\/#inicio/);
+  // Absolute paths: the app must load the same from /app/, /app or a mistyped /app/app/.
+  assert.doesNotMatch(html, /(href|src)="\.\//);
+  assert.match(html, /src="\/app\/app\.js"/);
+  assert.match(read("app.js"), /from "\/web\/config\.js"/);
+  assert.match(read("pulse-ui.js"), /new URL\("\.\/data\/ranking\.json", import\.meta\.url\)/);
+  assert.equal(manifest.start_url, "/app/#inicio");
   const wf = readFileSync(new URL("../.github/workflows/pulse-wallet-backtest.yml", import.meta.url), "utf8");
   assert.match(wf, /git add app\/data\/ranking\.json/);
   assert.doesNotMatch(wf, /git add -A|git add \./);
