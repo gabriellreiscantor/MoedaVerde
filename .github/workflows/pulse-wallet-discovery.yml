@@ -1,0 +1,85 @@
+name: Pulse wallet discovery
+
+# Read-only. Finds wallets that bought early in tokens that graduated on
+# pump.fun, drops bots, backtests the best and publishes them to the app
+# ranking. Uses the repository secret PULSE_SOLANA_RPC_URL. Nothing is signed.
+on:
+  schedule:
+    - cron: "17 9 * * *"   # once a day, 05:17 in Cuiabá
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "Olhar moedas que graduaram nas últimas N horas"
+        default: "24"
+      max_mints:
+        description: "Máximo de moedas graduadas analisadas"
+        default: "60"
+      candidates:
+        description: "Quantas carteiras novas mandar para o backtest"
+        default: "5"
+      max_buys:
+        description: "Compras testadas por carteira no backtest"
+        default: "25"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pulse-wallet-backtest
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write  # only to commit app/data/ranking.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Find candidate wallets
+        id: find
+        env:
+          PULSE_SOLANA_RPC_URL: ${{ secrets.PULSE_SOLANA_RPC_URL }}
+          DISCOVERY_HOURS: ${{ inputs.hours || '24' }}
+          DISCOVERY_MAX_MINTS: ${{ inputs.max_mints || '60' }}
+          DISCOVERY_CANDIDATES: ${{ inputs.candidates || '5' }}
+          DISCOVERY_OUT: discovery-out
+        run: node pulse/scripts/discover-wallets.mjs
+      - name: Backtest the candidates
+        if: steps.find.outputs.wallets != ''
+        env:
+          PULSE_SOLANA_RPC_URL: ${{ secrets.PULSE_SOLANA_RPC_URL }}
+          BACKTEST_WALLETS: ${{ steps.find.outputs.wallets }}
+          BACKTEST_DAYS: "30"
+          BACKTEST_STAKE_USD: "50"
+          BACKTEST_DELAYS: "0,500,1000,2000"
+          BACKTEST_MAX_BUYS: ${{ inputs.max_buys || '25' }}
+          BACKTEST_MAX_MINUTES: "80"
+          BACKTEST_OUT: backtest-out
+        run: node pulse/scripts/backtest-wallet.mjs
+      - name: Keep the full results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-wallet-discovery
+          path: |
+            discovery-out/
+            backtest-out/
+          if-no-files-found: ignore
+      - name: Publish ranking to the app
+        if: success() && steps.find.outputs.wallets != ''
+        run: |
+          node pulse/scripts/update-ranking.mjs backtest-out/backtest.json app/data/ranking.json discovery-out/discovery.json
+          git config user.name "pulse-backtest-bot"
+          git config user.email "pulse-backtest-bot@users.noreply.github.com"
+          git add app/data/ranking.json
+          if git diff --cached --quiet; then echo "Ranking unchanged"; exit 0; fi
+          git commit -m "Update Pulse ranking from wallet discovery run ${{ github.run_id }}"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1

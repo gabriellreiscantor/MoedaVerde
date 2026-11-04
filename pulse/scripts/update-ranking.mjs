@@ -8,7 +8,7 @@ const HISTORY_CAP = 20;
 const KEEP = ["strategy", "delay_ms", "window_days", "priced", "unknown", "wins", "losses", "win_rate_pct",
   "net_sol", "max_drawdown_sol", "return_on_stake_pct", "avg_trade_pct", "best_trade_pct", "worst_trade_pct"];
 
-export function mergeRanking(existing, backtest, nowIso) {
+export function mergeRanking(existing, backtest, nowIso, discovery = null) {
   const out = existing && existing.version === RANKING_VERSION ? structuredClone(existing)
     : { version: RANKING_VERSION, wallets: {} };
   out.wallets ??= {};
@@ -28,9 +28,17 @@ export function mergeRanking(existing, backtest, nowIso) {
       stake_usd: backtest.args?.stakeUsd ?? null, sol_usd: backtest.solUsd ?? null,
       coverage_since: Number.isFinite(since) ? new Date(since * 1000).toISOString() : null,
       buys_backtested: r.fetchStats?.buys_backtested ?? null,
-      rows, history: history.slice(-HISTORY_CAP)
+      rows, history: history.slice(-HISTORY_CAP),
+      ...(prev?.discovery ? { discovery: prev.discovery } : {})
     };
     merged++;
+  }
+  // Why the discovery picked a wallet (shown in the app).
+  for (const c of discovery?.checked ?? []) {
+    const w = out.wallets[c.wallet];
+    if (!w) continue;
+    w.discovery = { hits: c.hits, avg_position: c.avgPosition, avg_seconds_after_create: c.avgSecondsAfterCreate,
+      avg_sol: c.avgSol, tx_per_hour: c.activity?.txPerHour ?? null, found_at: nowIso };
   }
   out.updated_at = nowIso;
   if (backtest?.args?.stakeUsd) out.stake_usd = backtest.args.stakeUsd;
@@ -38,12 +46,13 @@ export function mergeRanking(existing, backtest, nowIso) {
 }
 
 async function main() {
-  const [src, dest] = process.argv.slice(2);
-  if (!src || !dest) { console.error("usage: update-ranking.mjs <backtest.json> <ranking.json>"); process.exit(2); }
+  const [src, dest, discoveryPath] = process.argv.slice(2);
+  if (!src || !dest) { console.error("usage: update-ranking.mjs <backtest.json> <ranking.json> [discovery.json]"); process.exit(2); }
   const backtest = JSON.parse(await readFile(src, "utf8"));
+  const discovery = discoveryPath ? JSON.parse(await readFile(discoveryPath, "utf8")) : null;
   let existing = null;
   try { existing = JSON.parse(await readFile(dest, "utf8")); } catch {}
-  const { ranking, merged } = mergeRanking(existing, backtest, new Date().toISOString());
+  const { ranking, merged } = mergeRanking(existing, backtest, new Date().toISOString(), discovery);
   await writeFile(dest, JSON.stringify(ranking, null, 1) + "\n");
   console.log(JSON.stringify({ status: "RANKING_UPDATED", merged, wallets: Object.keys(ranking.wallets).length }));
 }
