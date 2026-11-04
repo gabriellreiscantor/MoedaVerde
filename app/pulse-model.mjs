@@ -73,7 +73,8 @@ export function rankingModel(data, period, { followed = [] } = {}) {
     const f = byAddress.get(e.address);
     items.push({
       address: e.address, short: shortAddress(e.address),
-      tag: f ? (f.enabled === false ? "Pausada" : CATEGORY_TAG[f.category] ?? "Seguindo") : "Ainda não seguida",
+      tag: f ? (f.enabled === false ? "Pausada" : CATEGORY_TAG[f.category] ?? "Seguindo")
+        : e.discovery?.hits ? `Descoberta · comprou cedo em ${e.discovery.hits} moedas que graduaram` : "Ainda não seguida",
       enough: num(r.priced) >= MIN_TRADES_FOR_RANK,
       net_sol: num(r.net_sol), result: fmtMoney(r.net_sol, solUsd), tone: tone(r.net_sol),
       winRate: fmtRate(r.win_rate_pct), trades: String(num(r.priced) ?? 0),
