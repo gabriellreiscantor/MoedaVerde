@@ -1,6 +1,6 @@
 // MoedaVerde app shell: one login, one look, two systems (Pulse and Quant).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.95.0?bundle";
-import { CONFIG } from "../web/config.js";
+import { CONFIG } from "/web/config.js";
 import { pulse } from "./pulse-ui.js";
 import { quant } from "./quant-ui.js";
 
@@ -134,4 +134,5 @@ sb.auth.onAuthStateChange(async (_event, s) => {
 const { data } = await sb.auth.getSession();
 session = data?.session ?? null;
 await Promise.all(Object.values(SYSTEMS).map(x => x.init(makeCtx(x.id))));
+window.__mvReady = true;
 render();

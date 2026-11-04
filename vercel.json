@@ -144,5 +144,22 @@
         }
       ]
     }
+  ],
+  "redirects": [
+    {
+      "source": "/app",
+      "destination": "/app/",
+      "permanent": false
+    },
+    {
+      "source": "/app/app",
+      "destination": "/app/",
+      "permanent": false
+    },
+    {
+      "source": "/app/app/:path*",
+      "destination": "/app/",
+      "permanent": false
+    }
   ]
 }
