@@ -183,3 +183,57 @@ export function parseWalletList(text, already = []) {
   }
   return { valid: valid.slice(0, MAX_PASTED_WALLETS), invalid, overflow: Math.max(0, valid.length - MAX_PASTED_WALLETS) };
 }
+
+// ---------- painel (home) ----------
+// Robot's simulated trades (DRY_RUN executor) + the wallets it copies.
+export const DRY_RUN_QUOTE_METHOD = "DRY_RUN_EXECUTOR_V1";
+const STATE_PT = { B: "Copiando", A: "Copiando", C: "Só observando" };
+
+export function painelModel({ trades = [], followed = [], lastEventAt = null, solUsd = null, stakeSol = 0.01 }, nowMs) {
+  const midnight = new Date(nowMs); midnight.setHours(0, 0, 0, 0);
+  const closed = trades.filter(t => t.status === "CLOSED");
+  const known = closed.filter(t => num(t.net_pnl_sol) !== null);
+  const sum = list => list.reduce((a, t) => a + Number(t.net_pnl_sol), 0);
+  const today = known.filter(t => Date.parse(t.exit_ts ?? t.created_at ?? "") >= midnight.getTime());
+  const wins = known.filter(t => Number(t.net_pnl_sol) > 0).length;
+  const active = followed.filter(w => w.enabled !== false && w.category !== "BLOCKED");
+  const copying = active.filter(w => w.category === "B" || w.category === "A");
+  const byWallet = new Map();
+  for (const t of known) {
+    const w = byWallet.get(t.wallet) ?? { n: 0, net: 0, wins: 0 };
+    w.n++; w.net += Number(t.net_pnl_sol); if (Number(t.net_pnl_sol) > 0) w.wins++;
+    byWallet.set(t.wallet, w);
+  }
+  const usd = num(solUsd);
+  return {
+    today: fmtMoney(sum(today), usd), todayTone: tone(sum(today)),
+    todayCount: String(closed.filter(t => Date.parse(t.exit_ts ?? t.created_at ?? "") >= midnight.getTime()).length),
+    total: fmtMoney(sum(known), usd, { compact: true }), totalTone: tone(sum(known)),
+    count: closed.length, winRate: known.length ? fmtRate(wins / known.length * 100) : "—",
+    stake: usd ? `${stakeSol.toLocaleString("pt-BR")} SOL (≈ US$ ${(stakeSol * usd).toLocaleString("pt-BR", { maximumFractionDigits: 2 })})`
+      : `${stakeSol.toLocaleString("pt-BR")} SOL`,
+    copyingCount: copying.length,
+    statusOn: copying.length > 0,
+    statusTitle: copying.length ? `Copiando ${copying.length} ${copying.length === 1 ? "carteira" : "carteiras"}`
+      : "Nenhuma carteira sendo copiada",
+    statusDetail: copying.length ? `Último movimento de big player: ${ago(lastEventAt, nowMs)}`
+      : "Cole abaixo as carteiras dos big players para o robô começar.",
+    wallets: active.map(w => {
+      const r = byWallet.get(w.address);
+      return { address: w.address, short: shortAddress(w.address), alias: w.alias && !["lista", "ranking"].includes(w.alias) ? w.alias : "",
+        state: STATE_PT[w.category] ?? w.category, copying: w.category === "B" || w.category === "A",
+        result: r ? fmtMoney(r.net, usd, { compact: true }) : "—", tone: tone(r?.net),
+        detail: r ? `${r.n} ${r.n === 1 ? "operação" : "operações"} · ${r.wins} no lucro` : "sem operações ainda" };
+    }).sort((a, b) => b.copying - a.copying),
+    feed: closed.slice(0, 30).map(t => {
+      const stake = num(t.shadow_stake_sol), net = num(t.net_pnl_sol);
+      return { mint: shortAddress(t.mint), wallet: shortAddress(t.wallet),
+        reason: EXIT_PT[t.exit_reason] ?? (t.exit_reason === "SELL_ROUTE_LOST" || t.exit_reason === "MAX_HOLD_NO_ROUTE"
+          ? "Sem comprador para vender" : t.exit_reason || "—"),
+        hold: num(t.hold_ms) !== null ? `${Math.round(t.hold_ms / 1000)} s` : "—",
+        pct: stake && net !== null ? fmtPct(net / stake * 100) : "—",
+        value: net === null ? "resultado desconhecido" : fmtMoney(net, usd), tone: tone(net),
+        when: ago(t.exit_ts ?? t.created_at, nowMs) };
+    })
+  };
+}

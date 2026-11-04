@@ -217,3 +217,29 @@ test("pasted wallet list keeps valid new addresses only, capped at 25", async ()
   const many = Array.from({ length: 30 }, (_, i) => "A".repeat(43) + "ABCDEFGHJKLMNPQRSTUVWXYZabcdef"[i]);
   assert.equal(parseWalletList(many.join(" ")).valid.length, 25);
 });
+
+test("painel shows today's simulated result, per-wallet results and the trade feed", async () => {
+  const { painelModel } = await import("../app/pulse-model.mjs");
+  const now = Date.parse("2026-11-04T20:00:00Z");
+  const today = new Date(now - 3600e3).toISOString(), old = "2026-11-01T12:00:00Z";
+  const A = "BwWK17cbHxwWBKZkUYvzxLcNQ1YVyaFezduWbtm2de6s";
+  const m = painelModel({ solUsd: 100, lastEventAt: new Date(now - 120e3).toISOString(),
+    followed: [{ address: A, category: "B", enabled: true }, { address: "C734yfHt9T8GmJw2gTuna4ia3GWtk7oyFw2teEMMQdqZ", category: "C", enabled: true }],
+    trades: [
+      { wallet: A, mint: "M1aaaaaaaaaa", status: "CLOSED", shadow_stake_sol: 0.01, net_pnl_sol: 0.002, exit_reason: "TAKE_PROFIT", hold_ms: 30000, exit_ts: today },
+      { wallet: A, mint: "M2aaaaaaaaaa", status: "CLOSED", shadow_stake_sol: 0.01, net_pnl_sol: -0.001, exit_reason: "HARD_STOP", hold_ms: 20000, exit_ts: old },
+      { wallet: A, mint: "M3aaaaaaaaaa", status: "CLOSED", shadow_stake_sol: 0.01, net_pnl_sol: null, exit_reason: "SELL_ROUTE_LOST", hold_ms: 9000, exit_ts: today }] }, now);
+  assert.equal(m.today, "+US$ 0,20");
+  assert.equal(m.todayCount, "2");
+  assert.equal(m.winRate, "50%");
+  assert.equal(m.statusTitle, "Copiando 1 carteira");
+  assert.match(m.statusDetail, /há 2 min/);
+  assert.equal(m.wallets[0].copying, true);
+  assert.equal(m.wallets[0].result, "+US$ 0,10");
+  assert.equal(m.wallets[1].state, "Só observando");
+  assert.equal(m.feed[2].reason, "Sem comprador para vender");
+  assert.equal(m.feed[2].value, "resultado desconhecido");
+  const empty = painelModel({}, now);
+  assert.equal(empty.statusOn, false);
+  assert.match(empty.statusDetail, /Cole/);
+});

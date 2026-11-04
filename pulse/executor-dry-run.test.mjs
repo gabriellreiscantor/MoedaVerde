@@ -278,3 +278,26 @@ test("executor source cannot sign, hold keys or broadcast", () => {
     assert.doesNotMatch(code, /@solana\/web3\.js/, name);
   }
 });
+
+test("closed DRY_RUN positions are published as CLOSED simulated rows, never open ones", async () => {
+  const { dryRunTradeRow, DryRunTradePublisher, DRY_RUN_QUOTE_METHOD } = await import("./src/executor/dry-run-remote.mjs");
+  const p = { signal_signature: "sig1", wallet: "W", mint: "M", stake_lamports: "10000000", tokens_raw: "350000000000",
+    event_received_ms: 1000, opened_at_ms: 1200, entry_ts_ms: 1500, closed_at_ms: 61500, hold_ms: 60000,
+    exit_reason: "TAKE_PROFIT", modeled_net_lamports: "1500000", modeled_pct: 15, mfe_pct: 18, mae_pct: -2,
+    outcome: "WIN", rule_version: "v", last_mark_ms: 61000 };
+  const row = dryRunTradeRow(p, "u1");
+  assert.equal(row.status, "CLOSED");
+  assert.equal(row.quote_method, DRY_RUN_QUOTE_METHOD);
+  assert.equal(row.shadow_stake_sol, 0.01);
+  assert.equal(row.net_pnl_sol, 0.0015);
+  assert.equal(row.entry_delay_ms, 500);
+  assert.equal(row.metadata.real_pnl, false);
+  assert.equal(dryRunTradeRow({ ...p, modeled_net_lamports: null, outcome: "UNKNOWN" }, "u1").net_pnl_sol, null);
+  const calls = [];
+  const pub = new DryRunTradePublisher({ supabaseUrl: "https://x.supabase.co", supabaseBackendKey: "sb_secret_x", userId: "u1",
+    sleep: async () => {}, fetchImpl: async (url, init) => { calls.push([url, JSON.parse(init.body)]); return { ok: calls.length > 1, status: 503 }; } });
+  assert.equal(await pub.publish(p), true, "retries a 5xx");
+  assert.match(calls[0][0], /pulse_shadow_trades\?on_conflict=user_id,signal_signature/);
+  assert.equal(calls[1][1][0].status, "CLOSED");
+  assert.equal(await new DryRunTradePublisher({}).publish(p), false, "disabled without Supabase config");
+});
