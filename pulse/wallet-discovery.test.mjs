@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { base58Decode, findMigratedMint, earlyBuyers, rankCandidates, classifyActivity, parseWithdrawAuthority,
-  MIGRATE_DISCRIMINATOR, PUMP_GLOBAL, discoverWallets } from "./src/discovery/discover.mjs";
+  MIGRATE_DISCRIMINATOR, PUMP_GLOBAL, PUMP_MIGRATION_ACCOUNT, discoverWallets } from "./src/discovery/discover.mjs";
 import { base58Encode, PUMP_PROGRAM_ID, TRADE_EVENT_DISCRIMINATOR } from "./src/backtest/pump-trade-event.mjs";
 import { mergeRanking } from "./scripts/update-ranking.mjs";
 import { recentlyAnalysed } from "./scripts/discover-wallets.mjs";
@@ -97,7 +97,7 @@ test("pipeline end to end over a fake RPC picks the human early buyer", async ()
       throw new Error(method);
     },
     async signatures(addr) {
-      if (addr === AUTH) return { list: [{ signature: "mig1", err: null }, { signature: "mig2", err: null }], truncated: false };
+      if (addr === AUTH || addr === PUMP_MIGRATION_ACCOUNT) return { list: [{ signature: "mig1", err: null }, { signature: "mig2", err: null }], truncated: false };
       return { list: history[addr].map(t => ({ signature: t.transaction.signatures[0], err: null })).reverse(), truncated: false };
     },
     async transaction(sig) { return txBySig.get(sig); } };
