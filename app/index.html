@@ -27,7 +27,7 @@
 <script>
 // Load diagnostics: if the app code cannot start, show why instead of "Carregando…" forever.
 window.__mvErrors=[];
-window.addEventListener("error",function(e){window.__mvErrors.push((e.message||"erro")+(e.filename?" @ "+e.filename.split("/").slice(-2).join("/"):""));},true);
+window.addEventListener("error",function(e){if(!e.message&&!(e.target&&e.target.tagName==="SCRIPT"))return;window.__mvErrors.push((e.message||"script não carregou")+(e.filename?" @ "+e.filename.split("/").slice(-2).join("/"):""));},true);
 window.addEventListener("unhandledrejection",function(e){window.__mvErrors.push("promise: "+String(e.reason&&e.reason.message||e.reason));});
 function __mvFail(){var s=document.getElementById("screen");if(!s||window.__mvReady)return;
  var err=window.__mvErrors.length?window.__mvErrors.join(" | "):"o código do app não respondeu";

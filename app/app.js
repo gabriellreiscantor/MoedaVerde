@@ -124,15 +124,24 @@ document.addEventListener("submit", async e => {
 });
 
 window.addEventListener("hashchange", render);
-sb.auth.onAuthStateChange(async (_event, s) => {
+let started = false;
+// supabase-js runs this callback while it holds its auth lock. Any Supabase
+// call awaited inside it waits for that same lock and the app freezes on
+// "Carregando…" (this froze the app for every logged-in user). So the
+// callback only records the session and schedules the work outside the lock.
+sb.auth.onAuthStateChange((_event, s) => {
   const changed = Boolean(s) !== Boolean(session);
   session = s;
-  if (!changed) return;
-  await Promise.all(Object.values(SYSTEMS).map(x => x.sessionChanged(makeCtx(x.id))));
-  render();
+  if (!changed || !started) return;
+  setTimeout(async () => {
+    await Promise.all(Object.values(SYSTEMS).map(x => x.sessionChanged(makeCtx(x.id)).catch(() => {})));
+    render();
+  }, 0);
 });
 const { data } = await sb.auth.getSession();
 session = data?.session ?? null;
-await Promise.all(Object.values(SYSTEMS).map(x => x.init(makeCtx(x.id))));
+started = true;
 window.__mvReady = true;
 render();
+// Ranking and followed wallets load in the background, then the screen refreshes.
+Promise.all(Object.values(SYSTEMS).map(x => x.init(makeCtx(x.id)).catch(() => {}))).then(() => render());
