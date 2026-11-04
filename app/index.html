@@ -24,11 +24,17 @@
   <nav class="tabbar" id="tabbar" aria-label="Navegação" hidden></nav>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="/app/app.js"></script>
 <script>
-// If the app code cannot load (old cache, blocked network), say so instead of "Carregando…" forever.
-setTimeout(function(){var s=document.getElementById("screen");if(s&&s.querySelector(".loading")&&!window.__mvReady){
-s.innerHTML='<div class="empty">Não consegui carregar o MoedaVerde.<br><br><a class="btn primary" href="/app/#inicio">Tentar de novo</a></div>';}},12000);
+// Load diagnostics: if the app code cannot start, show why instead of "Carregando…" forever.
+window.__mvErrors=[];
+window.addEventListener("error",function(e){window.__mvErrors.push((e.message||"erro")+(e.filename?" @ "+e.filename.split("/").slice(-2).join("/"):""));},true);
+window.addEventListener("unhandledrejection",function(e){window.__mvErrors.push("promise: "+String(e.reason&&e.reason.message||e.reason));});
+function __mvFail(){var s=document.getElementById("screen");if(!s||window.__mvReady)return;
+ var err=window.__mvErrors.length?window.__mvErrors.join(" | "):"o código do app não respondeu";
+ s.innerHTML='<div class="empty">Não consegui carregar o MoedaVerde.<br><br><small style="font-family:monospace;color:#8fa596;word-break:break-all"></small><br><br><a class="btn primary" href="/app/#inicio">Tentar de novo</a></div>';
+ s.querySelector("small").textContent="Detalhe: "+err+" · "+location.pathname;}
+setTimeout(__mvFail,12000);
 </script>
+<script type="module" src="/app/app.js" onerror="window.__mvErrors.push('app.js não carregou (rede ou bloqueio)');__mvFail()"></script>
 </body>
 </html>
