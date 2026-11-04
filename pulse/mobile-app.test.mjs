@@ -207,3 +207,13 @@ test("auth callback never awaits Supabase work while supabase-js holds its lock"
   assert.doesNotMatch(body.split("setTimeout(")[0], /await/, "work must be deferred with setTimeout");
   assert.match(body, /onAuthStateChange\(\(_event, s\) =>/, "callback must be synchronous");
 });
+
+test("pasted wallet list keeps valid new addresses only, capped at 25", async () => {
+  const { parseWalletList } = await import("../app/pulse-model.mjs");
+  const a = "BwWK17cbHxwWBKZkUYvzxLcNQ1YVyaFezduWbtm2de6s", b = "9qz7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaahWpw";
+  const r = parseWalletList(`${a}, ${a}\n${b} lixo0O`, [b]);
+  assert.deepEqual(r.valid, [a]);
+  assert.deepEqual(r.invalid, ["lixo0O"]);
+  const many = Array.from({ length: 30 }, (_, i) => "A".repeat(43) + "ABCDEFGHJKLMNPQRSTUVWXYZabcdef"[i]);
+  assert.equal(parseWalletList(many.join(" ")).valid.length, 25);
+});
