@@ -89,6 +89,7 @@ export function openPosition({ id, event, config, buy, features, roundtripPct, n
   return {
     id, mode: "DRY_RUN", rule_version: DRY_RUN_RULE_VERSION, status: "OPEN",
     wallet: event.wallet, mint: event.mint, signal_signature: event.signature,
+    event_received_ms: Number.isFinite(event.receivedTsMs) ? event.receivedTsMs : null,
     stake_lamports: config.stakeLamports.toString(),
     tokens_raw: buy.quote.out_raw, min_tokens_raw: buy.quote.min_out_raw,
     entry_ts_ms: buy.finishedAt, opened_at_ms: nowMs,

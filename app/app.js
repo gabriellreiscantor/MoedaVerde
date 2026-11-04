@@ -5,7 +5,7 @@ import { pulse } from "./pulse-ui.js";
 import { quant } from "./quant-ui.js";
 
 const SYSTEMS = { pulse, quant };
-const LEGACY = { ranking: "pulse/ranking", "ao-vivo": "pulse/ao-vivo", resultados: "pulse/resultados", ajustes: "pulse/ajustes" };
+const LEGACY = { ranking: "pulse/ranking", "ao-vivo": "pulse/painel", resultados: "pulse/painel", ajustes: "pulse/ajustes" };
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.publishableKey,
   { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const $ = id => document.getElementById(id);
